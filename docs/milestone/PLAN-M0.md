@@ -1,0 +1,214 @@
+# PLAN-M0 — 기반: Luau 런타임 사본과 공개 타입
+
+**Status:** 진행 중. 결정은 2026-11-23 에 확정했다(§9).
+**Depends on:** netweave `develop` `d9f6185` (M5)
+**Blocks:** M1 (transformer), M2 (데코레이터), M3 (직렬화 코드 생성, 선택)
+
+근거 표기: **[①]** **[②]** **[③]** = `reports/port-{1,2,3}-*.md`, **[실측]** = 이 계획을 쓰면서 돌려 본 것
+(`reports/spike/layout/`). 표기가 없으면 설계 판단이다.
+
+---
+
+## 1. Goal
+
+roblox-ts 게임이 `@rbxts/netweave` 를 설치해 7개 채널 클래스를 선언하고 주고받을 수 있다. 런타임은 원본 Luau 와
+한 바이트도 다르지 않고, 원본이 타입으로 막던 것은 모두 TypeScript 컴파일 에러이며, 같은 선언은 Luau 판과 같은
+프로토콜 서명을 낸다. 이 세 가지를 명령 하나로 검사할 수 있다.
+
+## 2. Why now
+
+- **M1 의 출력이 이 API 다.** transformer 는 "손으로도 쓸 수 있는 코드"만 만들기로 했다. 손으로 쓰는 쪽이 먼저
+  있어야 결과가 같은지 비교할 수 있다.
+- **버리는 일이 아니다.** 공개 타입과 타입 테스트는 나중에 런타임을 TS 로 바꾸더라도 그대로 쓴다 [① §6].
+- **지금은 저장소 혼자 빌드할 수 없다.** 원본 사본 `netweave/` 는 gitignore 라 새로 clone 하면 없다 [③ §5].
+
+## 3. Scope
+
+| # | 산출물 | 경로 |
+|---|---|---|
+| D1 | 원본 사본과 고정 정보 | `packages/netweave/{src,tests,LICENSE}`, `packages/netweave/PIN.json` |
+| D2 | 사본 반입·검증 | `tools/vendor.mjs` |
+| D3 | 공개 타입 | `packages/netweave/index.d.ts` |
+| D4 | 패키지 정의 | `packages/netweave/package.json` |
+| D5 | 타입 테스트 | `tests/types/*_ok.ts`, `tests/types/*_reject.ts` |
+| D6 | 타입 테스트 실행기 | `tools/check-types.mjs` |
+| D7 | 소비자 통합 시험 | `tests/consumer/`, `tsconfig.consumer.json`, `tools/place.luau` |
+| D8 | 이름 대조 | `tools/exports.mjs`, `tools/keys.luau` |
+| D9 | 검사 묶음, hook | `scripts/check.ps1`, `scripts/hooks/pre-commit` |
+| D10 | 툴체인 | `package.json`, `package-lock.json`, `rokit.toml`, `.luaurc`, `stylua.toml`, `.gitignore` |
+| D11 | 개발 워크플로우 | `README.md` |
+
+```
+packages/netweave/     src/ tests/ LICENSE PIN.json   ← 원본 그대로
+                       index.d.ts package.json        ← 우리 것
+tests/types/           *_ok.ts  *_reject.ts
+tests/consumer/        src/{shared,server,client}  hand.luau  default.project.json
+tools/  scripts/  docs/milestone/
+```
+
+## 4. Non-goals
+
+| 미룸 | 어디로 |
+|---|---|
+| 타입 → 스키마 매크로, 선언 모듈 자동 등록, 맞춤 진단 | M1 |
+| 핸들러 데코레이터 | M2 |
+| 직렬화 코드 생성 | M3 (Studio 측정 뒤 결정) |
+| `t.enum("a", "b")` 같은 TS 관용 표기 | M1. 원본 런타임은 키 테이블만 받는다 [① §5.2] |
+| 런타임을 TS 로 재작성 | 하지 않음 |
+| Luau·Wally·rbxm 배포 | 원본 몫 |
+| npm publish, 원격 저장소, 사용자용 문서 | 사용자 |
+| 원본 결함 수정(`Protocol.difference` 등) | `~/netweave`. 고쳐지면 PIN 을 올려 받는다 |
+
+## 5. Design decisions
+
+**D-1. core 는 원본 그대로다.** 사본을 고치지 않는다. 고칠 일이 생기면 원본에서 고치고 다시 반입한다. 검사는
+git tree 해시(`src` `4eb31f70`, `tests` `6de3eba5`)로 한다. `git add` 로 재면 줄바꿈을 LF 로 바꾼 뒤의 값이라 CRLF 로
+망가진 사본이 통과하므로, 작업 트리의 **바이트 그대로** Node 에서 계산한다.
+
+**D-2. 사본을 패키지 폴더 안에 둔다.** `package.json` 의 `files` 는 상위 폴더를 가리킬 수 없어서, 밖에 두면 배포
+준비 폴더가 필요하다. `src` 옆에 `tests` 를 두면 원본 테스트의 `../src` 도 그대로 풀린다. 이 배치에서 원본 런타임
+테스트 18/18 통과, tarball 은 `src` 29파일 + `index.d.ts` + `LICENSE` + `package.json` 뿐이다 [실측].
+
+**D-3. 커밋된 상태만 반입한다.** 커밋의 blob 을 그대로 꺼내 쓴다. 작업 중인 파일이 섞이지 않고 줄바꿈 변환도 거치지
+않는다. 지금 사본이 PIN 과 다르면(누가 고쳤으면) 덮어쓰지 않고 멈춘다.
+
+**D-4. 공개 타입은 `index.d.ts` 한 파일, `export = nw`.** 하위 경로로 d.ts 를 공개하면 rbxtsc 가 존재하지 않는 Luau
+경로를 오류 없이 내보낸다 [③ §4]. `types` 는 값과 타입 이름공간을 합쳐 `t.PayloadOf<typeof X>` 가 되게 한다. 합치지
+않으면 `Cannot find namespace 't'` 가 난다 [실측].
+
+**D-5. 이름은 원본과 같다.** `nw.command`, `t.struct`, `listen`, `publish`. 원본 문서가 그대로 참고 자료가 된다.
+
+**D-6. 원본보다 강한 타입을 기본으로 넣는다** [① §5].
+
+| 강화 | 원본 | 여기 |
+|---|---|---|
+| 스칼라도 브랜드 | `Trusted<number>` = `number` | 구별됨 |
+| `validate` 세탁 차단 | 침묵 | 에러 |
+| `authorize` 의 페이로드 검사 | 침묵 | 에러 |
+| `store` 의 키·값 모양 | 침묵 | 에러 |
+| `replicate` 리스너 값 | non-nil (실제로는 nil 이 옴) | `DeepReadonly<T> \| undefined` |
+| 채널 레코드 필드 | 읽을 수 있음 | 불투명 |
+| `t.instance("Sound")` | `Instance` | `Sound` |
+
+TS 가 원본보다 약한 곳도 막는다: 뷰에 `in`/`out` 변성 표시(W1), 불투명 채널(W2), 변수로 넘긴 오타 키는 `Exact`(P23).
+`Exact` 가 다른 진단을 알아보기 어렵게 만들면 빼고 사유를 여기에 적는다.
+
+**D-7. 금지 문구는 타입에 싣는다.** `authorize?: Forbidden<"A channel that authorizes is …">`. 문구가 진단에 그대로
+나온다 [①]. 필수 키 누락은 일반 TS 문구가 되므로 JSDoc 과 원본의 런타임 메시지가 보완한다. 타입 정의, JSDoc, 문구는
+원본 정책(`netweave/CLAUDE.md` §1)대로 **영어**로 쓴다. 스크립트와 도구의 주석도 같다. 이 계획서는 한국어다.
+
+**D-8. async 는 전부 막는다.** `listen`, 정책 검사, query `handle` 모두. `TS.async` 는 즉시 Promise 를 돌려주므로 원본의
+yield 검출이 보지 못한다 [① §3-9, 추론]. query 는 원본이 yield 를 허용하므로 나중에 풀 수 있다.
+
+**D-9. 선언 모듈은 부작용 import 로 불러온다.** 타입으로만 쓴 import 는 rbxtsc 가 require 를 지운다 [①]. M0 에서는
+`import "shared/net"` 규약을 JSDoc 에 적고, 자동화는 M1 이 한다.
+
+**D-10. 거부 테스트는 원본의 `netweave:reject <문구>` 규약을 쓴다.** 줄, 개수, 문구를 모두 본다. `@ts-expect-error` 는
+문구를 못 보고 rbxtsc 가 거부한다 [①③]. 작업 트리의 `index.d.ts` 를 `paths` 로 직접 읽으므로 패키지를 만들지 않고 돈다
+[실측].
+
+**D-11. 통합 시험은 tarball 을 대상으로 한다.** `npm pack` 한 것을 루트 `node_modules/@rbxts/netweave` 에 풀고 소비자
+게임을 컴파일한다. 배포되는 것과 같은 파일을 시험하고 링크 문제를 피한다. roblox-ts 는 tsconfig 가 있는 폴더의
+`node_modules` 를 요구하므로 `tsconfig.consumer.json` 은 루트에 둔다 [실측: 하위 폴더에 두면 거부됨]. 만든 place 를
+lune 에서 서버 역할과 클라이언트 역할로 각각 실행한다 [실측: 둘 다 exit 0, 서명이 Luau 판과 동일].
+
+**D-12. 두 솔버 규칙의 범위.** `tools/place.luau` 는 두 솔버 모두 0건. 원본 사본은 이 저장소에서 분석하지 않는다.
+원본이 이미 검사했고 해시가 같음을 보장하며, 옛 솔버로는 574건이다 [③]. 원본을 require 하는 `hand.luau`,
+`keys.luau` 는 같은 이유로 새 솔버만 본다. 시험용 rbxtsc 출력은 분석하지 않는다.
+
+**D-13. 실수로 배포되지 않게 한다.** 패키지에 `"private": true` 를 둔다. `npm pack` 은 되고 `npm publish` 는 거부된다.
+배포할 때 사용자가 뺀다.
+
+**D-14. 버전을 고정한다.** roblox-ts 3.0.0(TypeScript 5.5.3), `@rbxts/types` 1.0.963, `@rbxts/compiler-types`
+3.0.0-types.0 을 정확한 버전과 lockfile 로. Luau 도구는 원본 `rokit.toml` 과 같은 버전.
+
+## 6. Tasks
+
+### Phase 0 — 뼈대
+- [x] `rokit.toml`, `package.json`(private, 정확한 버전), lockfile, `.luaurc`, `stylua.toml`
+- [x] `.gitignore` 에 `node_modules/`, `tests/consumer/{out,include}/`, `*.rbxl`, `*.tgz` 추가
+- [x] `scripts/check.ps1`: 원본과 같은 동작(전부 돌고 실패 수를 반환, `-Only`, `-Show`, 실행 못 함을 통과로 읽지 않음)
+- [x] `scripts/hooks/pre-commit`
+
+### Phase 1 — 사본
+- [x] `node tools/vendor.mjs --from <경로> --commit <해시>`: 반입하고 `PIN.json`(commit, `src`·`tests`·`LICENSE`) 갱신.
+      이전 PIN 이 있으면 `src/api`, `src/types`, `src/netweave.luau` 의 차이를 출력한다(타입을 따라 고칠 곳)
+- [x] `node tools/vendor.mjs --verify`: 작업 트리의 바이트 해시와 PIN 비교
+- [x] `d9f6185` 반입
+- [x] check 에 추가: 해시 검증, 원본 런타임 테스트(목록은 폴더에서 읽음, `roblox_runtime` 제외)
+- [ ] **S1 을 먼저 확인한다** (사용자가 Studio 에서 실행). 실패하면 D-1·D-2 가 바뀌므로 Phase 2 로 넘어가지 않는다
+
+### Phase 2 — 공개 타입
+- [ ] `reports/spike/types/index.d.ts`(199줄)에서 출발해 영어 JSDoc 과 함께 정리
+- [ ] `nw` 값 23개(`internal` 제외), `t` 값 29개(`isType` 제외), `config` 는 `snapshot`·`describe` 만
+- [ ] 원본 공개 타입 이름(`nw` 22, `t` 17) 중 옮길 것과 뺄 것을 정하고, 뺀 것은 사유를 주석에
+- [ ] D-6 의 강화와 약점 대책(변성, 불투명 채널, `Exact`)
+
+### Phase 3 — 타입 테스트
+- [ ] `tools/check-types.mjs`(`reports/spike/layout/`, 27줄)를 옮기고, `index.d.ts` 자체의 진단도 0인지 보게 한다
+- [ ] 거부: `types_reject`(24), `api_reject`(37), `config_reject`(8)
+- [ ] 거부: `extra_reject` — 원본이 놓치던 것, async, canary, 약점(W1 W2 P23). 스파이크의 39건 중 진단이 2개인 사례는
+      나눈다(실행기는 줄당 하나만 허용)
+- [ ] 허용: `types_ok`, `api_ok`, `config_ok`, `trade_ok`, `tutorial_ok` (원본 5파일 1,756줄이 기준)
+- [ ] 타입으로 지키는 보장(G1 `authorize`, G2 `rate`, G3 `audience`·`broadcast`, G6 방향)과 신뢰 브랜드마다 가드를 하나 풀어
+      해당 거부 테스트가 빨개지는지 확인하고 Result 에 표로 남긴다. G4·G5 는 런타임 보장이라 원본 테스트가 맡는다
+
+### Phase 4 — 통합
+- [ ] `tests/consumer`: 7개 클래스, 양쪽 뷰의 모든 메서드, 공개 값 전부를 한 번 이상 사용
+- [ ] 돌려받는 테이블의 모양 확인(`diagnostics`, `config.snapshot`, `config.describe`, `protocol`, `validate`, `invoke`)
+- [ ] `tools/place.luau`: 역할 인자, 두 솔버 0건
+- [ ] `tests/consumer/hand.luau`: 같은 선언을 Luau 로 쓰고 서명을 비교
+- [ ] `tools/exports.mjs`: 런타임 키 ↔ 선언 ↔ 소비자 사용을 양방향으로 대조. 제외 목록은 사유와 함께, 쓸모없어지면 실패
+- [ ] check 에 추가: pack 목록, 소비자 컴파일(`declaration: true`), 두 역할 실행, 서명 비교, 이름 대조, stylua
+
+### Phase 5 — 마무리
+- [ ] `README.md`: 설치, 검사, 사본 갱신만
+- [ ] Studio 확인(§7 S2, S3)을 사용자가 실행. S1 은 Phase 1 에서 끝났어야 한다
+- [ ] **Result** 절 작성
+
+## 7. Acceptance criteria
+
+| # | 기준 |
+|---|---|
+| 1 | `pwsh scripts/check.ps1` 이 exit 0 |
+| 2 | 사본의 tree 해시 = PIN. 한 글자를 바꾸면 빨강 |
+| 3 | 원본 런타임 테스트 18/18 |
+| 4 | 거부 69/69 + `extra_reject` 전부, 표시한 줄마다 진단이 정확히 하나이고 문구를 포함. `_ok` 와 `index.d.ts` 는 0건 |
+| 5 | 가드를 하나씩 풀면 해당 거부 테스트가 빨강 (G1, G2, G3, G6, 신뢰 브랜드 각 1건 이상) |
+| 6 | 소비자 게임이 tarball 로 `rbxtsc` exit 0, `declaration: true` 포함 |
+| 7 | 서버·클라이언트 역할 실행 exit 0, 서명이 `hand.luau` 와 바이트 단위로 같음 |
+| 8 | 출력의 `:listen` 하나를 `.listen` 으로 바꾸면 7이 빨강 [실측: exit 1] |
+| 9 | 이름 대조가 양방향으로 일치 |
+| 10 | tarball 목록이 D-2 와 정확히 같음 |
+| 11 | `tools/place.luau` 가 luau-lsp 두 솔버 모두 0건, stylua 통과 |
+
+Studio (사용자가 실행, 닫기 전 필수):
+
+| # | 확인 |
+|---|---|
+| S1 | `node_modules` 폴더 안에서 원본의 문자열 require(`"./api/Audience"`)가 풀린다 |
+| S2 | 클라이언트 2명으로 `command`, `event`, `replicate`, `query` 가 각각 한 번 왕복 |
+| S3 | 클라이언트 스크립트 여러 개가 각각 netweave 를 import 해도 선언 전에 seal 되지 않는다 |
+
+타입 검사 시간(`reports/spike/types/perf.js`, 500채널)은 기준이 아니라 기록으로 Result 에 남긴다.
+
+## 8. Risks
+
+| 위험 | 대응 |
+|---|---|
+| `.d.ts` 와 런타임이 어긋나도 컴파일러가 모른다 | 이름 대조 + 소비자 실행 + 서명 비교 + 돌려받는 값 확인. 남는 구멍은 의미 변화이며, `vendor.mjs` 가 보여 주는 차이를 사람이 본다 |
+| lune 의 place 는 Roblox 가 아니다(remote, 이벤트는 stub) | S1~S3 을 닫기 조건으로 둔다 |
+| S1 이 실패한다 | `main` 을 감싸는 Luau 한 파일로 우회할 수 있는지 먼저 본다. 안 되면 D-1 을 다시 정한다 |
+| 선언 모듈이 빠져 모든 클라이언트가 거부된다 | M0 에는 규약뿐이다. 원본의 네임스페이스별 digest 가 어느 쪽이 빠졌는지 말해 준다. M1 이 막는다 |
+| 원본이 바뀌면 타입이 뒤처진다 | PIN 을 올리기 전에는 영향이 없다. 올릴 때 검사 3, 7, 9 가 알려 준다 |
+| roblox-ts·`@rbxts/types` 갱신으로 깨진다 | 정확한 버전 고정. 올리는 것은 별도 작업으로 |
+| `@rbxts` 스코프를 못 얻는다 | 배포 전까지는 영향 없음. 다른 스코프면 소비자가 설정 두 곳을 추가해야 한다 [③ §4] |
+
+## 9. 확정한 결정
+
+| 결정 | 답 | 날짜 |
+|---|---|---|
+| D-6 원본보다 강한 타입을 기본으로 | 넣는다 | 2026-11-23 |
+| D-8 async 핸들러 | 전부 막는다 | 2026-11-23 |
+| D-12 두 솔버 규칙의 예외 | 둔다 | 2026-11-23 |
+| 패키지 이름 | 답 없음. `@rbxts/netweave` 로 진행하고 배포 전에 다시 묻는다(이름 사용 가능 여부는 조회하지 않았다) | — |
