@@ -1,0 +1,6 @@
+# Same versions as netweave/rokit.toml: the vendored tests have to run on what netweave runs them on.
+[tools]
+luau-lsp = "JohnnyMorganz/luau-lsp@1.70.1"
+rojo = "rojo-rbx/rojo@7.7.0"
+lune = "lune-org/lune@0.10.5"
+stylua = "JohnnyMorganz/StyLua@2.3.0"

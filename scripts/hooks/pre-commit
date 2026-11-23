@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs every check before a commit lands. Enable once per clone, because hooks are not tracked:
+#     git config core.hooksPath scripts/hooks
+#
+# The checks run over the working tree, not the index, so a partially staged file is checked as it
+# is on disk.
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if ! command -v pwsh >/dev/null 2>&1; then
+	echo "pre-commit: pwsh is not on PATH, so scripts/check.ps1 cannot run" >&2
+	exit 1
+fi
+
+pwsh -NoProfile -File scripts/check.ps1
+status=$?
+
+if [ "$status" -ne 0 ]; then
+	echo "" >&2
+	echo "pre-commit: $status check(s) failed; the commit was not made." >&2
+fi
+
+exit "$status"

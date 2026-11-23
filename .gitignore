@@ -1,2 +1,9 @@
 # 포팅 원본 (Luau). 읽기 전용 참고용, 자체 git 저장소
 /netweave/
+
+node_modules/
+/tests/consumer/include/
+/tests/consumer/out/
+*.rbxl
+*.rbxl.lock
+*.tgz

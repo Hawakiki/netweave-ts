@@ -1,0 +1,10 @@
+{
+	"name": "netweave-typescript",
+	"private": true,
+	"license": "MIT",
+	"devDependencies": {
+		"@rbxts/compiler-types": "3.0.0-types.0",
+		"@rbxts/types": "1.0.963",
+		"roblox-ts": "3.0.0"
+	}
+}
