@@ -476,12 +476,12 @@ declare namespace nw {
 	 */
 	type Factory<T> = (config: any) => Check<T> | LuaTuple<[check: Check<T>, stage: () => void]>;
 
-	/** A policy that can be attached. {@link Policy} is one that can also be configured. */
+	/** What `authorize` takes and {@link all} returns. {@link Policy} is one that can also be configured. */
 	interface Configured<T> {
 		readonly [policyOf]: (payload: T) => void;
 	}
 
-	/** What {@link policy} and {@link all} return, and what `authorize` takes. Call it to configure it. */
+	/** What {@link policy} returns. `authorize` takes it as it is, or called to configure it. */
 	interface Policy<T> extends Configured<T> {
 		(config: object): Configured<T>;
 	}
@@ -500,8 +500,13 @@ declare namespace nw {
 	 */
 	function policy<T = unknown>(factory: Factory<T>): Policy<T>;
 
-	/** Every policy must allow, left to right; the first denial wins. Put the cheap check first. */
-	function all<P extends [Configured<any>, ...Configured<any>[]]>(...policies: P): Policy<Accepted<P>>;
+	/**
+	 * Every policy must allow, left to right; the first denial wins. Put the cheap check first.
+	 *
+	 * Stricter than the original, whose type lets a composition be configured: the runtime raises on
+	 * every such call, so configure the members instead.
+	 */
+	function all<P extends [Configured<any>, ...Configured<any>[]]>(...policies: P): Configured<Accepted<P>>;
 
 	/** Approves the request. With a value, that value is what the next policy and the handler receive. */
 	function allow(value?: unknown): Verdict;

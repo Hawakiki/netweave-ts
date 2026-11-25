@@ -9,6 +9,8 @@
 	  - The four spellings of `Views`, as a hazard: annotating a local erases a namespace's diagnostics in
 	    Luau. All four are written below as ordinary code; extra_reject C1 and C2 hold that none erases.
 	  - "A scalar is not branded": it is here, so the assertion is the other way round.
+  - `nw.Policy` as what `nw.all` returns, twice: the runtime raises when a composition is called, so here
+    it is `nw.Configured`, and extra_reject P45 holds that it is not callable.
 */
 import nw, { types as t } from "@rbxts/netweave";
 import { carries, same } from "./equal_ok";
@@ -191,7 +193,7 @@ const nearCharacter = nw.policy((config: { maxStuds?: number }) => {
 same<typeof nearCharacter, nw.Policy<Shot>>(true);
 
 const composed = nw.all(allow, nearCharacter({ maxStuds: 12 }));
-same<typeof composed, nw.Policy<Shot>>(true);
+same<typeof composed, nw.Configured<Shot>>(true);
 
 const stop: () => void = nw.observe((rejection: nw.Rejection) => {
 	const channel: string = rejection.channel;
@@ -349,7 +351,7 @@ interface Kit {
 const canEquip: nw.Policy<Kit> = nw.policy(
 	() => (_ctx: nw.Ctx, request: Kit) => (request.primary > 0 ? nw.allow(request) : nw.deny("nothing equipped")),
 );
-export const both: nw.Policy<Kit> = nw.all(canEquip, canEquip);
+export const both: nw.Configured<Kit> = nw.all(canEquip, canEquip);
 export const attached: nw.Configured<Kit> = canEquip({ slots: 1 });
 
 // The two halves before `nw.policy` wraps them.

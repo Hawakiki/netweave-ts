@@ -48,6 +48,12 @@ const MUTATIONS = [
 		replace: "function all<P extends Configured<any>[]>",
 		quiet: ["P37"],
 	},
+	{
+		name: "all: a composition can be configured",
+		find: "(...policies: P): Configured<Accepted<P>>;",
+		replace: "(...policies: P): Policy<Accepted<P>>;",
+		quiet: ["P45"],
+	},
 	// G2
 	{
 		name: "G2 rate optional",

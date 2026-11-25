@@ -32,9 +32,9 @@ roblox-ts 게임이 `@rbxts/netweave` 를 설치해 7개 채널 클래스를 선
 | D4 | 패키지 정의 | `packages/netweave/package.json` |
 | D5 | 타입 테스트 | `tests/types/*_ok.ts`, `tests/types/*_reject.ts` |
 | D6 | 타입 테스트 실행기 | `tools/check-types.mjs` |
-| D7 | 소비자 통합 시험 | `tests/consumer/`, `tsconfig.consumer.json`, `tools/place.luau` |
+| D7 | 소비자 통합 시험 | `tests/consumer/`, `tsconfig.consumer.json`, `tools/consumer.mjs`, `tools/place.luau` |
 | D8 | 이름 대조 | `tools/exports.mjs`, `tools/keys.luau` |
-| D9 | 검사 묶음, hook | `scripts/check.ps1`, `scripts/hooks/pre-commit` |
+| D9 | 검사 묶음, hook | `scripts/check.ps1`, `scripts/hooks/pre-commit`, `tools/analyze.mjs` |
 | D10 | 툴체인 | `package.json`, `package-lock.json`, `rokit.toml`, `.luaurc`, `stylua.toml`, `.gitignore` |
 | D11 | 개발 워크플로우 | `README.md` |
 
@@ -89,6 +89,7 @@ git tree 해시(`src` `4eb31f70`, `tests` `6de3eba5`)로 한다. `git add` 로 �
 | `replicate` 리스너 값 | non-nil (실제로는 nil 이 옴) | `DeepReadonly<T> \| undefined` |
 | 채널 레코드 필드 | 읽을 수 있음 | 불투명 |
 | `t.instance("Sound")` | `Instance` | `Sound` |
+| `nw.all` 의 반환 | `Policy` 라 호출 가능(런타임은 항상 오류) | `Configured`, 호출하면 에러 |
 
 TS 가 원본보다 약한 곳도 막는다: 뷰에 변성 표시(W1. 실제로 막는 것은 `in` 이고 `out` 은 떼어도 같다), 불투명 채널(W2), 변수로 넘긴 오타 키는 `OnlyKeys`(P23,
 7개 클래스와 `configure`). 스펙 타입을 교차(`S & …`)하면 `maxBytes: "4"` 가 "never 에 대입 불가"로 바뀌어, 키만 역추론하는
@@ -115,7 +116,8 @@ yield 검출이 보지 못한다 [① §3-9, 추론]. query 는 원본이 yield 
 **D-11. 통합 시험은 tarball 을 대상으로 한다.** `npm pack` 한 것을 루트 `node_modules/@rbxts/netweave` 에 풀고 소비자
 게임을 컴파일한다. 배포되는 것과 같은 파일을 시험하고 링크 문제를 피한다. roblox-ts 는 tsconfig 가 있는 폴더의
 `node_modules` 를 요구하므로 `tsconfig.consumer.json` 은 루트에 둔다 [실측: 하위 폴더에 두면 거부됨]. 만든 place 를
-lune 에서 서버 역할과 클라이언트 역할로 각각 실행한다 [실측: 둘 다 exit 0, 서명이 Luau 판과 동일].
+lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한다. 처음 계획은 역할마다 따로 실행하는 것이었지만, DataModel 을
+따로 로드하고 remote 만 잇는 루프백이 실제로 돌아서 바꿨다 [실측]. 역할별 실행으로는 받은 값의 모양을 볼 수 없다.
 
 **D-12. 두 솔버 규칙의 범위.** `tools/place.luau` 는 두 솔버 모두 0건. 원본 사본은 이 저장소에서 분석하지 않는다.
 원본이 이미 검사했고 해시가 같음을 보장하며, 옛 솔버로는 574건이다 [③]. 원본을 require 하는 `hand.luau`,
@@ -164,14 +166,14 @@ lune 에서 서버 역할과 클라이언트 역할로 각각 실행한다 [실�
 - [x] 타입으로 지키는 보장(G1 `authorize`, G2 `rate`, G3 `audience`·`broadcast`, G6 방향)과 신뢰 브랜드마다 가드를 하나 풀어
       해당 거부 테스트가 빨개지는지 확인하고 Result 에 표로 남긴다. G4·G5 는 런타임 보장이라 원본 테스트가 맡는다
 
-결과: 거부 24/37/8 + `extra_reject` 83 = 152건, 허용 7파일(원본 5개 + `extra_ok` + 단언 도구 `equal_ok`). `index.d.ts` 는
+결과(Phase 3 시점): 거부 24/37/8 + `extra_reject` 83 = 152건, 허용 7파일(원본 5개 + `extra_ok` + 단언 도구 `equal_ok`). `index.d.ts` 는
 고치지 않았다. 허용 파일은 `declaration: true` 로 `rbxtsc` exit 0 이고, 출력 7개가 Luau 로 컴파일된다. 공개 타입 이름이
 허용 파일에 한 번도 쓰이지 않으면 `check-types.mjs` 가 실패한다.
 
 시간: `types` 1.3초, `types-mutate` 7.8초(10초 미만이라 check 에 넣었다), 전체 21단계 12.9초. `check.ps1` 은 인자가
 하나뿐인 명령을 글자 단위로 쪼개 넘기고 있어서 그 한 줄을 고쳤다.
 
-가드 변이 49건이 전부 빨강(`node tools/mutate-types.mjs`). 괄호 안은 빨개진 건수, "허용"은 `_ok` 파일의 진단 수.
+가드 변이 49건(Phase 4 에서 `nw.all` 한 건을 더해 50건)이 전부 빨강(`node tools/mutate-types.mjs`). 괄호 안은 빨개진 건수, "허용"은 `_ok` 파일의 진단 수.
 
 | 무엇을 풀었나 | 빨개진 거부 사례 |
 |---|---|
@@ -199,12 +201,65 @@ lune 에서 서버 역할과 클라이언트 역할로 각각 실행한다 [실�
 막는다. 나머지 `out`(Listener, Mirror, Handling, Invoker)도 떼면 초록이라 변이 대상에서 뺐다. 남는 구멍(P22, P24, P41, W3)은 `extra_reject.ts` 끝 주석에 있다.
 
 ### Phase 4 — 통합
-- [ ] `tests/consumer`: 7개 클래스, 양쪽 뷰의 모든 메서드, 공개 값 전부를 한 번 이상 사용
-- [ ] 돌려받는 테이블의 모양 확인(`diagnostics`, `config.snapshot`, `config.describe`, `protocol`, `validate`, `invoke`)
-- [ ] `tools/place.luau`: 역할 인자, 두 솔버 0건
-- [ ] `tests/consumer/hand.luau`: 같은 선언을 Luau 로 쓰고 서명을 비교
-- [ ] `tools/exports.mjs`: 런타임 키 ↔ 선언 ↔ 소비자 사용을 양방향으로 대조. 제외 목록은 사유와 함께, 쓸모없어지면 실패
-- [ ] check 에 추가: pack 목록, 소비자 컴파일(`declaration: true`), 두 역할 실행, 서명 비교, 이름 대조, stylua
+- [x] `tests/consumer`: 7개 클래스, 양쪽 뷰의 모든 메서드, 공개 값 전부를 한 번 이상 사용
+- [x] 돌려받는 테이블의 모양 확인(`diagnostics`, `config.snapshot`, `config.describe`, `protocol`, `validate`, `invoke`)
+- [x] `tools/place.luau`: 서버 하나와 클라이언트 둘의 루프백, 두 솔버 0건
+- [x] `tests/consumer/hand.luau`: 같은 선언을 Luau 로 쓰고 서명을 비교
+- [x] `tools/exports.mjs`: 런타임 키 ↔ 선언 ↔ 소비자 사용을 양방향으로 대조. 제외 목록은 사유와 함께, 쓸모없어지면 실패
+- [x] check 에 추가: pack 목록, 소비자 컴파일(`declaration: true`), 루프백 실행, 서명 비교, 이름 대조, stylua, luau-lsp
+
+결과: 단언 260개(server 157, Alice 65, Bob 38), 471 프레임(게임 시간 7.9초)을 0.5초에 돌린다. 시계는 실행기의 것이라 시간
+초과를 기다리는 데 시간이 들지 않는다. 서명 29,426바이트(채널 42개)가 Luau 판과 바이트 단위로 같다. 이름은 `nw` 23, `t` 29,
+`audience` 4, `store` 3, `config` 2, `Views` 4, 뷰 메서드 19가 런타임·선언·사용에서 모두 일치하고 제외는 26개다.
+
+단언의 종류: schema 45, replicate 32, reject 29, query 20, config 18, diagnostics 18, audience 12, ctx 12, session 10, store 10,
+validate 10, policy 9, protocol 9, vocabulary 8, outbound 6, send 6, intent 4, namespace 1, signal 1.
+
+시간: 새 단계 열 개가 12.5초(luau-lsp 둘이 5.3초, 컴파일 2.2초, 나머지는 각 1.5초 이하). 전체 31단계 25.8초. 산출물을 모두
+지운 상태에서도 26.0초로 통과했고, 루프백만 60번 되풀이해 실패 0번이다.
+
+**발견한 어긋남.** `index.d.ts` 는 한 곳을 고쳤다: `nw.all` 의 반환을 `Policy` 에서 `Configured` 로. 합성 정책을 호출하면 런타임이
+항상 오류를 내는데 타입은 허용하고 있었다. `extra_reject` P45 와 변이 하나를 더했다(거부 153건, 변이 50건). 또 스키마 33종 × 자리 25곳(825가지)을 타입 검사와 런타임 선언에 각각 넣어
+대조했다(임시 스크립트). 타입이 막는데 런타임이 받는 것은 0건, 타입이 받는데 런타임이 선언할 때 거부하는 것은 세 부류였다:
+기본값 있는 optional(P42), 키로 쓴 literal(P43), 방향 벡터의 정수 성분(P44). 셋 다 `Type<T>` 가 kind 를 들고 다니지 않아서
+생기고 선언 때 바로 오류가 나므로, `extra_reject.ts` 끝 목록에 적고 소비자에서 런타임이 거부하는지 확인한다.
+
+런타임·원본 문서 쪽(고치지 않고 원본에 알릴 것):
+
+| # | 무엇 | 근거 |
+|---|---|---|
+| R1 | 클라이언트가 첫 전송 전에 `nw.protocol()` 이나 `nw.signature()` 를 부르면 hello 를 보내지 않는다(`Driver.ensure` 가 이미 sealed 면 hello 앞에서 돌아감). 오래된 클라이언트가 `protocol` 에서 거부되지 않고 다른 스키마로 디코드된 값이 핸들러에 닿는다 | 실측: `flood` 를 클라이언트만 `u16` 으로 → 그대로면 `protocol` 거부 114줄, 먼저 부르면 0줄이고 핸들러가 [1, 2] 대신 [1, 5]를 받음 |
+| R2 | 상대편에 없는 인스턴스는 사이드카 배열에 nil 로 도착하고, 그래서 `#instances` 가 줄면 "instance count runs past the sidecar" 로 **같은 배치의 나머지가 모두 버려진다**. 정직한 클라이언트에서도 난다 | 실측(lune). 엔진이 배열 속 nil 을 어떻게 넘기는지는 Studio 확인이 필요 |
+| R3 | 핸들러가 없는 query 는 서버에서 어느 단계로도 보고되지 않는다. `Observer` 문서는 "서버가 이미 보고했다"고 한다 | 실측: `observe` 와 `diagnostics` 모두 0건 |
+| R4 | `Rejection.bytes`·`Tally.bytes` 는 문서로는 payload 크기인데 실제로는 채널 id 부터다 | 실측: `t.u8` 거부 3건이 6바이트 |
+| R5 | 원본의 타입과 허용 테스트(`api_ok.luau`)는 `nw.all` 이 설정할 수 있는 `Policy` 를 돌려준다고 하는데, 부르면 항상 오류다 | 소비자 단언. 여기서는 타입을 좁혔다(D-6) |
+
+**음성 대조.** 바꾼 것마다 exit 1 을 확인하고 되돌렸다.
+
+| 무엇을 바꿨나 | 빨개진 단계 |
+|---|---|
+| `index.d.ts` 값 하나 제거 | names, consumer-compile |
+| 없는 값·없는 스키마 추가, 제외한 이름 선언, 뷰 메서드(`send`) 이름 변경 | names |
+| `files` 에 `tests` 추가, `src` 제거, `private` 제거 | pack |
+| `hand.luau` 의 범위 하나, 채널 하나 | consumer-signature |
+| 공개 값 사용 제거(`milestone`), 이름만 쓰고 부르지 않음(`validate`) | names |
+| 단언 실패, 개수 불일치, 단언 제거, 같은 이름 두 번, `main` 이 아무것도 안 함 | consumer-play |
+| 서버를 안 띄움, 클라이언트를 안 띄움, `PostSimulation` 없음, 한 클라이언트에 전달 안 함 | consumer-play |
+| 전송 바이트 하나 변조(`parse` 로 거부되고 단언 실패) | consumer-play |
+| 출력의 메서드 호출 `:` → `.` 109곳 | consumer-play 104곳. 나머지 5곳은 값이 `nil` 이거나 받을 사람이 없는 주제라 바꿔도 같은 호출 |
+| 설치본 런타임 변이 20종(얼림, 필드 이름, 반환 순서, 정렬, audience, 합침, 제거 등) | consumer-play 20종 |
+| 소비자에 타입 오류, `files` 에 `tests`(통과한 산출물이 있는 상태에서) | 그 단계와 뒤 단계 전부. 뒤 단계는 실행되지 않고 실패하며 산출물도 지워진다 |
+| `place.luau` 타입 오류, 서식, `hand.luau` 타입 오류 | luau-lsp-old·new, stylua, luau-lsp-new |
+
+모든 바이트를 하나씩 뒤집은 1,783회(마지막 단언 몇 개를 더하기 전 판) 중, 실행마다 순서가 달라 표적을 놓친 525회를 빼고
+1,258회 적중해 1,132회를 알아챘다. 남은 126회는 위치로 보아 결과가 달라질 수 없는 바이트다: 해시가 맞으면 읽지 않는
+hello 의 이름공간 요약(68), 오차로 허용한 CFrame 의 하위 비트, 예산에서 거부되거나 더 새 값에 덮인 값, 시간 초과 뒤에 온
+응답, 핸들러가 보지 않는 인자.
+
+**루프백으로 확인하지 못한 것**(S2, S3 와 원본의 `roblox_runtime` 몫): 엔진의 실제 직렬화와 배열 속 nil, 프레임 안의 순서와
+deferred 신호, 손실·재정렬·throttle, 클라이언트 streaming, 플레이어가 나갈 때의 정리(`PlayerRemoving`), `protocol`·`direction`·
+`replicate` 단계의 거부와 resync, `vector` 가 원시값인 Roblox 의 `Vector3`(lune 은 userdata).
+`Vector2`, `Vector3`, `CFrame`, `Color3`, `Instance`, `Player`, `buffer` 는 lune 에서 모두 왕복했다.
 
 ### Phase 5 — 마무리
 - [ ] `README.md`: 설치, 검사, 사본 갱신만
@@ -221,8 +276,8 @@ lune 에서 서버 역할과 클라이언트 역할로 각각 실행한다 [실�
 | 4 | 거부 69/69 + `extra_reject` 전부, 표시한 줄마다 진단이 정확히 하나이고 문구를 포함. `_ok` 와 `index.d.ts` 는 0건 |
 | 5 | 가드를 하나씩 풀면 해당 거부 테스트가 빨강 (G1, G2, G3, G6, 신뢰 브랜드 각 1건 이상) |
 | 6 | 소비자 게임이 tarball 로 `rbxtsc` exit 0, `declaration: true` 포함 |
-| 7 | 서버·클라이언트 역할 실행 exit 0, 서명이 `hand.luau` 와 바이트 단위로 같음 |
-| 8 | 출력의 `:listen` 하나를 `.listen` 으로 바꾸면 7이 빨강 [실측: exit 1] |
+| 7 | 서버 하나와 클라이언트 둘의 루프백 실행 exit 0, 단언 수가 `expected.json` 과 같음, 서명이 `hand.luau` 와 바이트 단위로 같음 |
+| 8 | 출력의 `:listen` 하나를 `.listen` 으로 바꾸면 7이 빨강 [실측: exit 1, 소비자의 `listen` 전부] |
 | 9 | 이름 대조가 양방향으로 일치 |
 | 10 | tarball 목록이 D-2 와 정확히 같음 |
 | 11 | `tools/place.luau` 가 luau-lsp 두 솔버 모두 0건, stylua 통과 |
@@ -242,7 +297,7 @@ Studio (사용자가 실행, 닫기 전 필수):
 | 위험 | 대응 |
 |---|---|
 | `.d.ts` 와 런타임이 어긋나도 컴파일러가 모른다 | 이름 대조 + 소비자 실행 + 서명 비교 + 돌려받는 값 확인. 남는 구멍은 의미 변화이며, `vendor.mjs` 가 보여 주는 차이를 사람이 본다 |
-| lune 의 place 는 Roblox 가 아니다(remote, 이벤트는 stub) | S1~S3 을 닫기 조건으로 둔다 |
+| lune 의 place 는 Roblox 가 아니다(remote, 이벤트, 시계는 실행기의 것) | S1~S3 을 닫기 조건으로 둔다 |
 | S1 이 실패한다 | `main` 을 감싸는 Luau 한 파일로 우회할 수 있는지 먼저 본다. 안 되면 D-1 을 다시 정한다 |
 | 선언 모듈이 빠져 모든 클라이언트가 거부된다 | M0 에는 규약뿐이다. 원본의 네임스페이스별 digest 가 어느 쪽이 빠졌는지 말해 준다. M1 이 막는다 |
 | 원본이 바뀌면 타입이 뒤처진다 | PIN 을 올리기 전에는 영향이 없다. 올릴 때 검사 3, 7, 9 가 알려 준다 |

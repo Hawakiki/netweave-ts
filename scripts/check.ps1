@@ -8,7 +8,9 @@
 	    pwsh scripts/check.ps1 -Show        print every step's full output, not only failures
 
 	Every step runs even after one fails, so one run reports the whole picture; the exit code is the
-	number of failed steps. The shape is netweave's own scripts/check.ps1.
+	number of failed steps. The exception is a step that reads what a failed one was to write: it fails
+	without running, so it cannot pass over what an older run left. The same steps run when -Only names
+	one that needs them. The shape is netweave's own scripts/check.ps1.
 
 	The vendored copy is not analysed here: netweave analyses it, the pin proves it is the same bytes,
 	and under the old solver it cannot pass (PLAN-M0 D-12).
@@ -26,8 +28,8 @@ Push-Location $root
 try {
 	$steps = [System.Collections.Generic.List[object]]::new()
 
-	function Add-Step([string] $name, [string[]] $command) {
-		$steps.Add([pscustomobject]@{ Name = $name; Command = $command })
+	function Add-Step([string] $name, [string[]] $command, [string] $needs = "") {
+		$steps.Add([pscustomobject]@{ Name = $name; Command = $command; Needs = $needs })
 	}
 
 	Add-Step "vendor" @("node", "tools/vendor.mjs", "--verify")
@@ -45,12 +47,30 @@ try {
 	}
 	$runtime | ForEach-Object { Add-Step $_.BaseName @("lune", "run", "packages/netweave/tests/$($_.BaseName)") }
 
+	# The package as it would ship, and a roblox-ts game that plays against it (tools/consumer.mjs).
+	Add-Step "pack" @("node", "tools/consumer.mjs", "pack")
+	Add-Step "consumer-compile" @("node", "tools/consumer.mjs", "compile") "pack"
+	Add-Step "consumer-declarations" @("node", "tools/consumer.mjs", "declarations") "consumer-compile"
+	Add-Step "consumer-place" @("node", "tools/consumer.mjs", "place") "consumer-compile"
+	Add-Step "consumer-play" @("node", "tools/consumer.mjs", "play") "consumer-place"
+	Add-Step "consumer-signature" @("node", "tools/consumer.mjs", "signature") "consumer-play"
+	Add-Step "names" @("node", "tools/exports.mjs")
+
+	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau")
+	Add-Step "luau-lsp-old" @("node", "tools/analyze.mjs", "old")
+	Add-Step "luau-lsp-new" @("node", "tools/analyze.mjs", "new")
+
 	if ($Only -ne "") {
-		$steps = @($steps | Where-Object { $_.Name -like "*$Only*" })
-		if ($steps.Count -eq 0) {
+		$wanted = @($steps | Where-Object { $_.Name -like "*$Only*" } | ForEach-Object { $_.Name })
+		if ($wanted.Count -eq 0) {
 			Write-Host "no step matches '$Only'" -ForegroundColor Red
 			exit 1
 		}
+		# Backwards, because a step only ever needs an earlier one.
+		for ($index = $steps.Count - 1; $index -ge 0; $index--) {
+			if ($wanted -contains $steps[$index].Name -and $steps[$index].Needs -ne "") { $wanted += $steps[$index].Needs }
+		}
+		$steps = @($steps | Where-Object { $wanted -contains $_.Name })
 	}
 
 	$failed = [System.Collections.Generic.List[string]]::new()
@@ -65,12 +85,17 @@ try {
 		# A missing executable is a terminating error under `pwsh -File`, and $LASTEXITCODE would keep
 		# the previous step's value. Start from a sentinel so "did not run" cannot read as "passed".
 		$global:LASTEXITCODE = -1
-		try {
-			$output = & $exe @rest 2>&1 | ForEach-Object { "$_" }
-			$code = $LASTEXITCODE
-		} catch {
-			$output = @("$_")
+		if ($step.Needs -ne "" -and $failed -contains $step.Needs) {
+			$output = @("not run, because $($step.Needs) failed")
 			$code = -1
+		} else {
+			try {
+				$output = & $exe @rest 2>&1 | ForEach-Object { "$_" }
+				$code = $LASTEXITCODE
+			} catch {
+				$output = @("$_")
+				$code = -1
+			}
 		}
 		$seconds = ($clock.Elapsed - $started).TotalSeconds.ToString("0.0")
 		$label = $step.Name.PadRight($width)

@@ -1,0 +1,20 @@
+{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"downlevelIteration": true,
+		"module": "commonjs",
+		"moduleResolution": "Node",
+		"noLib": true,
+		"resolveJsonModule": true,
+		"forceConsistentCasingInFileNames": true,
+		"moduleDetection": "force",
+		"strict": true,
+		"target": "ESNext",
+		"declaration": true,
+		"typeRoots": ["node_modules/@rbxts"],
+		"rootDir": "tests/consumer/src",
+		"outDir": "tests/consumer/out",
+		"baseUrl": "tests/consumer/src"
+	},
+	"include": ["tests/consumer/src"]
+}

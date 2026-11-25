@@ -245,12 +245,12 @@ const owns = nw.policy<X>((config: { slots?: number }) => {
 });
 same<typeof owns, nw.Policy<X>>(true);
 
-// `all` asks for what every member asks for.
+// `all` asks for what every member asks for. The original calls it a `Policy`; a composition cannot be configured.
 const merged = nw.all(
 	owns,
 	nw.policy(() => (_ctx: nw.Ctx, r: { y: number }) => nw.allow(r)),
 );
-same<typeof merged, nw.Policy<X & { y: number }>>(true);
+same<typeof merged, nw.Configured<X & { y: number }>>(true);
 
 // Handlers -------------------------------------------------------------------------------------
 

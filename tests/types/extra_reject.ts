@@ -1,4 +1,4 @@
-// netweave:expect 83
+// netweave:expect 84
 /*
 	What must not type-check here and has no case in the original's rejection files: what Luau's
 	analyzer accepts in silence, what only TypeScript can get wrong, and every class by name where the
@@ -53,10 +53,13 @@ export const p33 = nw.command({
 
 // P34. Composed policies ask for the intersection, so one that does not fit is not hidden by one that does.
 const reads = nw.policy(() => (_ctx: nw.Ctx, r: { x: number }) => nw.allow(r));
-export const p34 = nw.command({ data: X, rate: 1, authorize: nw.all(reads, other) }); // netweave:reject 'Policy<{ x: number; } & { y: string; }>' is not assignable to type 'Configured<
+export const p34 = nw.command({ data: X, rate: 1, authorize: nw.all(reads, other) }); // netweave:reject 'Configured<{ x: number; } & { y: string; }>' is not assignable to type 'Configured<
 
 // P37. Composing nothing would authorize everyone.
 export const p37 = nw.all(); // netweave:reject Expected at least 1 arguments, but got 0
+
+// P45. Configuring a composition. The original's type allows it, and every such call raises.
+export const p45 = nw.all(allow, reads)({}); // netweave:reject This expression is not callable
 
 // E7. An `any` policy inside `nw.all` does not reach the channel: in Luau it erases the namespace's views.
 const anyPolicy = nw.policy(() => (_ctx: nw.Ctx, _r: any) => nw.allow());
@@ -368,6 +371,14 @@ nw.configure({ rules: { parse: "loud" } }); // netweave:reject '"loud"' is not a
 	  - P41, `{ ... } as never`: a cast asks for no check. The declaration is checked again at runtime.
 	  - W3, a frozen struct passed to a parameter with mutable fields: readonly properties are assignable to
 	    mutable ones in TypeScript. The value is frozen, so the write raises.
+	  - P42, `t.array(t.optional(t.u8, 5))`: an optional with a default carries a plain `number`, so it is not
+	    told from `t.u8` here. The same goes for a map key, a set element, another optional, a vector
+	    component and a query's `returns`. Each raises at declaration.
+	  - P43, `t.map(t.literal("a"), …)`: a literal's payload is an enum's of one variant. It raises at
+	    declaration, as a set element too.
+	  - P44, `t.unitVector3(t.u8)`: every number schema is a `Type<number>`. It raises at declaration.
+
+	P42, P43 and P44 raise in tests/consumer/src/server/main.server.ts, under "schema".
 
 	P38 and P39 are accepted and live in extra_ok.ts. E6, an unannotated inline policy inside `nw.all`,
 	cannot infer its payload: a limit of inference rather than a guarantee, so it is not pinned.
