@@ -90,8 +90,13 @@ git tree 해시(`src` `4eb31f70`, `tests` `6de3eba5`)로 한다. `git add` 로 �
 | 채널 레코드 필드 | 읽을 수 있음 | 불투명 |
 | `t.instance("Sound")` | `Instance` | `Sound` |
 
-TS 가 원본보다 약한 곳도 막는다: 뷰에 `in`/`out` 변성 표시(W1), 불투명 채널(W2), 변수로 넘긴 오타 키는 `Exact`(P23).
-`Exact` 가 다른 진단을 알아보기 어렵게 만들면 빼고 사유를 여기에 적는다.
+TS 가 원본보다 약한 곳도 막는다: 뷰에 `in`/`out` 변성 표시(W1), 불투명 채널(W2), 변수로 넘긴 오타 키는 `OnlyKeys`(P23,
+7개 클래스와 `configure`). 스펙 타입을 교차(`S & …`)하면 `maxBytes: "4"` 가 "never 에 대입 불가"로 바뀌어, 키만 역추론하는
+동형 매핑 타입을 썼다. 대가로 인라인 오타의 "Did you mean" 제안은 `maxbytes is not a key of nw.command` 로 바뀐다.
+남는 약점은 W3 하나다: 얼린 struct 를 가변 파라미터에 넘기는 것은 TS 가 막지 못하고 런타임 freeze 가 막는다.
+
+타입만 편하게 한 것 두 가지: `audience.select` 의 subject 는 `any` 대신 주석으로 정하는 제네릭(기본 `unknown`),
+`store.of` 는 `Map` 외에 문자열 키 레코드도 받는다(배열은 0부터 세므로 받지 않는다).
 
 **D-7. 금지 문구는 타입에 싣는다.** `authorize?: Forbidden<"A channel that authorizes is …">`. 문구가 진단에 그대로
 나온다 [①]. 필수 키 누락은 일반 TS 문구가 되므로 JSDoc 과 원본의 런타임 메시지가 보완한다. 타입 정의, JSDoc, 문구는
@@ -136,13 +141,19 @@ lune 에서 서버 역할과 클라이언트 역할로 각각 실행한다 [실�
 - [x] `node tools/vendor.mjs --verify`: 작업 트리의 바이트 해시와 PIN 비교
 - [x] `d9f6185` 반입
 - [x] check 에 추가: 해시 검증, 원본 런타임 테스트(목록은 폴더에서 읽음, `roblox_runtime` 제외)
-- [ ] **S1 을 먼저 확인한다** (사용자가 Studio 에서 실행). 실패하면 D-1·D-2 가 바뀌므로 Phase 2 로 넘어가지 않는다
+- [x] **S1 을 먼저 확인한다** (사용자가 Studio 에서 실행). 실패하면 D-1·D-2 가 바뀌므로 Phase 2 로 넘어가지 않는다.
+      통과(2026-11-25, 1인 Play, `reports/spike/s1/make.mjs`): 양쪽 해시 `1680415792` 동일, `command`·`event`·`query`·
+      `replicate` 왕복, 거부 0건. 클라이언트 스크립트 하나가 netweave 만 import 해도 다른 스크립트의 선언이 막히지 않았다
 
 ### Phase 2 — 공개 타입
-- [ ] `reports/spike/types/index.d.ts`(199줄)에서 출발해 영어 JSDoc 과 함께 정리
-- [ ] `nw` 값 23개(`internal` 제외), `t` 값 29개(`isType` 제외), `config` 는 `snapshot`·`describe` 만
-- [ ] 원본 공개 타입 이름(`nw` 22, `t` 17) 중 옮길 것과 뺄 것을 정하고, 뺀 것은 사유를 주석에
-- [ ] D-6 의 강화와 약점 대책(변성, 불투명 채널, `Exact`)
+- [x] `reports/spike/types/index.d.ts`(199줄)에서 출발해 영어 JSDoc 과 함께 정리
+- [x] `nw` 값 23개(`internal` 제외), `t` 값 29개(`isType` 제외), `config` 는 `snapshot`·`describe` 만
+- [x] 원본 공개 타입 이름(`nw` 22, `t` 17) 중 옮길 것과 뺄 것을 정하고, 뺀 것은 사유를 주석에
+- [x] D-6 의 강화와 약점 대책(변성, 불투명 채널, `Exact`)
+
+뺀 공개 타입: `Descriptor`, `Encoding`(스키마는 불투명), `*Payload` 6종(TS 가 추론). `nw` 22개는 전부 있다.
+검증: 스파이크의 허용 파일과 거부 110건을 새 `index.d.ts` 로 다시 돌려 통과, tarball 소비자 컴파일과 두 역할 실행 통과,
+서명 동일. 타입 검사는 500채널 0.77초, 2000채널 2.34초(스파이크 판 0.72초, 2.17초).
 
 ### Phase 3 — 타입 테스트
 - [ ] `tools/check-types.mjs`(`reports/spike/layout/`, 27줄)를 옮기고, `index.d.ts` 자체의 진단도 0인지 보게 한다
