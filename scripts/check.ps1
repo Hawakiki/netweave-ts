@@ -31,6 +31,8 @@ try {
 	}
 
 	Add-Step "vendor" @("node", "tools/vendor.mjs", "--verify")
+	Add-Step "types" @("node", "tools/check-types.mjs")
+	Add-Step "types-mutate" @("node", "tools/mutate-types.mjs")
 
 	# Read from the folder, because a hand-kept list drifts. An empty folder is a failure rather than
 	# zero steps that all passed.
@@ -58,6 +60,8 @@ try {
 	foreach ($step in $steps) {
 		$started = $clock.Elapsed
 		$exe, $rest = $step.Command
+		# One argument comes back as a bare string, and splatting a string passes its characters.
+		$rest = @($rest)
 		# A missing executable is a terminating error under `pwsh -File`, and $LASTEXITCODE would keep
 		# the previous step's value. Start from a sentinel so "did not run" cannot read as "passed".
 		$global:LASTEXITCODE = -1

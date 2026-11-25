@@ -90,7 +90,7 @@ git tree 해시(`src` `4eb31f70`, `tests` `6de3eba5`)로 한다. `git add` 로 �
 | 채널 레코드 필드 | 읽을 수 있음 | 불투명 |
 | `t.instance("Sound")` | `Instance` | `Sound` |
 
-TS 가 원본보다 약한 곳도 막는다: 뷰에 `in`/`out` 변성 표시(W1), 불투명 채널(W2), 변수로 넘긴 오타 키는 `OnlyKeys`(P23,
+TS 가 원본보다 약한 곳도 막는다: 뷰에 변성 표시(W1. 실제로 막는 것은 `in` 이고 `out` 은 떼어도 같다), 불투명 채널(W2), 변수로 넘긴 오타 키는 `OnlyKeys`(P23,
 7개 클래스와 `configure`). 스펙 타입을 교차(`S & …`)하면 `maxBytes: "4"` 가 "never 에 대입 불가"로 바뀌어, 키만 역추론하는
 동형 매핑 타입을 썼다. 대가로 인라인 오타의 "Did you mean" 제안은 `maxbytes is not a key of nw.command` 로 바뀐다.
 남는 약점은 W3 하나다: 얼린 struct 를 가변 파라미터에 넘기는 것은 TS 가 막지 못하고 런타임 freeze 가 막는다.
@@ -156,13 +156,47 @@ lune 에서 서버 역할과 클라이언트 역할로 각각 실행한다 [실�
 서명 동일. 타입 검사는 500채널 0.77초, 2000채널 2.34초(스파이크 판 0.72초, 2.17초).
 
 ### Phase 3 — 타입 테스트
-- [ ] `tools/check-types.mjs`(`reports/spike/layout/`, 27줄)를 옮기고, `index.d.ts` 자체의 진단도 0인지 보게 한다
-- [ ] 거부: `types_reject`(24), `api_reject`(37), `config_reject`(8)
-- [ ] 거부: `extra_reject` — 원본이 놓치던 것, async, canary, 약점(W1 W2 P23). 스파이크의 39건 중 진단이 2개인 사례는
+- [x] `tools/check-types.mjs`(`reports/spike/layout/`, 27줄)를 옮기고, `index.d.ts` 자체의 진단도 0인지 보게 한다
+- [x] 거부: `types_reject`(24), `api_reject`(37), `config_reject`(8)
+- [x] 거부: `extra_reject` — 원본이 놓치던 것, async, canary, 약점(W1 W2 P23). 스파이크의 39건 중 진단이 2개인 사례는
       나눈다(실행기는 줄당 하나만 허용)
-- [ ] 허용: `types_ok`, `api_ok`, `config_ok`, `trade_ok`, `tutorial_ok` (원본 5파일 1,756줄이 기준)
-- [ ] 타입으로 지키는 보장(G1 `authorize`, G2 `rate`, G3 `audience`·`broadcast`, G6 방향)과 신뢰 브랜드마다 가드를 하나 풀어
+- [x] 허용: `types_ok`, `api_ok`, `config_ok`, `trade_ok`, `tutorial_ok` (원본 5파일 1,756줄이 기준)
+- [x] 타입으로 지키는 보장(G1 `authorize`, G2 `rate`, G3 `audience`·`broadcast`, G6 방향)과 신뢰 브랜드마다 가드를 하나 풀어
       해당 거부 테스트가 빨개지는지 확인하고 Result 에 표로 남긴다. G4·G5 는 런타임 보장이라 원본 테스트가 맡는다
+
+결과: 거부 24/37/8 + `extra_reject` 83 = 152건, 허용 7파일(원본 5개 + `extra_ok` + 단언 도구 `equal_ok`). `index.d.ts` 는
+고치지 않았다. 허용 파일은 `declaration: true` 로 `rbxtsc` exit 0 이고, 출력 7개가 Luau 로 컴파일된다. 공개 타입 이름이
+허용 파일에 한 번도 쓰이지 않으면 `check-types.mjs` 가 실패한다.
+
+시간: `types` 1.3초, `types-mutate` 7.8초(10초 미만이라 check 에 넣었다), 전체 21단계 12.9초. `check.ps1` 은 인자가
+하나뿐인 명령을 글자 단위로 쪼개 넘기고 있어서 그 한 줄을 고쳤다.
+
+가드 변이 49건이 전부 빨강(`node tools/mutate-types.mjs`). 괄호 안은 빨개진 건수, "허용"은 `_ok` 파일의 진단 수.
+
+| 무엇을 풀었나 | 빨개진 거부 사례 |
+|---|---|
+| G1 `authorize` 선택(command / query) | A3 (1) / A4 (1) |
+| G1 정책 페이로드 검사 없음(command / query) | P1 P33 P34 (3) / P1b (1) |
+| G1 `nw.all()` 빈 합성 | P37 (1) |
+| G2 `rate` 선택 | A1 A2 E8 R1 R2 (5) |
+| G3 `audience` 선택(state·event / replicate) | A7 R4 (2) / R5 (1) |
+| G3 `broadcast` 를 모든 audience 에 | A12 P40 W5 (3) |
+| G6 서버 뷰 / 클라이언트 뷰 / replicate 서버 뷰 | A9 A23 C1 W5 W6 W8 (6) / A10 A11 W1 W7 (4) / A23 (1) |
+| `Trusted` = 원래 타입 / 표시를 선택으로 | A13 A16 A17 A24 E7 E7b P13 P14 W4 (9) / 7 |
+| `Untrusted` = 원래 타입 / signal 이 `Trusted` 를 줌 | A13 A18 P13 P15 P15b P15c (6) / 6 |
+| `validate` 의 `NotUntrusted` | P15 P15b P15c (3) |
+| 금지 키 7종(Authorize, Budget, Audience, Reply, Store, Arrive, Data) | 4, 4, 1, 1, 2, 2, 1 |
+| `OnlyKeys` | A28 A33 G1 G3 G5 G7 V1–V10 (16) |
+| `Sync` / 정책 검사 반환 / `handle` 반환 | P30 P30b P30c (3) / P21 P31 (2) / P27 P32 (2) |
+| `in` 제거: Sender, Publisher, Broadcaster, Invoker, Handling | W1, W5, W6, W7, W8 (각 1) |
+| 채널 필드를 읽게 함 | A34 A35 A36 W2 (4) |
+| replicate 값의 `undefined` / 얼림 / store 모양 | P18 (1) / P19 (1) / P3 P4 P4b (3) |
+| `store.of` 배열, `Type` 불변성, `Snapshot` 쓰기 | S1 (1), T2 (1), A26 G8 (2) |
+| `MapKey`, `NonEmpty`, 이중 optional, optional 배열, query optional | 3, 3, 1, 2, 1 |
+| any 로 무너짐: `PayloadOf`, struct, command 값, `ctx` | 허용 파일이 빨강(api_ok 만 34, 32, 5, 6) |
+
+`Inbound<out V>` 의 `out` 은 떼어도 초록이다. 콜백 인자는 TS 가 이미 공변으로 비교하므로 W4 는 `out` 이 아니라 브랜드가
+막는다. 나머지 `out`(Listener, Mirror, Handling, Invoker)도 떼면 초록이라 변이 대상에서 뺐다. 남는 구멍(P22, P24, P41, W3)은 `extra_reject.ts` 끝 주석에 있다.
 
 ### Phase 4 — 통합
 - [ ] `tests/consumer`: 7개 클래스, 양쪽 뷰의 모든 메서드, 공개 값 전부를 한 번 이상 사용
