@@ -55,6 +55,10 @@ try {
 	Add-Step "consumer-place" @("node", "tools/consumer.mjs", "place") "consumer-compile"
 	Add-Step "consumer-play" @("node", "tools/consumer.mjs", "play") "consumer-place"
 	Add-Step "consumer-signature" @("node", "tools/consumer.mjs", "signature") "consumer-play"
+	# The place for the Studio checks, played here so that it is known to work before Studio opens it.
+	Add-Step "studio-compile" @("node", "tools/consumer.mjs", "studio-compile") "pack"
+	Add-Step "studio-place" @("node", "tools/consumer.mjs", "studio-place") "studio-compile"
+	Add-Step "studio-play" @("node", "tools/consumer.mjs", "studio-play") "studio-place"
 	Add-Step "names" @("node", "tools/exports.mjs")
 
 	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/src")
@@ -119,7 +123,7 @@ try {
 		Write-Host ("{0} of {1} steps failed: {2}" -f $failed.Count, $steps.Count, ($failed -join ", ")) -ForegroundColor Red
 	}
 
-	Write-Host "not run: roblox_runtime and the Studio checks in docs/milestone need Studio" -ForegroundColor DarkGray
+	Write-Host "not run: roblox_runtime, and the Studio checks (tests/studio/studio.rbxl in Studio)" -ForegroundColor DarkGray
 
 	exit $failed.Count
 } finally {

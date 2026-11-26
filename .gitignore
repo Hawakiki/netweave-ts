@@ -4,6 +4,8 @@
 node_modules/
 /tests/consumer/include/
 /tests/consumer/out/
+/tests/studio/include/
+/tests/studio/out/
 *.rbxl
 *.rbxl.lock
 *.tgz

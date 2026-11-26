@@ -1,0 +1,51 @@
+# netweave-typescript
+
+netweave(Luau)를 roblox-ts 에서 쓰기 위한 패키지 `@rbxts/netweave` 의 개발 저장소. 계획과 결정은
+`docs/milestone/` 에 있다.
+
+## 설치
+
+필요한 것: Node(24 에서 확인), PowerShell 7(`pwsh`), git, [rokit](https://github.com/rojo-rbx/rokit).
+
+```sh
+npm ci                                   # roblox-ts, @rbxts/types (버전 고정)
+rokit install                            # rojo, lune, stylua, luau-lsp (rokit.toml)
+lune setup                               # lune 의 타입, .luaurc 가 가리킨다
+git config core.hooksPath scripts/hooks  # 커밋 전에 검사 전체
+```
+
+luau-lsp 검사에는 Roblox 전역 타입 `globalTypes.d.luau` 가 필요하다. 기본 경로가 없으면
+`NETWEAVE_GLOBAL_TYPES` 환경 변수로 위치를 준다.
+
+## 검사
+
+```sh
+pwsh scripts/check.ps1               # 전부
+pwsh scripts/check.ps1 -Only studio  # 이름에 studio 가 들어간 단계와 그 앞 단계
+pwsh scripts/check.ps1 -Show         # 통과한 단계의 출력도
+```
+
+종료 코드는 실패한 단계 수다. 앞 단계가 실패하면 그 산출물을 읽는 단계는 실행하지 않고 실패한다. 단계별 명령은
+`tools/*.mjs` 머리 주석에 있다.
+
+## 원본 사본
+
+`packages/netweave/{src,tests,LICENSE}` 는 netweave 한 커밋에 `packages/netweave/patches/` 를 이름 순으로 적용한
+것이다. 직접 고치지 않는다(`vendor` 단계가 막는다).
+
+```sh
+node tools/vendor.mjs --from <netweave clone> --commit <커밋>   # 반입(패치 적용, PIN.json 갱신)
+node tools/vendor.mjs --verify                                  # 사본 = 원본 + 패치인지
+```
+
+패치 추가: 사본을 고친 뒤 `git diff --relative=packages/netweave > packages/netweave/patches/NNNN-이름.patch`
+(맨 위에 이유 한 단락), `git checkout` 으로 사본을 되돌리고 다시 반입한다. 원본을 올릴 때 패치가 안 맞으면
+반입이 멈춘다. 고쳐 쓰거나, 원본이 이미 고쳤으면 지운다.
+
+## Studio 확인
+
+`pwsh scripts/check.ps1 -Only studio` 가 `tests/studio/studio.rbxl` 을 만들고 루프백으로 먼저 돌린다.
+
+1. Studio 에서 `tests/studio/studio.rbxl` 을 연다.
+2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
+3. Server 창 Output 의 `[STUDIO]` 줄을 확인한다. 마지막 줄이 `RESULT PASS` 면 통과다.

@@ -7,9 +7,11 @@
 	    node tools/consumer.mjs place         rojo
 	    node tools/consumer.mjs play          the place, server and clients joined (tools/place.luau)
 	    node tools/consumer.mjs signature     the protocol signature against tests/consumer/hand.luau
+	    node tools/consumer.mjs studio-compile, studio-place, studio-play
+	                                          the same for tests/studio, the place for the Studio checks
 
-	Each stage reads what an earlier one wrote, so each begins by deleting what it and every later one
-	write, and deletes it again when it fails. A stage whose input is missing says which stage makes it.
+	Each stage reads what an earlier one wrote, so each begins by deleting what it and every stage that
+	reads it write, and deletes it again when it fails. A stage whose input is missing says which stage makes it.
 	Nothing here can pass over what an older run left behind.
 */
 import { spawnSync } from "node:child_process";
@@ -33,6 +35,13 @@ const place = path.join(consumer, "consumer.rbxl");
 const signature = path.join(out, "signature.txt");
 const tsconfig = at("tsconfig.consumer.json");
 const project = path.join(consumer, "default.project.json");
+
+/* The Studio checks (PLAN-M0 S2, S3): played here first, so Studio is not where a mistake in them shows. */
+const studio = at("tests", "studio");
+const studioOut = path.join(studio, "out");
+const studioInclude = path.join(studio, "include");
+const studioPlace = path.join(studio, "studio.rbxl");
+const studioSignature = path.join(studioOut, "signature.txt");
 
 function fail(message) {
 	throw new Error(message);
@@ -116,17 +125,26 @@ function pack() {
 
 // compile -------------------------------------------------------------------------------------------
 
-function compile() {
+function compileGame(game, config, rojo, includePath, folder, declares) {
 	const cli = at("node_modules", "roblox-ts", "out", "CLI", "cli.js");
-	run(process.execPath, [cli, "build", "-p", tsconfig, "--type", "game", "--rojo", project, "--includePath", include]);
-	const sources = listFiles(path.join(consumer, "src")).filter(file => file.endsWith(".ts"));
-	const made = listFiles(out);
+	run(process.execPath, [cli, "build", "-p", config, "--type", "game", "--rojo", rojo, "--includePath", includePath]);
+	const sources = listFiles(path.join(game, "src")).filter(file => file.endsWith(".ts"));
+	const made = listFiles(folder);
 	const lua = made.filter(file => /\.luau?$/.test(file)).length;
 	const declared = made.filter(file => file.endsWith(".d.ts")).length;
-	if (sources.length === 0 || lua !== sources.length || declared !== sources.length) {
-		fail(`${sources.length} sources became ${lua} Luau files and ${declared} declaration files; there must be one of each per source`);
+	if (sources.length === 0 || lua !== sources.length || declared !== (declares ? sources.length : 0)) {
+		const want = declares ? "one of each per source" : "one Luau file per source and no declaration files";
+		fail(`${sources.length} sources became ${lua} Luau files and ${declared} declaration files; there must be ${want}`);
 	}
-	return `${sources.length} sources, ${lua} Luau files, ${declared} declaration files`;
+	return `${sources.length} sources, ${lua} Luau files${declares ? `, ${declared} declaration files` : ""}`;
+}
+
+function compile() {
+	return compileGame(consumer, tsconfig, project, include, out, true);
+}
+
+function compileStudio() {
+	return compileGame(studio, at("tsconfig.studio.json"), path.join(studio, "default.project.json"), studioInclude, studioOut, false);
 }
 
 /* What a package that depends on this game would see. An error here is a type that cannot be written down. */
@@ -177,6 +195,15 @@ function compareSignature() {
 	return run("lune", ["run", "tests/consumer/hand", relative(signature)]);
 }
 
+function buildStudioPlace() {
+	run("rojo", ["build", path.join(studio, "default.project.json"), "--output", studioPlace]);
+	return `${relative(studioPlace)}, ${fs.statSync(studioPlace).size} bytes; open it in Studio for S2 and S3`;
+}
+
+function playStudio() {
+	return run("lune", ["run", "tools/place", relative(studioPlace), relative(path.join(studio, "expected.json")), relative(studioSignature)]);
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "pack", needs: [], makes: [tarball, installed], work: pack },
@@ -185,7 +212,23 @@ const STAGES = [
 	{ name: "place", needs: [out, include], makes: [place], work: buildPlace },
 	{ name: "play", needs: [place], makes: [signature], work: play },
 	{ name: "signature", needs: [signature], makes: [], work: compareSignature },
+	{ name: "studio-compile", needs: [installed], makes: [studioOut, studioInclude], work: compileStudio },
+	{ name: "studio-place", needs: [studioOut, studioInclude], makes: [studioPlace], work: buildStudioPlace },
+	{ name: "studio-play", needs: [studioPlace], makes: [studioSignature], work: playStudio },
 ];
+
+/* The stage and every later one that reads, however indirectly, what it writes. */
+function readersOf(index) {
+	const written = new Set(STAGES[index].makes);
+	const found = [STAGES[index]];
+	for (const later of STAGES.slice(index + 1)) {
+		if (later.needs.some(file => written.has(file))) {
+			found.push(later);
+			for (const file of later.makes) written.add(file);
+		}
+	}
+	return found;
+}
 
 function main() {
 	const index = STAGES.findIndex(stage => stage.name === process.argv[2]);
@@ -195,7 +238,7 @@ function main() {
 	}
 	const stage = STAGES[index];
 	const clear = () => {
-		for (const { makes } of STAGES.slice(index)) {
+		for (const { makes } of readersOf(index)) {
 			for (const file of makes) fs.rmSync(file, { recursive: true, force: true });
 		}
 	};
