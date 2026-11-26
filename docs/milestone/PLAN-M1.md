@@ -98,8 +98,9 @@ S3 위험뿐이다. 실제로 필요한 경우가 나오면 plugin 설정 하나
 **D-7. 원래 타입 오류를 가리지 않는다.** roblox-ts 는 바뀐 프로그램만 진단하므로, 바뀐 식 안의 오류가 사라진다 [스파이크].
 transformer 가 원래 파일의 `getPreEmitDiagnostics` 를 직접 보고하고, 중복은 뺀다.
 
-**D-8. 버전 고정.** TypeScript 5.5.3, roblox-ts 3.0.0 과 정확히 맞을 때만 동작하고, 다르면 로드할 때 어느 버전이 필요한지
-말하며 실패한다. 올리는 것은 별도 작업이다.
+**D-8. 버전 고정.** TypeScript 5.5.3, roblox-ts 3.0.0 과 정확히 맞을 때만 동작하고, 다르면 어느 버전이 필요한지 말하는
+**진단**으로 빌드를 멈춘다(로드 중 예외는 roblox-ts 가 경고로 바꾸고 transformer 없이 빌드한다, Phase 0). 올리는 것은
+별도 작업이다.
 
 **D-9. TypeScript 로 쓰고 tsc 로 빌드한다.** AST 를 다루는 코드라 타입의 이득이 크다. 출력은 roblox-ts 가 `plugins` 로
 `require` 하는 CommonJS 이고, 빌드는 검사 묶음의 한 단계다. 의존성은 이미 고정된 `typescript` 뿐이다.
@@ -107,10 +108,21 @@ transformer 가 원래 파일의 `getPreEmitDiagnostics` 를 직접 보고하고
 ## 6. Tasks
 
 ### Phase 0 — 확인
-- [ ] roblox-ts 가 패키지 하위 경로 import(`@rbxts/netweave/macros`)를 Luau require 로 풀어 주는지. 안 되면 D-3 의 stub 위치를
+- [x] roblox-ts 가 패키지 하위 경로 import(`@rbxts/netweave/macros`)를 Luau require 로 풀어 주는지. 안 되면 D-3 의 stub 위치를
       다시 정한다
-- [ ] X1 에 roblox-ts 의 rojo 해석(어느 파일이 클라이언트에 복제되는지)을 쓸 수 있는지. 내부 API 면 경로 규칙으로 물러난다
-- [ ] D-7 의 중복 보고가 실제로 생기는지
+- [x] X1 에 roblox-ts 의 rojo 해석(어느 파일이 클라이언트에 복제되는지)을 쓸 수 있는지. 내부 API 면 경로 규칙으로 물러난다
+- [x] D-7 의 중복 보고가 실제로 생기는지
+- [x] (더함) 진입 스크립트가 netweave 를 간접으로 불러오는지 알 수 있는지(D-4)
+
+결과(2026-11-26, 임시 프로젝트, 탐침은 `reports/spike/m1-phase0/transformer.js`):
+
+| 확인 | 결과 | 계획에 주는 영향 |
+|---|---|---|
+| 하위 경로 import | `TS.import(..., "@rbxts", "netweave", "macros")` 로 풀리고 rojo 가 `macros` ModuleScript 를 만든다. transformer 가 호출을 바꾸면 import 는 빠진다. 없으면 stub 이 모듈 로드 때 오류를 낸다 | D-3 그대로. 오류 위치는 호출한 줄을 가리키게 한다 |
+| rojo 해석 | `@roblox-ts/rojo-resolver`(roblox-ts 가 `=1.1.0` 으로 고정한 공개 패키지)의 `getNetworkType`: ServerScriptService → Server, StarterPlayerScripts → Client, ReplicatedStorage·ReplicatedFirst → Unknown | X1 = Server 또는 Client 위치의 namespace. rojo 설정은 tsconfig 폴더에서 찾고, 다른 곳이면 plugin 설정 `rojo` 로 준다(이 저장소의 시험이 그렇다) |
+| 원래 진단 | transformer 를 켜면 매크로 인자 안의 오류(`Cannot find name`)가 사라지고 exit 0. transformer 가 `getPreEmitDiagnostics` 를 보고하면 한 번만 나온다: roblox-ts 는 transformer 오류가 있으면 자기 검사 전에 멈춘다(`compileFiles.js` 114행) | D-7: 중복 걱정은 없다. 대신 실패한 실행에서는 transformer 가 보고한 것만 보이므로 바꾼 파일만이 아니라 전부 보고한다 |
+| 로드 실패 | transformer 가 로드 중 예외를 던지면 roblox-ts 는 "not found" 경고만 내고 transformer 없이 빌드를 계속한다 | D-8: 버전 불일치는 예외가 아니라 진단으로 낸다(진단은 빌드를 멈춘다). TypeScript 는 roblox-ts 가 넘기는 `ts` 만 쓴다 |
+| 간접 import | `ts.resolveModuleName` 으로 import 그래프를 따라가면, netweave 를 불러오지 않는 진입 스크립트(일반 LocalScript, ReplicatedFirst 로딩)를 가려낸다 | D-4 그대로 |
 
 ### Phase 1 — 패키지와 안전장치
 - [ ] T1 뼈대, tsconfig `plugins` 로 로드, D-8 버전 검사
@@ -143,7 +155,7 @@ transformer 가 원래 파일의 `getPreEmitDiagnostics` 를 직접 보고하고
 | 5 | 매크로 인자 안의 타입 오류가 transformer 를 켠 빌드에서도 보고된다(D-7) |
 | 6 | transformer 없이 빌드한 소비자가 실행 첫 줄에서 D-3 의 오류로 실패한다 |
 | 7 | S3 경쟁 재현 옵션에서 자동 등록이 없으면 실패, 있으면 통과. netweave 를 불러오지 않는 진입 스크립트의 출력은 transformer 유무와 같다 |
-| 8 | 버전이 다르면 로드할 때 실패하고 필요한 버전을 말한다 |
+| 8 | 버전이 다르면 빌드가 진단으로 멈추고 필요한 버전을 말한다 |
 
 ## 8. Risks
 
