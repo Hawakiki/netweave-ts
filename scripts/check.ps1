@@ -12,8 +12,9 @@
 	without running, so it cannot pass over what an older run left. The same steps run when -Only names
 	one that needs them. The shape is netweave's own scripts/check.ps1.
 
-	The vendored copy is not analysed here: netweave analyses it, the pin proves it is the same bytes,
-	and under the old solver it cannot pass (PLAN-M0 D-12).
+	The vendored copy is netweave plus packages/netweave/patches, and the vendor step proves it. Only the
+	new solver analyses it, through what requires it, because under the old one it cannot pass (PLAN-M0
+	D-12); stylua checks all of it, because a patch has to keep netweave's formatting.
 #>
 [CmdletBinding()]
 param(
@@ -56,7 +57,7 @@ try {
 	Add-Step "consumer-signature" @("node", "tools/consumer.mjs", "signature") "consumer-play"
 	Add-Step "names" @("node", "tools/exports.mjs")
 
-	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau")
+	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/src")
 	Add-Step "luau-lsp-old" @("node", "tools/analyze.mjs", "old")
 	Add-Step "luau-lsp-new" @("node", "tools/analyze.mjs", "new")
 

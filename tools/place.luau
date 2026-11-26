@@ -17,7 +17,8 @@
 
 	What the scripts print is the result (tests/consumer/src/shared/check.ts). The exit code is 1 when
 	an assertion fails, when a side makes a different number of them than expected.json says, when a
-	thread raises, when a script does not finish, or when nothing crossed the wire in some direction.
+	thread raises, when a script does not finish, when nothing crossed the wire in some direction, or
+	when a client's first batch does not open with its hello.
 
 	What this is not: Roblox. Order within a frame, the engine's own serialisation, throttling, packet
 	loss and the client's instance streaming are not here, and the Studio checks in PLAN-M0 section 7
@@ -67,6 +68,8 @@ type World = {
 	--[[ Packets and bytes this side was sent. ]]
 	packets: number,
 	bytes: number,
+	--[[ A client's first batch on the reliable remote, and whether it opened with a hello. ]]
+	greeted: boolean?,
 }
 
 type Timer = { at: number, world: World, thread: thread, arguments: { any } }
@@ -300,6 +303,15 @@ local function send(remote: any, from: World, to: World, sender: any, ...: any)
 		to.bytes += buffer.len(packed)
 		if remote:IsA("UnreliableRemoteEvent") and buffer.len(packed) > UNRELIABLE_LIMIT then
 			failed(from, `{buffer.len(packed)} bytes were put on {remote.Name}, and the engine drops those`)
+		end
+		--[[ The batch version, then channel id 0 and kind 1: a hello (WIRE-FORMAT.md §4). Read off the
+		     wire because a client that skips it is not refused by a server on another build, and
+		     nothing above the remotes can see the difference. ]]
+		if not from.isServer and remote.ClassName == "RemoteEvent" and from.greeted == nil then
+			from.greeted = buffer.len(packed) >= 3
+				and buffer.readu8(packed, 0) == 1
+				and buffer.readu8(packed, 1) == 0
+				and buffer.readu8(packed, 2) == 1
 		end
 	end
 	local arguments: any = { n = 0 }
@@ -551,6 +563,7 @@ local function newWorld(name: string, isServer: boolean, source: string): World
 		signature = nil,
 		packets = 0,
 		bytes = 0,
+		greeted = nil,
 	}
 	local globals: { [string]: any } = {}
 	for key, value in roblox do
@@ -699,6 +712,14 @@ local function judge(expected: { [string]: number })
 		end
 		if world.packets == 0 or world.bytes == 0 then
 			failed(world, "nothing arrived here over the wire")
+		end
+		if not world.isServer and world.greeted ~= true then
+			failed(
+				world,
+				if world.greeted == nil
+					then "sent nothing on the reliable remote, so it never said hello"
+					else "its first batch did not open with a hello, so a server on another build would not refuse it"
+			)
 		end
 		if world.signature == nil then
 			failed(world, "nothing printed a signature")

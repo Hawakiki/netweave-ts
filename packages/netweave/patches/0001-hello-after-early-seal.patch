@@ -1,0 +1,57 @@
+Say hello after an early seal.
+
+A client that called nw.protocol() or nw.signature() before its first packet sealed the numbering
+there, so Driver's ensure() found it sealed and returned before the client's hello. A server on
+another build then had nothing to refuse, and decoded that client's payloads as the wrong channels.
+
+The hello is now tied to the protocol it carried rather than to the seal: a client sealed by its
+own nw.protocol() still greets on its first send or receive, and a Namespace.reset() still makes
+the next protocol greet again.
+
+Found by the netweave-typescript loopback (tools/place.luau), which now fails when a client's first
+reliable batch does not open with a hello; Bob in tests/consumer asks for the protocol first.
+Kept here only: netweave itself is unchanged (PLAN-M0 D-1).
+
+diff --git a/src/transport/Driver.luau b/src/transport/Driver.luau
+index 46806bb..d7b7001 100644
+--- a/src/transport/Driver.luau
++++ b/src/transport/Driver.luau
+@@ -154,6 +154,17 @@ function Driver.install()
+ 		half of the suite, where the benchmark declares its channels after the tests have run
+ 		(`PLAN-M4-BUG` phase 6).
+ 	]]
++	--[[
++		The protocol this client's hello carried (netweave-typescript patch 0001).
++
++		Compared with the protocol rather than kept as a flag, for the reason above: a reset replaces
++		the protocol, so the next one is greeted again. Without it a client that called
++		`nw.protocol()` or `nw.signature()` before its first packet found the numbering sealed,
++		returned before the hello, and a server on another build decoded that client's payloads as
++		the wrong channels instead of refusing them.
++	]]
++	local greeted: unknown = nil
++
+ 	local function ensure()
+ 		--[[ After the seal, and on the server only: every policy's server stage, once. Asked on
+ 		     every send and receive because `Namespace.protocol()` seals too, from a game that
+@@ -164,7 +175,11 @@ function Driver.install()
+ 				Namespace.runStages()
+ 			end
+ 
+-			return
++			--[[ A client sealed by its own `nw.protocol()` has not said hello yet, and goes on to say
++			     it; `Namespace.seal` below returns the protocol it already has. ]]
++			if isServer or greeted == Namespace.protocol() then
++				return
++			end
+ 		end
+ 
+ 		Namespace.seal()
+@@ -187,6 +202,7 @@ function Driver.install()
+ 		]]
+ 		if not isServer then
+ 			local protocol = Namespace.protocol()
++			greeted = protocol
+ 			outbound.hello(Outbound.SERVER, protocol.hash, protocol.namespaces)
+ 		end
+ 	end

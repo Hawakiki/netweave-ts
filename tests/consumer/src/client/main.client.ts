@@ -190,10 +190,6 @@ function ask() {
 	equal("query: past callsInFlight the caller refuses itself", strings[0], "2 calls already waiting, the limit is 2");
 	equal("query: and the two before it are answered", [strings[1], strings[2]], [`${me.Name} waited 0`, `${me.Name} waited 0`]);
 
-	/*
-		Here and not at the top: a client that asks for its own protocol before its first packet never
-		greets the server with it.
-	*/
 	const [theirs] = session.client.hash.invoke(true);
 	equal("protocol: both sides compute one hash", nw.protocol().hash, theirs);
 }
@@ -292,6 +288,12 @@ function own() {
 }
 
 function main() {
+	/*
+		Bob asks for the protocol before his first packet, the way a game that prints its hash at
+		startup does. tools/place.luau fails unless his first batch still opens with the hello
+		(packages/netweave/patches/0001).
+	*/
+	if (!isAlice) nw.protocol();
 	session.client.ready.send(true);
 	check("session: the server began", waitFor(() => turns.size() > 0));
 	if (isAlice) {

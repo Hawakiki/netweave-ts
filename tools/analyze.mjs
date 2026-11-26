@@ -5,7 +5,8 @@
 	    node tools/analyze.mjs new    the same, and what requires the vendored runtime
 
 	The vendored runtime needs the new solver, and analysing a file that requires it analyses it too, so
-	those files have one solver only. Roblox's types come from globalTypes.d.luau, which is not in this
+	those files have one solver only. That is also what analyses the files packages/netweave/patches
+	changes: a diagnostic in one is reported like one in ours. Roblox's types come from globalTypes.d.luau, which is not in this
 	repository; lune's come from the alias in .luaurc.
 */
 import { spawnSync } from "node:child_process";

@@ -26,7 +26,7 @@ roblox-ts 게임이 `@rbxts/netweave` 를 설치해 7개 채널 클래스를 선
 
 | # | 산출물 | 경로 |
 |---|---|---|
-| D1 | 원본 사본과 고정 정보 | `packages/netweave/{src,tests,LICENSE}`, `packages/netweave/PIN.json` |
+| D1 | 원본 사본과 고정 정보, 패치 | `packages/netweave/{src,tests,LICENSE}`, `packages/netweave/PIN.json`, `packages/netweave/patches/` |
 | D2 | 사본 반입·검증 | `tools/vendor.mjs` |
 | D3 | 공개 타입 | `packages/netweave/index.d.ts` |
 | D4 | 패키지 정의 | `packages/netweave/package.json` |
@@ -39,7 +39,7 @@ roblox-ts 게임이 `@rbxts/netweave` 를 설치해 7개 채널 클래스를 선
 | D11 | 개발 워크플로우 | `README.md` |
 
 ```
-packages/netweave/     src/ tests/ LICENSE PIN.json   ← 원본 그대로
+packages/netweave/     src/ tests/ LICENSE PIN.json   ← 원본 + patches/
                        index.d.ts package.json        ← 우리 것
 tests/types/           *_ok.ts  *_reject.ts
 tests/consumer/        src/{shared,server,client}  hand.luau  default.project.json
@@ -57,13 +57,18 @@ tools/  scripts/  docs/milestone/
 | 런타임을 TS 로 재작성 | 하지 않음 |
 | Luau·Wally·rbxm 배포 | 원본 몫 |
 | npm publish, 원격 저장소, 사용자용 문서 | 사용자 |
-| 원본 결함 수정(`Protocol.difference` 등) | `~/netweave`. 고쳐지면 PIN 을 올려 받는다 |
+| 원본(`~/netweave`) 수정 | 하지 않는다. 이 포트에 필요한 수정만 `patches/` 로 둔다(D-1) |
 
 ## 5. Design decisions
 
-**D-1. core 는 원본 그대로다.** 사본을 고치지 않는다. 고칠 일이 생기면 원본에서 고치고 다시 반입한다. 검사는
-git tree 해시(`src` `4eb31f70`, `tests` `6de3eba5`)로 한다. `git add` 로 재면 줄바꿈을 LF 로 바꾼 뒤의 값이라 CRLF 로
-망가진 사본이 통과하므로, 작업 트리의 **바이트 그대로** Node 에서 계산한다.
+**D-1. core 는 원본 + 이 저장소의 패치다.** 사본을 직접 고치지 않는다. 고칠 일은
+`packages/netweave/patches/NNNN-이름.patch`(위에 이유 한 단락)로 쓰고 다시 반입하며, 원본 `~/netweave` 는 건드리지
+않는다(2026-11-26 결정, 처음에는 "원본에서 고치고 다시 반입"이었다). 반입은 원본 커밋의 blob 에 패치를 이름 순으로
+적용하고, 하나라도 안 맞으면 사본을 건드리지 않고 멈춘다. PIN 은 원본의 git tree 해시(`src` `4eb31f70`, `tests`
+`6de3eba5`)와 패치 뒤의 해시(`patched`)를 둘 다 둔다. `--verify` 는 디스크가 `patched` 와 같은지 보고, 임시 사본에서
+패치를 되돌려 원본 해시가 나오는지, 다시 적용해 디스크와 같은지 본다. 그래서 원본 clone 없이도 "차이는 패치뿐"이
+증명된다. `git add` 로 재면 줄바꿈을 LF 로 바꾼 뒤의 값이라 CRLF 로 망가진 사본이 통과하므로, 작업 트리의
+**바이트 그대로** Node 에서 계산한다.
 
 **D-2. 사본을 패키지 폴더 안에 둔다.** `package.json` 의 `files` 는 상위 폴더를 가리킬 수 없어서, 밖에 두면 배포
 준비 폴더가 필요하다. `src` 옆에 `tests` 를 두면 원본 테스트의 `../src` 도 그대로 풀린다. 이 배치에서 원본 런타임
@@ -145,7 +150,9 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 - [x] check 에 추가: 해시 검증, 원본 런타임 테스트(목록은 폴더에서 읽음, `roblox_runtime` 제외)
 - [x] **S1 을 먼저 확인한다** (사용자가 Studio 에서 실행). 실패하면 D-1·D-2 가 바뀌므로 Phase 2 로 넘어가지 않는다.
       통과(2026-11-25, 1인 Play, `reports/spike/s1/make.mjs`): 양쪽 해시 `1680415792` 동일, `command`·`event`·`query`·
-      `replicate` 왕복, 거부 0건. 클라이언트 스크립트 하나가 netweave 만 import 해도 다른 스크립트의 선언이 막히지 않았다
+      `replicate` 왕복, 거부 0건. 클라이언트 스크립트 하나가 netweave 만 import 해도 다른 스크립트의 선언이 막히지 않았다.
+      **정정:** 그 클라이언트는 시작하자마자 `nw.protocol()` 을 불렀으므로(R1) hello 가 나가지 않았다. "거부 0건"은
+      프로토콜 확인의 증거가 아니다. 문자열 require 와 왕복이 된다는 결론은 그대로다
 
 ### Phase 2 — 공개 타입
 - [x] `reports/spike/types/index.d.ts`(199줄)에서 출발해 영어 JSDoc 과 함께 정리
@@ -224,11 +231,11 @@ validate 10, policy 9, protocol 9, vocabulary 8, outbound 6, send 6, intent 4, n
 기본값 있는 optional(P42), 키로 쓴 literal(P43), 방향 벡터의 정수 성분(P44). 셋 다 `Type<T>` 가 kind 를 들고 다니지 않아서
 생기고 선언 때 바로 오류가 나므로, `extra_reject.ts` 끝 목록에 적고 소비자에서 런타임이 거부하는지 확인한다.
 
-런타임·원본 문서 쪽(고치지 않고 원본에 알릴 것):
+런타임·원본 문서 쪽(R1 만 패치로 고쳤다. 나머지는 그대로):
 
 | # | 무엇 | 근거 |
 |---|---|---|
-| R1 | 클라이언트가 첫 전송 전에 `nw.protocol()` 이나 `nw.signature()` 를 부르면 hello 를 보내지 않는다(`Driver.ensure` 가 이미 sealed 면 hello 앞에서 돌아감). 오래된 클라이언트가 `protocol` 에서 거부되지 않고 다른 스키마로 디코드된 값이 핸들러에 닿는다 | 실측: `flood` 를 클라이언트만 `u16` 으로 → 그대로면 `protocol` 거부 114줄, 먼저 부르면 0줄이고 핸들러가 [1, 2] 대신 [1, 5]를 받음 |
+| R1 | 클라이언트가 첫 전송 전에 `nw.protocol()` 이나 `nw.signature()` 를 부르면 hello 를 보내지 않는다(`Driver.ensure` 가 이미 sealed 면 hello 앞에서 돌아감). 오래된 클라이언트가 `protocol` 에서 거부되지 않고 다른 스키마로 디코드된 값이 핸들러에 닿는다 | 실측: `flood` 를 클라이언트만 `u16` 으로 → 그대로면 `protocol` 거부 114줄, 먼저 부르면 0줄이고 핸들러가 [1, 2] 대신 [1, 5]를 받음. **패치 0001 로 고침**(아래) |
 | R2 | 상대편에 없는 인스턴스는 사이드카 배열에 nil 로 도착하고, 그래서 `#instances` 가 줄면 "instance count runs past the sidecar" 로 **같은 배치의 나머지가 모두 버려진다**. 정직한 클라이언트에서도 난다 | 실측(lune). 엔진이 배열 속 nil 을 어떻게 넘기는지는 Studio 확인이 필요 |
 | R3 | 핸들러가 없는 query 는 서버에서 어느 단계로도 보고되지 않는다. `Observer` 문서는 "서버가 이미 보고했다"고 한다 | 실측: `observe` 와 `diagnostics` 모두 0건 |
 | R4 | `Rejection.bytes`·`Tally.bytes` 는 문서로는 payload 크기인데 실제로는 채널 id 부터다 | 실측: `t.u8` 거부 3건이 6바이트 |
@@ -261,6 +268,14 @@ deferred 신호, 손실·재정렬·throttle, 클라이언트 streaming, 플레�
 `replicate` 단계의 거부와 resync, `vector` 가 원시값인 Roblox 의 `Vector3`(lune 은 userdata).
 `Vector2`, `Vector3`, `CFrame`, `Color3`, `Instance`, `Player`, `buffer` 는 lune 에서 모두 왕복했다.
 
+**R1 패치(2026-11-26).** `patches/0001-hello-after-early-seal.patch`: `Driver.ensure` 가 hello 를 봉인이 아니라 hello 에
+실은 protocol 에 묶는다(`Namespace.reset()` 뒤의 새 protocol 은 다시 인사한다). 회귀 시험은 실행기에 있다:
+클라이언트가 신뢰 remote 에 처음 보낸 배치가 hello(버전 1, id 0, 종류 1)로 시작하지 않으면 실패하고, 소비자의 Bob 은
+첫 전송 전에 `nw.protocol()` 을 부른다. 원본 Driver 로는 consumer-play 가 "Bob: its first batch did not open with a hello"로
+실패하고, 위 `flood` 재현은 먼저 불러도 `protocol` 거부 114줄로 바뀌어 잘못 디코드된 값이 닿지 않는다. 반입 도구의 음성
+대조(사본 수정, 패치 수정, 패치·사본 함께 수정, 패치 제거, 이름이 틀린 파일, PIN 의 두 해시, 수정된 사본 위 반입, 맞지
+않는 패치 반입) 9건 모두 exit 1, 맞지 않는 패치는 사본을 건드리지 않았다.
+
 ### Phase 5 — 마무리
 - [ ] `README.md`: 설치, 검사, 사본 갱신만
 - [ ] Studio 확인(§7 S2, S3)을 사용자가 실행. S1 은 Phase 1 에서 끝났어야 한다
@@ -271,7 +286,7 @@ deferred 신호, 손실·재정렬·throttle, 클라이언트 streaming, 플레�
 | # | 기준 |
 |---|---|
 | 1 | `pwsh scripts/check.ps1` 이 exit 0 |
-| 2 | 사본의 tree 해시 = PIN. 한 글자를 바꾸면 빨강 |
+| 2 | 사본의 tree 해시 = PIN. 한 글자를 바꾸면 빨강. 패치를 되돌리면 원본의 해시 |
 | 3 | 원본 런타임 테스트 18/18 |
 | 4 | 거부 69/69 + `extra_reject` 전부, 표시한 줄마다 진단이 정확히 하나이고 문구를 포함. `_ok` 와 `index.d.ts` 는 0건 |
 | 5 | 가드를 하나씩 풀면 해당 거부 테스트가 빨강 (G1, G2, G3, G6, 신뢰 브랜드 각 1건 이상) |
@@ -301,6 +316,7 @@ Studio (사용자가 실행, 닫기 전 필수):
 | S1 이 실패한다 | `main` 을 감싸는 Luau 한 파일로 우회할 수 있는지 먼저 본다. 안 되면 D-1 을 다시 정한다 |
 | 선언 모듈이 빠져 모든 클라이언트가 거부된다 | M0 에는 규약뿐이다. 원본의 네임스페이스별 digest 가 어느 쪽이 빠졌는지 말해 준다. M1 이 막는다 |
 | 원본이 바뀌면 타입이 뒤처진다 | PIN 을 올리기 전에는 영향이 없다. 올릴 때 검사 3, 7, 9 가 알려 준다 |
+| 패치가 원본과 갈라진다 | 패치가 안 맞으면 반입이 멈춘다. 맞더라도 반입이 패치 목록을 출력하니, 원본이 이미 고쳤는지 본다 |
 | roblox-ts·`@rbxts/types` 갱신으로 깨진다 | 정확한 버전 고정. 올리는 것은 별도 작업으로 |
 | `@rbxts` 스코프를 못 얻는다 | 배포 전까지는 영향 없음. 다른 스코프면 소비자가 설정 두 곳을 추가해야 한다 [③ §4] |
 
@@ -311,4 +327,5 @@ Studio (사용자가 실행, 닫기 전 필수):
 | D-6 원본보다 강한 타입을 기본으로 | 넣는다 | 2026-11-23 |
 | D-8 async 핸들러 | 전부 막는다 | 2026-11-23 |
 | D-12 두 솔버 규칙의 예외 | 둔다 | 2026-11-23 |
+| D-1 원본 결함을 어디서 고치나 | netweave-typescript 에서만(`patches/`). 원본은 그대로 | 2026-11-26 |
 | 패키지 이름 | 답 없음. `@rbxts/netweave` 로 진행하고 배포 전에 다시 묻는다(이름 사용 가능 여부는 조회하지 않았다) | — |
