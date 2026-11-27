@@ -1,6 +1,6 @@
 # PLAN-M2 — 핸들러 결합 데코레이터
 
-**Status:** Studio 확인(M2-S1) 대기. 나머지는 끝났다(2026-11-27, §10). API 는 2026-11-27 에 사용자가 정했다(§9).
+**Status:** 끝났다. M2-S1 은 2026-11-27 Studio 에서 통과(§10). API 는 2026-11-27 에 사용자가 정했다(§9).
 **Depends on:** M1(transformer, `@rbxts/netweave/macros` 와 stub, N3). M1-S1 은 Studio 확인 대기 [M1 §10].
 **Blocks:** 없음. M3(직렬화 코드 생성)는 다른 갈래에서 따로 진행하고 나중에 합친다(D-9).
 
@@ -299,7 +299,7 @@ Phase 0 이 남긴 물음(세 가지 변환이 한 파일에서 만나는 경우
 ### Phase 4 — 재생과 Studio place
 - [x] `handlers` 게임: compile → place → play(Phase 0 의 재생을 옮기고 클라이언트 쪽 `@listen` 과 replicate 를 더함), transformer 없는 빌드가 import 줄에서 멈춤
 - [x] `tests/studio-handlers/`: M1-S1 의 게임에서 핸들러를 클래스로 옮긴 것, 루프백 통과(보통 순서와 경쟁 순서)
-- [ ] Studio 확인 M2-S1(사용자)
+- [x] Studio 확인 M2-S1(사용자, 2026-11-27 통과, §10)
 
 결과(2026-11-27). 만든 것: `tests/transformer/src/handlers/`(6파일)와 단계 `handlers-compile`·`-place`·`-play`·`-bare`,
 `tests/studio-handlers/`(12파일)와 `tsconfig.studio-handlers.json`, `tools/consumer.mjs` 의 `studio-handlers-*` 4단계.
@@ -458,7 +458,7 @@ Studio(사용자): **M2-S1** 데코레이터로 쓴 place 가 클라이언트 2�
 
 ## 10. Result
 
-2026-11-27 기준. M2-S1 은 Studio 에서 확인한 뒤 여기에 더한다.
+2026-11-27 기준. M2-S1 은 같은 날 Studio 에서 확인했다.
 
 | 항목 | 결과 |
 |---|---|
@@ -471,7 +471,7 @@ Studio(사용자): **M2-S1** 데코레이터로 쓴 place 가 클라이언트 2�
 | Studio place 루프백 | M2-S1 `tests/studio-handlers`: 단언 49개(서버 13, 클라이언트 18·18), 보통 순서와 지는 순서 모두 `[M2-S1] RESULT PASS` |
 | 음성 대조 | 25건 모두 해당 단계가 실패하고, 되돌린 뒤 `git status -s`·diff 동일, `vendor --verify` 통과 |
 | M2 전과 같은 출력 | M1 의 transformer 로 지은 `studio-macro`·`wire`·`generated` 의 Luau 24파일이 지금 것과 바이트 동일 |
-| Studio | **M2-S1 사용자 확인 대기**: `tests/studio-handlers/studio-handlers.rbxl`, 절차는 README |
+| Studio | M2-S1 통과(2026-11-27, Test → Clients and Servers, 플레이어 2명): `[M2-S1] RESULT PASS`, 서버 13·클라이언트 18·18 통과, 서명 `1788217912` 가 루프백과 같다. 엔진에서도 static 메서드가 생성 전에 두 클라이언트를 듣고, 기다리던 command 가 `new` 안에서 생성자 본문 뒤에 처리되고, 둘째 인스턴스는 런타임이 거부했다 |
 
 기준(§7)별 증거:
 
@@ -498,7 +498,6 @@ Studio(사용자): **M2-S1** 데코레이터로 쓴 place 가 클라이언트 2�
 
 미룬 일:
 
-- **Studio 확인 M2-S1**(사용자).
 - 채널에서 핸들러 타입을 꺼내는 도우미 타입(`nw.Heard<…>`), 핸들러 모듈 자동 import(§9).
 - 생성자가 없는 파생 클래스 가운데 기반이 제네릭·한정 이름인 경우에 생성자 써 주기(지금은 오류로 직접 쓰게 한다).
 - H2 를 데코레이터 없는 직접 `listen` 둘에도, H5 를 "넘기기만 하고 만들지 않음"에도 넓히는 것. 지금은 따라갈 수 있는 것만 말한다.
