@@ -32,9 +32,18 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 때는 `node tools/check-transformer.mjs build`. 시험 픽스처는 `tests/transformer/src/`, 기대 진단은 해당 줄 끝의
 `// expect: TS2322` 같은 주석이다.
 
+빌드 진단은 `// expect: netweave <메시지 일부>` 로 쓴다. `macros.d.ts` 에 매크로를 더하면 transformer 의 `MACROS` 에도
+더해야 한다(`transformer-contract` 가 양쪽을 맞춘다).
+
 ```sh
-pwsh scripts/check.ps1 -Only transformer   # transformer 빌드와 시험(pack 포함)
+pwsh scripts/check.ps1 -Only transformer      # transformer 빌드와 시험(pack 포함)
+pwsh scripts/check.ps1 -Only consumer-macro   # 매크로 소비자(tests/consumer-macro)
 ```
+
+매크로 소비자는 `tests/consumer` 의 게임과 단언을 그대로 쓰고 `tests/consumer-macro/src` 의 파일만 바꿔 끼운다. 파일을
+더하면 `tsconfig.consumer-macro.json` 의 `exclude` 와 `tests/consumer-macro/default.project.json` 의 배치에도 더한다
+(`consumer-macro-compile` 이 셋을 맞춘다). transformer 는 pack 해서 `node_modules/rbxts-transformer-netweave` 에 설치한
+이름으로 부른다. 스키마를 `types.*` 로 직접 쓰는 곳은 `tools/consumer.mjs` 의 `HAND` 에 적힌 것만 허용된다.
 
 ## 원본 사본
 

@@ -62,13 +62,23 @@ try {
 	Add-Step "studio-play" @("node", "tools/consumer.mjs", "studio-play") "studio-place"
 	# The transformer, and roblox-ts with and without it (tools/check-transformer.mjs).
 	Add-Step "transformer-build" @("node", "tools/check-transformer.mjs", "build")
+	Add-Step "transformer-contract" @("node", "tools/check-transformer.mjs", "contract") "transformer-build"
 	Add-Step "transformer-load" @("node", "tools/check-transformer.mjs", "load") @("transformer-build", "pack")
 	Add-Step "transformer-originals" @("node", "tools/check-transformer.mjs", "originals") @("transformer-build", "pack")
 	Add-Step "transformer-versions" @("node", "tools/check-transformer.mjs", "versions") "transformer-build"
+	Add-Step "transformer-generated" @("node", "tools/check-transformer.mjs", "generated") @("transformer-build", "pack")
+	Add-Step "transformer-refused" @("node", "tools/check-transformer.mjs", "refused") @("transformer-build", "pack")
 	Add-Step "transformer-macros" @("node", "tools/check-transformer.mjs", "macros") @("transformer-build", "pack")
 	Add-Step "transformer-absent-compile" @("node", "tools/check-transformer.mjs", "absent-compile") "pack"
 	Add-Step "transformer-absent-place" @("node", "tools/check-transformer.mjs", "absent-place") "transformer-absent-compile"
 	Add-Step "transformer-absent-play" @("node", "tools/check-transformer.mjs", "absent-play") "transformer-absent-place"
+	# The consumer game again, its schemas written as types and the transformer installed by name (PLAN-M1 T5).
+	Add-Step "consumer-macro-pack" @("node", "tools/consumer.mjs", "macro-pack") "transformer-build"
+	Add-Step "consumer-macro-hand" @("node", "tools/consumer.mjs", "macro-hand")
+	Add-Step "consumer-macro-compile" @("node", "tools/consumer.mjs", "macro-compile") @("pack", "consumer-macro-pack")
+	Add-Step "consumer-macro-place" @("node", "tools/consumer.mjs", "macro-place") "consumer-macro-compile"
+	Add-Step "consumer-macro-play" @("node", "tools/consumer.mjs", "macro-play") "consumer-macro-place"
+	Add-Step "consumer-macro-signature" @("node", "tools/consumer.mjs", "macro-signature") "consumer-macro-play"
 	Add-Step "names" @("node", "tools/exports.mjs")
 
 	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/macros.luau", "packages/netweave/src")

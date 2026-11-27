@@ -1,0 +1,29 @@
+{
+	"name": "consumer-macro",
+	"globIgnorePaths": ["**/package.json", "**/tsconfig.json"],
+	"tree": {
+		"$className": "DataModel",
+		"ServerScriptService": {
+			"TS": { "$path": "out/consumer/src/server" }
+		},
+		"ReplicatedStorage": {
+			"rbxts_include": {
+				"$path": "include",
+				"node_modules": {
+					"$className": "Folder",
+					"@rbxts": { "$path": "../../node_modules/@rbxts" }
+				}
+			},
+			"TS": {
+				"$path": "out/consumer/src/shared",
+				"net": { "$path": "out/consumer-macro/src/shared/net.luau" },
+				"schemas": { "$path": "out/consumer-macro/src/shared/schemas.luau" }
+			}
+		},
+		"StarterPlayer": {
+			"StarterPlayerScripts": {
+				"TS": { "$path": "out/consumer/src/client" }
+			}
+		}
+	}
+}

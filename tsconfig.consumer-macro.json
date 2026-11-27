@@ -1,0 +1,22 @@
+{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"downlevelIteration": true,
+		"module": "commonjs",
+		"moduleResolution": "Node",
+		"noLib": true,
+		"resolveJsonModule": true,
+		"forceConsistentCasingInFileNames": true,
+		"moduleDetection": "force",
+		"strict": true,
+		"target": "ESNext",
+		"typeRoots": ["node_modules/@rbxts"],
+		"rootDirs": ["tests/consumer/src", "tests/consumer-macro/src"],
+		"outDir": "tests/consumer-macro/out",
+		"baseUrl": ".",
+		"paths": { "shared/*": ["tests/consumer-macro/src/shared/*", "tests/consumer/src/shared/*"] },
+		"plugins": [{ "transform": "rbxts-transformer-netweave" }]
+	},
+	"include": ["tests/consumer/src", "tests/consumer-macro/src"],
+	"exclude": ["tests/consumer/src/shared/schemas.ts", "tests/consumer/src/shared/net.ts"]
+}

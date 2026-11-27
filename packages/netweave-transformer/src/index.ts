@@ -4,15 +4,17 @@
 
 	    "plugins": [{ "transform": "rbxts-transformer-netweave" }]
 
-	This version changes no code. It stops the build with a diagnostic wherever going on would compile
-	something other than what was written:
+	It compiles the macros of @rbxts/netweave/macros into the `types.*` code they stand for (D-5,
+	macros.ts), and changes nothing else. It stops the build with a diagnostic instead wherever going on
+	would compile something other than what was written:
 
 	  - TypeScript or roblox-ts is not exactly the version this was written against (D-8).
 	  - The plugin entry has a key this does not know.
-	  - The program uses @rbxts/netweave/macros, which this version does not compile yet.
+	  - A macro is used in a way this cannot compile, or its type has no schema (X4).
 
 	An error from a transformer stops roblox-ts before it checks the program itself, so whenever this
-	stops the build it also reports the program's own diagnostics, every file's, each once (D-7).
+	stops the build it also reports the program's own diagnostics, every file's, each once (D-7). Then it
+	changes no file, because the build will not get as far as compiling one.
 
 	Two rules hold throughout. Nothing throws while roblox-ts loads this or calls the factory: roblox-ts
 	turns a throw into a warning and builds without the transformer, so a throw would let the build
@@ -20,14 +22,15 @@
 	from where this is installed finds another copy or none.
 */
 import type * as ts from "typescript";
+import { describe, NAME, textDiagnostic, type Ts } from "./diagnostics";
+import { compileMacros, type FilePlan } from "./macros";
 
-type Ts = typeof ts;
+export { MACROS } from "./macros";
+
 type Factory = ts.TransformerFactory<ts.SourceFile>;
 
-const NAME = "rbxts-transformer-netweave";
 const TYPESCRIPT = "5.5.3";
 const ROBLOX_TS = "3.0.0";
-const MACROS = "@rbxts/netweave/macros";
 
 /*
 	What a plugin entry may hold once roblox-ts has taken `after`, `afterDeclarations` and `type` out of
@@ -37,48 +40,49 @@ const MACROS = "@rbxts/netweave/macros";
 */
 const KEYS = ["transform", "import", "rojo"];
 
-/* How roblox-ts prints it: `error TS netweave: ...`, the way it prints its own as `TS roblox-ts`. */
-const CODE = " netweave" as unknown as number;
-/* DiagnosticCategory.Error, which has to be known without a `ts` to read it from. */
-const ERROR = 1 as ts.DiagnosticCategory.Error;
-
-function textDiagnostic(messageText: string): ts.Diagnostic {
-	return { category: ERROR, code: CODE, messageText, file: undefined, start: undefined, length: undefined };
-}
-
-function nodeDiagnostic(node: ts.Node, messageText: string): ts.Diagnostic {
-	return {
-		category: ERROR,
-		code: CODE,
-		messageText,
-		file: node.getSourceFile(),
-		start: node.getStart(),
-		length: node.getWidth(),
-	};
-}
-
-function describe(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 /*
 	Where a transformer's diagnostics go. TypeScript marks it internal; roblox-ts reads what lands there
 	(compileFiles.js), and D-8 pins the TypeScript that has it.
 */
 type Context = ts.TransformationContext & { addDiagnostic(diagnostic: ts.Diagnostic): void };
 
-/* A transformer that changes no file and reports what `find` finds, or why it could not. */
-function reporting(find: () => readonly ts.Diagnostic[]): Factory {
+interface Outcome {
+	readonly diagnostics: readonly ts.Diagnostic[];
+	readonly plans: ReadonlyMap<string, FilePlan>;
+}
+
+/* What `run` decides, applied: its diagnostics reported, and each file changed as its plan says. */
+function applying(ts: Ts | undefined, run: () => Outcome): Factory {
 	return context => {
-		let found: readonly ts.Diagnostic[];
+		let outcome: Outcome;
 		try {
-			found = find();
+			outcome = run();
 		} catch (error) {
-			found = [textDiagnostic(`${NAME} failed: ${describe(error)}`)];
+			outcome = { diagnostics: [textDiagnostic(`${NAME} failed: ${describe(error)}`)], plans: new Map() };
 		}
-		for (const one of found) (context as Context).addDiagnostic(one);
-		return file => file;
+		for (const one of outcome.diagnostics) (context as Context).addDiagnostic(one);
+		return file => {
+			const plan = outcome.plans.get(file.fileName);
+			if (ts === undefined || plan === undefined) return file;
+			let placed = false;
+			const visit = (node: ts.Node): ts.VisitResult<ts.Node | undefined> => {
+				const replaced = plan.calls.get(node);
+				if (replaced !== undefined) return replaced;
+				if (plan.imports.has(node)) {
+					if (placed || plan.added === undefined) return undefined;
+					placed = true;
+					return plan.added;
+				}
+				return ts.visitEachChild(node, visit, context);
+			};
+			return ts.visitEachChild(file, visit, context);
+		};
 	};
+}
+
+/* A transformer that changes no file and reports what `find` finds. */
+function reporting(find: () => readonly ts.Diagnostic[]): Factory {
+	return applying(undefined, () => ({ diagnostics: find(), plans: new Map() }));
 }
 
 // Versions (D-8) -----------------------------------------------------------------------------------
@@ -189,69 +193,6 @@ function programDiagnostics(ts: Ts, program: ts.Program): ts.Diagnostic[] {
 	});
 }
 
-/* The call a macro is the callee of, else the name itself. */
-function useOf(ts: Ts, name: ts.Identifier): ts.Node {
-	const callee = ts.isPropertyAccessExpression(name.parent) && name.parent.name === name ? name.parent : name;
-	return ts.isCallExpression(callee.parent) && callee.parent.expression === callee ? callee.parent : name;
-}
-
-function isMacrosModule(ts: Ts, specifier: ts.Expression | undefined): specifier is ts.StringLiteral {
-	return specifier !== undefined && ts.isStringLiteral(specifier) && specifier.text === MACROS;
-}
-
-/*
-	Every use of a macro: a reference to it as a value, and a re-export, which would require the stub at
-	run time. Phase 2 compiles the calls; until then each is an error, so that a game built with the
-	transformer never ships the stub.
-*/
-function macroUses(ts: Ts, program: ts.Program): ts.Diagnostic[] {
-	const checker = program.getTypeChecker();
-	const files = sourcesOf(program);
-	const modules = new Set<ts.SourceFile>();
-	for (const file of files) {
-		for (const statement of file.statements) {
-			if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
-			if (!isMacrosModule(ts, statement.moduleSpecifier)) continue;
-			for (const declaration of checker.getSymbolAtLocation(statement.moduleSpecifier)?.declarations ?? []) {
-				if (ts.isSourceFile(declaration)) modules.add(declaration);
-			}
-		}
-	}
-	if (modules.size === 0) return [];
-
-	const isMacro = (symbol: ts.Symbol | undefined): boolean => {
-		const target = symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-		return target?.declarations?.some(one => !ts.isSourceFile(one) && modules.has(one.getSourceFile())) === true;
-	};
-	const unsupported = (what: string) =>
-		`${what} from ${MACROS} is not compiled by this version of ${NAME}, which does not implement macros yet`;
-
-	const found: ts.Diagnostic[] = [];
-	const visit = (node: ts.Node): void => {
-		if (ts.isTypeNode(node) || ts.isImportDeclaration(node)) return;
-		if (ts.isExportDeclaration(node) && node.exportClause === undefined && isMacrosModule(ts, node.moduleSpecifier)) {
-			found.push(nodeDiagnostic(node, `${unsupported("export *")}`));
-			return;
-		}
-		if (ts.isExportSpecifier(node)) {
-			const name = node.propertyName ?? node.name;
-			if (isMacro(checker.getSymbolAtLocation(name))) found.push(nodeDiagnostic(node, unsupported(`${name.text}, re-exported,`)));
-			return;
-		}
-		if (ts.isIdentifier(node)) {
-			const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
-			const symbol = shorthand
-				? checker.getShorthandAssignmentValueSymbol(node.parent)
-				: checker.getSymbolAtLocation(node);
-			if (isMacro(symbol)) found.push(nodeDiagnostic(useOf(ts, node), unsupported(node.text)));
-			return;
-		}
-		ts.forEachChild(node, visit);
-	};
-	for (const file of files) visit(file);
-	return found;
-}
-
 // The factory --------------------------------------------------------------------------------------
 
 const WRONG_TYPE =
@@ -276,16 +217,17 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 		const version = versionProblem(ts, callerOf(factory));
 		if (version !== undefined) return reporting(() => [version]);
 
-		return reporting(() => {
-			const own = [...configProblems(config), ...macroUses(ts, program)];
+		return applying(ts, () => {
 			const original = programDiagnostics(ts, program);
+			const macros = compileMacros(ts, program, sourcesOf(program), original);
+			const own = [...configProblems(config), ...macros.diagnostics];
 			/*
 				When this stops the build, roblox-ts shows nothing of its own, so the program's diagnostics
-				of every category go with it. When it does not, roblox-ts reports them itself, and adding
-				them here would show each twice.
+				of every category go with it, and no file changes. When it does not, roblox-ts reports them
+				itself, and adding them here would show each twice.
 			*/
 			const stops = own.length > 0 || original.some(one => one.category === ts.DiagnosticCategory.Error);
-			return stops ? [...original, ...own] : [];
+			return stops ? { diagnostics: [...original, ...own], plans: new Map() } : { diagnostics: [], plans: macros.plans };
 		});
 	} catch (error) {
 		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`)]);

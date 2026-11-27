@@ -194,6 +194,261 @@ type Published<C extends nw.Class, S extends nw.Scope, T> = nw.Channel<
 	nw.Listener<T>
 >;
 
+// The schema vocabulary (PLAN-M1 D-5) ----------------------------------------------------------------
+
+declare const schemaOf: unique symbol;
+declare const fallbackOf: unique symbol;
+declare const unfit: unique symbol;
+
+/*
+	Carries `D` to rbxts-transformer-netweave and nothing to assignability. `D` is unused, so TypeScript
+	relates any two of these: a plain number goes into a `nw.u8<0, 9>`, and a `nw.u8` into a `nw.u16` or
+	a `number`. The schema says what is sent; `send` and the receiver check the range, as with `types.*`.
+*/
+interface Note<D> {}
+
+/* What a type of the vocabulary says about its schema, as a tuple whose first element is the kind. */
+interface Mark<D> {
+	readonly [schemaOf]?: Note<D>;
+}
+
+/* What `nw.Default` says the absent value reads as. */
+interface Fallback<V> {
+	readonly [fallbackOf]?: Note<V>;
+}
+
+/* The global types, under names the namespace's own `Vector2`, `Vector3` and `CFrame` do not hide. */
+type GlobalVector2 = Vector2;
+type GlobalVector3 = Vector3;
+type GlobalCFrame = CFrame;
+
+/*
+	What rbxts-transformer-netweave compares a type with, read off here so that they are the types this
+	file means and not whatever another declaration of the same name is.
+*/
+interface Known {
+	vector2: Vector2;
+	vector3: Vector3;
+	cframe: CFrame;
+	color3: Color3;
+	buffer: buffer;
+	instance: Instance;
+	player: Player;
+	classes: keyof Instances;
+	array: Array<unknown>;
+	readonlyArray: ReadonlyArray<unknown>;
+	map: Map<unknown, unknown>;
+	readonlyMap: ReadonlyMap<unknown, unknown>;
+	set: Set<unknown>;
+	readonlySet: ReadonlySet<unknown>;
+}
+
+type Width = "u8" | "u16" | "u32" | "u53" | "i8" | "i16" | "i32" | "i53" | "f32" | "f64";
+type Numeric<W extends Width, Min extends number, Max extends number> = number & Mark<[W, Min, Max]>;
+
+/*
+	The check behind `schema<T>()`: `never` when `T` has a schema, and otherwise one `Unfit` per place that
+	has none. It walks `T` as rbxts-transformer-netweave does, and stops 8 levels down, so that a recursive
+	type is refused rather than expanded until TypeScript gives up. The depth is what bounds the work an
+	editor does for one call.
+*/
+interface Unfit<Path extends string, Why extends string> {
+	readonly [unfit]: [Path, Why];
+}
+
+type Deeper = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+type Limit = 8;
+
+type MarkOf<T> = T extends unknown ? (NonNullable<T[typeof schemaOf & keyof T]> extends Note<infer D> ? D : never) : never;
+type KindOf<T> = MarkOf<T> extends [infer K, ...unknown[]] ? K : never;
+type FallbackOf<T> = T extends unknown
+	? NonNullable<T[typeof fallbackOf & keyof T]> extends Note<infer V>
+		? V
+		: never
+	: never;
+
+type IsUnion<T, U = T> = (T extends unknown ? ([U] extends [T] ? false : true) : never) extends false ? false : true;
+
+type Prefix<K extends string, U> =
+	U extends Unfit<infer P, infer W> ? Unfit<P extends "" ? K : P extends `[${string}` ? `${K}${P}` : `${K}.${P}`, W> : never;
+
+type Fit<T, D extends number = 0> = 0 extends 1 & T
+	? Unfit<"", "is any, which has no schema; name the type">
+	: unknown extends T
+		? Unfit<"", "is unknown, which has no schema; name the type">
+		: [T] extends [never]
+			? Unfit<"", "is never, which has no schema">
+			: D extends Limit
+				? Unfit<"", "is nested more than 8 deep, and a schema cannot be recursive">
+				: [T] extends [undefined]
+					? Unfit<"", "is undefined alone; a value that may be absent is T | undefined">
+					: [T] extends [void]
+						? Unfit<"", "is void, which has no schema">
+						: undefined extends T
+							? typeof fallbackOf extends keyof Exclude<T, undefined>
+								? Unfit<"", "has a default, so it is never absent; drop the ? or the | undefined">
+								: FitPresent<Exclude<T, undefined>, D>
+							: FitPresent<T, D>;
+
+type FitPresent<T, D extends number> = typeof fallbackOf extends keyof T
+	? FitDefault<T>
+	: [T] extends [boolean]
+		? never
+		: [T] extends [string]
+			? FitText<T>
+			: [T] extends [number]
+				? FitNumber<T>
+				: [T] extends [buffer]
+					? typeof schemaOf extends keyof T
+						? FitBounds<MarkOf<T>>
+						: never
+					: [T] extends [Color3]
+						? never
+						: [T] extends [GlobalVector2 | GlobalVector3 | GlobalCFrame]
+							? FitVector<T>
+							: [T] extends [Instance]
+								? IsUnion<T> extends true
+									? Unfit<"", "is a union of instance classes; name a class they share">
+									: never
+								: [T] extends [(...args: never) => unknown]
+									? Unfit<"", "is a function, which cannot cross the network">
+									: [T] extends [ReadonlyArray<infer E>]
+										? FitList<T, E, D>
+										: [T] extends [ReadonlyMap<infer K, infer V>]
+											? FitKey<K, "key", D> | Prefix<"value", Fit<V, Deeper[D]>>
+											: [T] extends [ReadonlySet<infer E>]
+												? FitKey<E, "element", D>
+												: IsUnion<T> extends true
+													? FitUnion<T, D>
+													: typeof schemaOf extends keyof T
+														? FitUnion<T, D>
+														: [Extract<keyof T, `_nominal_${string}`>] extends [never]
+															? FitStruct<T, D>
+															: Unfit<"", "is a Roblox type that netweave has no schema for">;
+
+type NotLiteral<V, What extends string> = [V] extends [never]
+	? never
+	: number extends V
+		? Unfit<"", `has ${What} that is number; write a number literal`>
+		: string extends V
+			? Unfit<"", `has ${What} that is string; write a string literal`>
+			: boolean extends V
+				? Unfit<"", `has ${What} that is boolean; write true or false`>
+				: IsUnion<V> extends true
+					? Unfit<"", `has ${What} that is a union; write one literal`>
+					: never;
+
+type FitBounds<M> = M extends [unknown, infer Min, infer Max, ...infer Rest]
+	? [Min] extends [never]
+		? never
+		: [Max] extends [never]
+			? M extends ["array", ...unknown[]]
+				? NotLiteral<Min, "a length">
+				: Unfit<"", "has a minimum and no maximum; give both bounds">
+			: NotLiteral<Min, "a bound"> | NotLiteral<Max, "a bound"> | (Rest extends [infer Step, ...unknown[]] ? NotLiteral<Step, "a step"> : never)
+	: never;
+
+type FitNumber<T> = typeof schemaOf extends keyof T
+	? KindOf<T> extends Width | "quantized"
+		? FitBounds<MarkOf<T>>
+		: Unfit<"", "is a number marked as something else">
+	: number extends T
+		? Unfit<"", "is a number without a width; write nw.u8, nw.i16<-300, 300>, nw.f32 or nw.Quantized<0, 1, 0.25>">
+		: IsUnion<T> extends true
+			? Unfit<"", "is a union of numbers; use a union of names, which is an enum, or a number with a range">
+			: never;
+
+type FitTextOptions<O> = [O] extends [never]
+	? never
+	: { [K in keyof O]-?: NotLiteral<O[K], `a ${K & string} option`> }[keyof O];
+
+type FitText<T> = typeof schemaOf extends keyof T
+	? KindOf<T> extends "string"
+		? FitBounds<MarkOf<T>> | FitTextOptions<MarkOf<T>[3 & keyof MarkOf<T>]>
+		: string extends T
+			? Unfit<"", "is an enum of string; its names are string literals">
+			: never
+	: never;
+
+type FitDefault<T> = FallbackOf<T> extends infer V
+	? [T] extends [boolean]
+		? NotLiteral<V, "a default">
+		: [T] extends [string]
+			? typeof schemaOf extends keyof T
+				? FitText<T> | NotLiteral<V, "a default">
+				: string extends T
+					? NotLiteral<V, "a default">
+					: IsUnion<T> extends true
+						? NotLiteral<V, "a default">
+						: Unfit<"", "has a default on a literal, which is the only value it can have">
+			: [T] extends [number]
+				? typeof schemaOf extends keyof T
+					? FitNumber<T> | NotLiteral<V, "a default">
+					: Unfit<"", "has a default on a number without a width or on a literal">
+				: Unfit<"", "has a default, which only a number, a string, a boolean or an enum takes">
+	: never;
+
+type FitVector<T> = IsUnion<T> extends true
+	? Unfit<"", "is a union of datatypes; pick one">
+	: typeof schemaOf extends keyof T
+		? MarkOf<T> extends [unknown, infer C]
+			? [C] extends [never]
+				? never
+				: typeof schemaOf extends keyof C
+					? KindOf<C> extends Width | "quantized"
+						? Prefix<"component", FitBounds<MarkOf<C>>>
+						: Unfit<"component", "is not a number with a width">
+					: Unfit<"component", "is not a number with a width; write nw.f32, nw.i16<-2048, 2048> or nw.Quantized<-1, 1, 0.25>">
+			: never
+		: never;
+
+type FitList<T, E, D extends number> = "length" extends keyof T
+	? Unfit<"", "is a tuple, which has no schema; write nw.List<T, 3> for a fixed length">
+	:
+			| (typeof schemaOf extends keyof T ? FitBounds<MarkOf<T>> : never)
+			| (undefined extends E
+					? MarkOf<T> extends ["array", infer Min, infer Max]
+						? [Min] extends [never]
+							? Unfit<"", "holds optionals and has no exact length; write nw.List<T | undefined, 4>">
+							: [Max] extends [never]
+								? Prefix<"[]", Fit<E, Deeper[D]>>
+								: Unfit<"", "holds optionals and has no exact length; write nw.List<T | undefined, 4>">
+						: Unfit<"", "holds optionals and has no exact length; write nw.List<T | undefined, 4>">
+					: Prefix<"[]", Fit<E, Deeper[D]>>);
+
+type FitKey<K, Where extends string, D extends number> = undefined extends K
+	? Unfit<Where, "may be absent, and a Luau table has no nil key">
+	: [K] extends [Primitive | Instance]
+		? Prefix<Where, Fit<K, Deeper[D]>>
+		: Unfit<
+				Where,
+				"is not a number, a string, a boolean, an enum or an instance. Anything else decodes to a fresh value nobody can look up; key by an id or a name."
+			>;
+
+type FitUnion<T, D extends number> = T extends { tag: infer G; value: infer V }
+	? [Exclude<keyof T, "tag" | "value" | typeof schemaOf>] extends [never]
+		? [G] extends [string]
+			? string extends G
+				? Unfit<"", "has a tag that is string; a tag is a string literal">
+				: IsUnion<G> extends true
+					? Unfit<"", "has a tag that is a union; a tag is one string literal">
+					: Prefix<G & string, Fit<V, Deeper[D]>>
+			: Unfit<"", "has a tag that is not a string literal">
+		: Unfit<"", "is one of several objects that are not each { tag, value }; write nw.Union<{ a: A; b: B }>">
+	: Unfit<"", "is a union netweave has no schema for: only string literals (an enum) and { tag, value } objects (a union) can be one of several">;
+
+type FitStruct<T, D extends number> = string extends keyof T
+	? Unfit<"", "has an index signature; a record of any keys is a Map">
+	: number extends keyof T
+		? Unfit<"", "has an index signature; a record of any keys is a Map">
+		: [keyof T] extends [never]
+			? Unfit<"", "has no fields, and a struct needs one">
+			: [Exclude<keyof T, string>] extends [never]
+				? { [K in keyof T]: Prefix<K & string, Fit<T[K], Deeper[D]>> }[keyof T]
+				: Unfit<"", "has a key that is not a name">;
+
+type Reported<U> = U extends Unfit<infer P, infer W> ? Forbidden<P extends "" ? `schema<T>: T ${W}` : `schema<T>: ${P} ${W}`> : never;
+
 declare namespace nw {
 	// Schemas -----------------------------------------------------------------------------------
 
@@ -317,13 +572,13 @@ declare namespace nw {
 		/** A length-prefixed buffer. */
 		readonly buffer: Ranged<buffer>;
 		/** Two `f32`, or two of whatever you name: `t.vector2(t.i16(-1024, 1024))`. */
-		readonly vector2: Componented<Vector2>;
+		readonly vector2: Componented<GlobalVector2>;
 		/** Three `f32`, and unbounded. Name a component to say where the map is. */
-		readonly vector3: Componented<Vector3>;
+		readonly vector3: Componented<GlobalVector3>;
 		/** A direction: a magnitude that is not 1 is refused. */
-		readonly unitVector3: Componented<Vector3>;
+		readonly unitVector3: Componented<GlobalVector3>;
 		/** Twenty-four bytes bare. Named, the position is the component's and the rotation is six bytes. */
-		readonly cframe: Componented<CFrame>;
+		readonly cframe: Componented<GlobalCFrame>;
 		/** Three bytes. */
 		readonly color3: Type<Color3>;
 		/** An instance, carried beside the buffer. `t.instance("Sound")` refuses anything else. */
@@ -395,6 +650,93 @@ declare namespace nw {
 		export type Classed = nw.Classed;
 		export type InstanceOptions = nw.InstanceOptions;
 	}
+
+	// The schema vocabulary ---------------------------------------------------------------------
+
+	/*
+		Payload types that say how they are carried, for `schema<T>()` of `@rbxts/netweave/macros`, which
+		rbxts-transformer-netweave compiles to the `types.*` call each one names (PLAN-M1 D-5). A value of
+		one is an ordinary value: `{ slot: 3 }` is an `{ slot: nw.u8<0, 9> }`, and the slot is a number.
+		Everything else a schema can be is written as TypeScript writes it: `boolean`, `string`, `buffer`,
+		`Vector3`, `Color3`, `Instance`, a class such as `Part`, `Player`, a literal, a union of string
+		literals, `T | undefined`, `T[]`, `Map`, `Set`, an interface, and `{ tag, value }` objects.
+	*/
+
+	/** A whole number in 0..255, carried as `types.u8`; `nw.u8<0, 9>` is `types.u8(0, 9)`. */
+	type u8<Min extends number = never, Max extends number = never> = Numeric<"u8", Min, Max>;
+	/** A whole number in 0..65535, carried as `types.u16`. */
+	type u16<Min extends number = never, Max extends number = never> = Numeric<"u16", Min, Max>;
+	/** A whole number in 0..4294967295, carried as `types.u32`. */
+	type u32<Min extends number = never, Max extends number = never> = Numeric<"u32", Min, Max>;
+	/** A whole number in 0..2^53, carried as `types.u53`. */
+	type u53<Min extends number = never, Max extends number = never> = Numeric<"u53", Min, Max>;
+	/** A whole number in -128..127, carried as `types.i8`. */
+	type i8<Min extends number = never, Max extends number = never> = Numeric<"i8", Min, Max>;
+	/** A whole number in -32768..32767, carried as `types.i16`. */
+	type i16<Min extends number = never, Max extends number = never> = Numeric<"i16", Min, Max>;
+	/** A whole number in -2147483648..2147483647, carried as `types.i32`. */
+	type i32<Min extends number = never, Max extends number = never> = Numeric<"i32", Min, Max>;
+	/** `nw.u53` with a sign, carried as `types.i53`. */
+	type i53<Min extends number = never, Max extends number = never> = Numeric<"i53", Min, Max>;
+	/** Four bytes, carried as `types.f32`. A range validates and never narrows the storage. */
+	type f32<Min extends number = never, Max extends number = never> = Numeric<"f32", Min, Max>;
+	/** Eight bytes, carried as `types.f64`. */
+	type f64<Min extends number = never, Max extends number = never> = Numeric<"f64", Min, Max>;
+
+	/**
+	 * A fraction carried as a count of steps, `types.quantized(Min, Max, Step)`. A step that is a
+	 * quotient is written as the number it comes to: `2 / 254` is `0.007874015748031496`, the same double.
+	 */
+	type Quantized<Min extends number, Max extends number, Step extends number> = number &
+		Mark<["quantized", Min, Max, Step]>;
+
+	/** A string of `Min` to `Max` bytes, `types.string(Min, Max, Options)`. A bare `string` is `types.string`. */
+	type Str<Min extends number, Max extends number, Options extends TextOptions = never> = string &
+		Mark<["string", Min, Max, Options]>;
+
+	/** A buffer of `Min` to `Max` bytes, `types.buffer(Min, Max)`. A bare `buffer` is `types.buffer`. */
+	type Buf<Min extends number, Max extends number> = buffer & Mark<["buffer", Min, Max]>;
+
+	/** `Vector2` carried at the component `C`, `types.vector2(C)`. Without `C` it is `Vector2`. */
+	type Vector2<C extends number = never> = [C] extends [never] ? GlobalVector2 : GlobalVector2 & Mark<["vector2", C]>;
+
+	/** `Vector3` carried at the component `C`, `types.vector3(C)`. Without `C` it is `Vector3`. */
+	type Vector3<C extends number = never> = [C] extends [never] ? GlobalVector3 : GlobalVector3 & Mark<["vector3", C]>;
+
+	/** A direction, `types.unitVector3`, or `types.unitVector3(C)` with a component. */
+	type UnitVector3<C extends number = never> = GlobalVector3 & Mark<["unitVector3", C]>;
+
+	/** `CFrame` with its position carried at the component `C`, `types.cframe(C)`. Without `C` it is `CFrame`. */
+	type CFrame<C extends number = never> = [C] extends [never] ? GlobalCFrame : GlobalCFrame & Mark<["cframe", C]>;
+
+	/**
+	 * A list. `nw.List<T, 3>` is exactly three, `types.array(T, 3)`, and the only list whose elements may
+	 * be optional; `nw.List<T, 0, 8>` is `types.array(T, 0, 8)`. A bare `T[]` is `types.array(T)`.
+	 */
+	type List<T, Min extends number = never, Max extends number = never> = T[] & Mark<["array", Min, Max]>;
+
+	/**
+	 * A value that reads as `Value` when it is absent, and is not sent when it is `Value`:
+	 * `types.optional(T, Value)`. The field takes no `?`, because the payload always has it.
+	 */
+	type Default<T extends Primitive, Value extends T> = T & Fallback<Value>;
+
+	/** An enum of the names `V`, `types.enum`. Needed only for one name: `"a" | "b"` is an enum already. */
+	type Enum<V extends string> = V & Mark<["enum"]>;
+
+	/**
+	 * One of the branches of `B`, as the `{ tag, value }` objects `types.union(B)` carries. Needed only for
+	 * one branch: a union of two or more `{ tag, value }` objects is a union already.
+	 */
+	type Union<B extends object> = {
+		[K in keyof B & string]: { tag: K; value: B[K] } & Mark<["union"]>;
+	}[keyof B & string];
+
+	/**
+	 * `unknown` when `T` has a schema, and otherwise what is wrong with it, as a type no value has. It is
+	 * the constraint of `schema<T>()`, so that a type without one is refused where it is written.
+	 */
+	type Schemable<T> = [Exclude<Fit<T>, undefined>] extends [never] ? unknown : Reported<Exclude<Fit<T>, undefined>>;
 
 	// Trust -------------------------------------------------------------------------------------
 

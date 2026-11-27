@@ -159,9 +159,10 @@ function unusedNames(program, sources) {
 
 /*
 	Runs the whole check. `declarationText` stands in for index.d.ts without touching the disk, and
-	`rejectsOnly` leaves out the `_ok` files; both are for tools/mutate-types.mjs.
+	`rejectsOnly` leaves out the `_ok` files, and `only` every file but those it names; all three are for
+	tools/mutate-types.mjs.
 */
-export function checkTypes({ declarationText, rejectsOnly = false } = {}) {
+export function checkTypes({ declarationText, rejectsOnly = false, only } = {}) {
 	const problems = [];
 	const declarationProblems = [];
 	const files = [];
@@ -191,6 +192,7 @@ export function checkTypes({ declarationText, rejectsOnly = false } = {}) {
 		if (!included.has(key(file))) problems.push(`${relative(file)} is not covered by "include" in ${relative(configFile)}`);
 	}
 	if (rejectsOnly) config.fileNames = config.fileNames.filter(file => file.endsWith("_reject.ts"));
+	if (only) config.fileNames = config.fileNames.filter(file => only.some(name => file.endsWith(`/${name}`)));
 
 	const program = createProgram(config, declarationText);
 	for (const one of [...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics()]) {
@@ -228,7 +230,7 @@ export function checkTypes({ declarationText, rejectsOnly = false } = {}) {
 		if (isOk) okSources.push(test);
 		files.push({ name, problems: own, ...(isOk ? checkOk : checkReject)(name, test, program, fail) });
 	}
-	if (source && !rejectsOnly) {
+	if (source && !rejectsOnly && !only) {
 		for (const name of unusedNames(program, okSources)) {
 			problems.push(`${name} is public and no _ok file writes it; annotate something with it`);
 		}

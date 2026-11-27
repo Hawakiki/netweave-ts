@@ -12,7 +12,10 @@
 		"typeRoots": ["../../node_modules/@rbxts"],
 		"types": ["types", "compiler-types"],
 		"baseUrl": ".",
-		"paths": { "@rbxts/netweave": ["../../packages/netweave/index.d.ts"] }
+		"paths": {
+			"@rbxts/netweave": ["../../packages/netweave/index.d.ts"],
+			"@rbxts/netweave/macros": ["../../packages/netweave/macros.d.ts"]
+		}
 	},
 	"include": ["**/*.ts"]
 }

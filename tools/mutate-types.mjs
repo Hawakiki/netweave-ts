@@ -15,7 +15,14 @@
 import fs from "node:fs";
 import { checkTypes, declaration } from "./check-types.mjs";
 
-/* `quiet`: cases of `_reject` files that must stop being refused. `breaks`: `_ok` files that must stop compiling. */
+/*
+	`quiet`: cases of `_reject` files that must stop being refused. `breaks`: `_ok` files that must stop compiling.
+	`only`: the files to check, when the guard is one only they test; leaving the rest out is what keeps
+	the run short, since every mutation is a program of its own.
+*/
+/* The schema guards are tested by these alone. */
+const MACROS = ["macros_reject.ts"];
+
 const MUTATIONS = [
 	// G1
 	{
@@ -278,6 +285,99 @@ const MUTATIONS = [
 		replace: "readonly returns: undefined extends never\n",
 		quiet: ["P5"],
 	},
+	// The schema vocabulary and schema<T>() (PLAN-M1 D-6)
+	{
+		name: "schema<T> takes anything",
+		find: "type Schemable<T> = [Exclude<Fit<T>, undefined>] extends [never] ? unknown",
+		replace: "type Schemable<T> = [never] extends [never] ? unknown",
+		quiet: ["M1", "M7", "M37"],
+		only: MACROS,
+	},
+	{
+		name: "a number without a width",
+		find: '? Unfit<"", "is a number without a width; write nw.u8, nw.i16<-300, 300>, nw.f32 or nw.Quantized<0, 1, 0.25>">',
+		replace: "? never",
+		quiet: ["M1", "M2", "M36"],
+		only: MACROS,
+	},
+	{ name: "any inside", find: '? Unfit<"", "is any, which has no schema; name the type">', replace: "? never", quiet: ["M4"], only: MACROS },
+	{ name: "unknown", find: '? Unfit<"", "is unknown, which has no schema; name the type">', replace: "? never", quiet: ["M3", "M38"], only: MACROS },
+	{ name: "undefined alone", find: '? Unfit<"", "is undefined alone; a value that may be absent is T | undefined">', replace: "? never", quiet: ["M5"], only: MACROS },
+	{ name: "void", find: '? Unfit<"", "is void, which has no schema">', replace: "? never", quiet: ["M6"], only: MACROS },
+	{ name: "a function", find: '? Unfit<"", "is a function, which cannot cross the network">', replace: "? never", quiet: ["M7", "M8"], only: MACROS },
+	{ name: "no depth limit", find: '? Unfit<"", "is nested more than 8 deep, and a schema cannot be recursive">', replace: "? never", quiet: ["M9"], only: MACROS },
+	{
+		name: "an index signature",
+		find: '? Unfit<"", "has an index signature; a record of any keys is a Map">\n\t: number',
+		replace: "? never\n\t: number",
+		quiet: ["M10"],
+		only: MACROS,
+	},
+	{ name: "a struct of nothing", find: '? Unfit<"", "has no fields, and a struct needs one">', replace: "? never", quiet: ["M11"], only: MACROS },
+	{ name: "a key that is not a name", find: ': Unfit<"", "has a key that is not a name">', replace: ": never", quiet: ["M12"], only: MACROS },
+	{
+		name: "a union of numbers",
+		find: '? Unfit<"", "is a union of numbers; use a union of names, which is an enum, or a number with a range">',
+		replace: "? never",
+		quiet: ["M13"],
+		only: MACROS,
+	},
+	{
+		name: "a union of anything",
+		find: ': Unfit<"", "is a union netweave has no schema for: only string literals (an enum) and { tag, value } objects (a union) can be one of several">',
+		replace: ": never",
+		quiet: ["M14", "M15"],
+		only: MACROS,
+	},
+	{
+		name: "a branch with more than tag and value",
+		find: ': Unfit<"", "is one of several objects that are not each { tag, value }; write nw.Union<{ a: A; b: B }>">',
+		replace: ": never",
+		quiet: ["M15b"],
+		only: MACROS,
+	},
+	{ name: "a tag of string", find: '? Unfit<"", "has a tag that is string; a tag is a string literal">', replace: "? never", quiet: ["M16"], only: MACROS },
+	{ name: "a union of classes", find: '? Unfit<"", "is a union of instance classes; name a class they share">', replace: "? never", quiet: ["M17"], only: MACROS },
+	{ name: "a union of datatypes", find: '? Unfit<"", "is a union of datatypes; pick one">', replace: "? never", quiet: ["M18"], only: MACROS },
+	{
+		name: "a tuple",
+		find: '? Unfit<"", "is a tuple, which has no schema; write nw.List<T, 3> for a fixed length">',
+		replace: "? never",
+		quiet: ["M19"],
+		only: MACROS,
+	},
+	{ name: "a Roblox type without a schema", find: ': Unfit<"", "is a Roblox type that netweave has no schema for">', replace: ": never", quiet: ["M20"], only: MACROS },
+	{
+		name: "a default that may be absent",
+		find: '? Unfit<"", "has a default, so it is never absent; drop the ? or the | undefined">',
+		replace: "? never",
+		quiet: ["M21"],
+		only: MACROS,
+	},
+	{
+		name: "a default on a number without a width",
+		find: ': Unfit<"", "has a default on a number without a width or on a literal">',
+		replace: ": never",
+		quiet: ["M22"],
+		only: MACROS,
+	},
+	{ name: "a default on a literal", find: ': Unfit<"", "has a default on a literal, which is the only value it can have">', replace: ": never", quiet: ["M24"], only: MACROS },
+	{ name: "a bound of number", find: '? Unfit<"", `has ${What} that is number; write a number literal`>', replace: "? never", quiet: ["M23", "M26", "M27"], only: MACROS },
+	{ name: "an option of boolean", find: '? Unfit<"", `has ${What} that is boolean; write true or false`>', replace: "? never", quiet: ["M28"], only: MACROS },
+	{ name: "half a range", find: ': Unfit<"", "has a minimum and no maximum; give both bounds">', replace: ": never", quiet: ["M25"], only: MACROS },
+	{ name: "an enum of string", find: '? Unfit<"", "is an enum of string; its names are string literals">', replace: "? never", quiet: ["M29"], only: MACROS },
+	{
+		name: "a component of number",
+		find: ': Unfit<"component", "is not a number with a width; write nw.f32, nw.i16<-2048, 2048> or nw.Quantized<-1, 1, 0.25>">',
+		replace: ": never",
+		quiet: ["M30"],
+		only: MACROS,
+	},
+	{ name: "a key of anything", find: "[K] extends [Primitive | Instance]\n", replace: "[K] extends [unknown]\n", quiet: ["M31", "M33"], only: MACROS },
+	{ name: "an absent key", find: '? Unfit<Where, "may be absent, and a Luau table has no nil key">', replace: "? Prefix<Where, Fit<K, Deeper[D]>>", quiet: ["M32"], only: MACROS },
+	{ name: "optionals without a length", find: "| (undefined extends E\n", replace: "| (false extends true\n", quiet: ["M34", "M35"], only: MACROS },
+	{ name: "a mark relates only to itself", find: "interface Note<D> {}", replace: "interface Note<D> {\n\treadonly note: D;\n}", breaks: ["macros_ok.ts"], only: ["macros_ok.ts", "equal_ok.ts"] },
+	{ name: "a width collapses to any", find: "type Numeric<W extends Width, Min extends number, Max extends number> = number & Mark<[W, Min, Max]>;", replace: "type Numeric<W extends Width, Min extends number, Max extends number> = any;", breaks: ["macros_ok.ts"], only: ["macros_ok.ts", "equal_ok.ts"] },
 	// Collapse to any, which only the identity assertions of the `_ok` files can see
 	{
 		name: "PayloadOf collapses to any",
@@ -326,14 +426,14 @@ for (const name of named) {
 }
 
 const width = Math.max(...MUTATIONS.map(one => one.name.length));
-for (const { name, find, replace, quiet = [], breaks = [] } of MUTATIONS) {
+for (const { name, find, replace, quiet = [], breaks = [], only } of MUTATIONS) {
 	const own = [];
 	let seen = "not run";
 	const found = text.split(find).length - 1;
 	if (found !== 1) {
 		own.push(`finds its text ${found} times in index.d.ts and needs exactly one; point it at the guard's present spelling`);
 	} else {
-		const result = checkTypes({ declarationText: text.replace(find, () => replace), rejectsOnly: breaks.length === 0 });
+		const result = checkTypes({ declarationText: text.replace(find, () => replace), rejectsOnly: breaks.length === 0, only });
 		for (const one of [...result.declarationProblems, ...result.problems]) own.push(`does not compile as a mutation: ${one}`);
 
 		const silent = result.files.flatMap(file => file.cases.filter(one => one.silent).map(one => one.name));

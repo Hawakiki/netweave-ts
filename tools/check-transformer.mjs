@@ -3,18 +3,26 @@
 	in tests/transformer/src (PLAN-M1 T4).
 
 	    node tools/check-transformer.mjs build           tsc, into packages/netweave-transformer/out
+	    node tools/check-transformer.mjs contract        the macros the transformer compiles are the ones
+	                                                     macros.d.ts declares, both ways
 	    node tools/check-transformer.mjs load            (a) rbxtsc loads the transformer and runs it on every
 	                                                     file, and the Luau is byte for byte a build without it
-	    node tools/check-transformer.mjs originals       (b) the program's own errors, each once, where they are
+	    node tools/check-transformer.mjs originals       (b) the program's own errors, each once, where they are,
+	                                                     those inside a macro's type argument too (criterion 5)
 	    node tools/check-transformer.mjs versions        (c) the factory, called the way roblox-ts calls it, with
 	                                                     versions and entries it has to refuse
-	    node tools/check-transformer.mjs macros          (e) a macro stops a build that has the transformer
+	    node tools/check-transformer.mjs generated       a schema per row of D-5, as a macro and by hand: the
+	                                                     same Luau, and the import the calls use
+	    node tools/check-transformer.mjs refused         (X4) what the type of schema<T>() cannot refuse, each once
+	    node tools/check-transformer.mjs macros          (e) the game of (d) builds with the transformer, and
+	                                                     its Luau does not import the stub
 	    node tools/check-transformer.mjs absent-compile  (d) the same game built without the transformer,
 	    node tools/check-transformer.mjs absent-place        into a place,
 	    node tools/check-transformer.mjs absent-play         which stops on its first line with the stub's error
 
-	A fixture says on the line itself what a build of it reports there: `// expect: TS2322` or
-	`// expect: netweave`. A build that fails has to report each of those exactly once, and nothing else.
+	A fixture says on the line itself what a build of it reports there: `// expect: TS2322`, or
+	`// expect: netweave <words of the message>`. A build that fails has to report each of those exactly
+	once, and nothing else.
 
 	roblox-ts takes node_modules from the folder of its tsconfig.json (PLAN-M0 D-11), so each build
 	writes tsconfig.transformer.json to the root and deletes it afterwards. Everything else a build
@@ -49,8 +57,9 @@ const PLUGINS = [{ transform: "./packages/netweave-transformer" }];
 /* What macros.luau raises and what the transformer reports, said a second time so a change shows here. */
 const STUB =
 	'schema from @rbxts/netweave/macros needs rbxts-transformer-netweave, which did not run on this build: add { "transform": "rbxts-transformer-netweave" } to compilerOptions.plugins in tsconfig.json';
-const UNSUPPORTED =
-	"schema from @rbxts/netweave/macros is not compiled by this version of rbxts-transformer-netweave, which does not implement macros yet";
+
+/* The rows of the D-5 table. tests/transformer/src/generated/shared/macro.ts has a schema for each. */
+const ROWS = ["N1", "N2", "N3", "B1", "S1", "S2", "S3", "F1", "V1", "V2", "V3", "I1", "I2", "I3", "L1", "E1", "E2", "O1", "O2", "A1", "A2", "M1", "R1", "U1", "U2"];
 
 const absent = path.join(out, "absent");
 const absentPlace = path.join(absent, "absent.rbxl");
@@ -144,8 +153,11 @@ function expectedOf(fixture) {
 		fs.readFileSync(file, "utf8")
 			.split(/\r?\n/)
 			.forEach((text, index) => {
-				const marker = /\/\/ expect: (\S+)$/.exec(text);
-				if (marker) found.push({ file: relative(file), line: index + 1, code: marker[1].replace(/^TS/, "") });
+				const marker = /\/\/ expect: (\S+)(?: (.*\S))?\s*$/.exec(text);
+				if (!marker) return;
+				const code = marker[1].replace(/^TS/, "");
+				if (code === "netweave" && marker[2] === undefined) fail(`${relative(file)}:${index + 1} expects netweave without saying what it says`);
+				found.push({ file: relative(file), line: index + 1, code, words: marker[2] });
 			});
 	}
 	if (found.length === 0) fail(`tests/transformer/src/${fixture} expects nothing, so nothing would be checked`);
@@ -164,7 +176,10 @@ function compare(found, expected, build) {
 	for (const one of found) {
 		if (!expected.some(want => where(want) === where(one))) problems.push(`${where(one)} was reported and is not expected: ${one.message}`);
 		else if (one.category !== "error") problems.push(`${where(one)} is a ${one.category}, where an error is expected`);
-		else if (one.code === "netweave" && one.message !== UNSUPPORTED) problems.push(`${where(one)} says "${one.message}"`);
+		else {
+			const want = expected.find(other => where(other) === where(one));
+			if (want.words !== undefined && !one.message.includes(want.words)) problems.push(`${where(one)} says "${one.message}", where "${want.words}" is expected`);
+		}
 	}
 	if (problems.length > 0) fail(`${build.project ? relative(path.dirname(build.project)) : "the build"}:\n  ${problems.join("\n  ")}\n${build.output}`);
 }
@@ -229,12 +244,12 @@ function load() {
 	`mixed` has one, and a macro in another file, which is what stops the build. Each is also built
 	without the transformer, for TypeScript's wording of the same errors.
 
-	Phase 2 adds a fixture whose error is inside a macro's type argument (criterion 5): the case D-7 is
-	for, because there the call that holds the error is replaced.
+	`argerror` has its errors inside the type arguments of macros (criterion 5): the case D-7 is for,
+	because the calls that hold them are replaced, and the printed program puts them on other lines.
 */
 function originals() {
 	const told = [];
-	for (const fixture of ["typeerror", "mixed"]) {
+	for (const fixture of ["typeerror", "mixed", "argerror"]) {
 		const expected = expectedOf(fixture);
 		const own = expected.filter(one => one.code !== "netweave");
 		const bare = rbxtsc(fixture, `${fixture}-bare`, []);
@@ -340,13 +355,101 @@ function versions() {
 	return `${cases.length} calls, none threw, each reported what it was given`;
 }
 
-/* (e) Until Phase 2 compiles macros, a build with the transformer stops on each use of one. */
+/* What macros.d.ts exports as values: the macros `contract` holds the transformer to. */
+function declaredMacros() {
+	const file = at("packages", "netweave", "macros.d.ts");
+	const { config } = ts.readConfigFile(at("tests", "types", "tsconfig.json"), ts.sys.readFile);
+	const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, at("tests", "types"));
+	const program = ts.createProgram([file], { ...options, noEmit: true });
+	const checker = program.getTypeChecker();
+	const module = checker.getSymbolAtLocation(program.getSourceFile(file));
+	if (module === undefined) fail(`${relative(file)} is not a module`);
+	return checker
+		.getExportsOfModule(module)
+		.filter(symbol => symbol.flags & ts.SymbolFlags.Value)
+		.map(symbol => symbol.name)
+		.sort();
+}
+
+/* Both ways: a macro declared and not compiled ships the stub, and one compiled and not declared is dead. */
+function contract() {
+	const compiled = require(transformer).MACROS;
+	if (!Array.isArray(compiled)) fail(`${relative(transformer)} exports no MACROS list`);
+	const declared = declaredMacros();
+	const problems = [
+		...declared.filter(name => !compiled.includes(name)).map(name => `macros.d.ts declares ${name}, which the transformer does not compile`),
+		...compiled.filter(name => !declared.includes(name)).map(name => `the transformer compiles ${name}, which macros.d.ts does not declare`),
+	];
+	if (problems.length > 0) fail(problems.join("\n"));
+	return `${declared.join(", ")}: declared and compiled`;
+}
+
+/* A Luau file without its comments, which roblox-ts carries over from the TypeScript. */
+function code(file) {
+	return fs
+		.readFileSync(file, "utf8")
+		.replace(/--\[\[[\s\S]*?\]\]/g, "")
+		.split(/\r?\n/)
+		.filter(line => line.trim() !== "" && !line.trimStart().startsWith("--"));
+}
+
+/*
+	Every row of D-5 as a macro (macro.ts) and by hand (hand.ts): the Luau of the two is the same line for
+	line, which is what makes the macro's output code a game could have written (D-2). The other files
+	are the import the calls use: a `types` import reused when every call sees it (whole.ts, macro.ts),
+	and otherwise one added under a name the file does not use (fresh.ts, shadow.ts).
+*/
+function generated() {
+	const withIt = rbxtsc("generated", "generated", PLUGINS, ["--writeTransformedFiles"]);
+	expectSuccess(withIt, "generated");
+	const shared = path.join(withIt.game, "shared");
+	const source = fs.readFileSync(path.join(fixtures, "generated", "shared", "macro.ts"), "utf8").replaceAll("\r\n", "\n");
+	const missing = ROWS.filter(row => !source.includes(`// ${row}\n`));
+	if (missing.length > 0) fail(`macro.ts has no schema for ${missing.join(", ")}`);
+
+	const macro = code(path.join(shared, "macro.luau"));
+	const hand = code(path.join(shared, "hand.luau"));
+	const differ = [];
+	for (let index = 0; index < Math.max(macro.length, hand.length); index++) {
+		if (macro[index] !== hand[index]) differ.push(`  macro: ${macro[index] ?? "(nothing)"}\n  hand:  ${hand[index] ?? "(nothing)"}`);
+	}
+	if (differ.length > 0) fail(`macro.luau is not hand.luau:\n${differ.slice(0, 10).join("\n")}`);
+
+	for (const file of luauOf(withIt.game)) {
+		if (fs.readFileSync(file, "utf8").includes('"macros"')) fail(`${relative(file)} imports the stub of the macros`);
+	}
+	const binding = (name, want) => {
+		const found = code(path.join(shared, `${name}.luau`))
+			.filter(line => line.includes("TS.import(") && line.endsWith('"netweave").types'))
+			.map(line => /^local (\S+) = /.exec(line)?.[1]);
+		if (found.join() !== want) fail(`${name}.luau takes types as ${found.join(", ") || "nothing"}, where it has to be ${want}`);
+	};
+	binding("macro", "t");
+	binding("whole", "t");
+	binding("fresh", "netweaveTypes1");
+	binding("shadow", "t,netweaveTypes");
+	const transformed = fs.readFileSync(path.join(shared, "macro.transformed.ts"), "utf8");
+	if (!transformed.includes('as unknown as import("@rbxts/netweave").Type<Equip>')) fail("macro.transformed.ts does not keep the type of schema<Equip>()");
+	return `${ROWS.length} rows, ${macro.length} lines of Luau the same as by hand; types reused in 2 files, added in 2`;
+}
+
+/* (X4) Each use the type cannot refuse is refused by the build, once, on its line. */
+function refused() {
+	const withIt = rbxtsc("refused", "refused", PLUGINS);
+	expectFailure(withIt, "refused");
+	const expected = expectedOf("refused");
+	compare(diagnosticsOf(withIt.output), expected, withIt);
+	return `${expected.length} refusals, each once where it is`;
+}
+
+/* (e) The game absent-* plays, built with the transformer: it builds, and nothing requires the stub. */
 function macros() {
 	const withIt = rbxtsc("macros", "macros", PLUGINS);
-	expectFailure(withIt, "macros");
-	const expected = expectedOf("macros");
-	compare(diagnosticsOf(withIt.output), expected, withIt);
-	return `${expected.length} macro call, reported once where it is`;
+	expectSuccess(withIt, "macros");
+	const schemas = fs.readFileSync(path.join(withIt.game, "shared", "schemas.luau"), "utf8");
+	if (schemas.includes('"macros"')) fail(`schemas.luau still imports the macros:\n${schemas}`);
+	if (!schemas.includes("netweaveTypes.u8")) fail(`schemas.luau does not hold types.u8:\n${schemas}`);
+	return "built, and schemas.luau holds types.u8 where the macro was, with no import of the stub";
 }
 
 function compileAbsent() {
@@ -399,14 +502,17 @@ function playAbsent() {
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "build", needs: [], makes: [built], work: build },
+	{ name: "contract", needs: [built], makes: [], work: contract },
 	{ name: "load", needs: [built, installed], makes: [path.join(out, "plain"), path.join(out, "plain-bare")], work: load },
 	{
 		name: "originals",
 		needs: [built, installed],
-		makes: ["typeerror", "typeerror-bare", "mixed", "mixed-bare"].map(name => path.join(out, name)),
+		makes: ["typeerror", "typeerror-bare", "mixed", "mixed-bare", "argerror", "argerror-bare"].map(name => path.join(out, name)),
 		work: originals,
 	},
 	{ name: "versions", needs: [built], makes: [path.join(out, "versions")], work: versions },
+	{ name: "generated", needs: [built, installed], makes: [path.join(out, "generated")], work: generated },
+	{ name: "refused", needs: [built, installed], makes: [path.join(out, "refused")], work: refused },
 	{ name: "macros", needs: [built, installed], makes: [path.join(out, "macros")], work: macros },
 	{ name: "absent-compile", needs: [installed], makes: [absent], work: compileAbsent },
 	{ name: "absent-place", needs: [path.join(absent, "game")], makes: [absentPlace], work: placeAbsent },

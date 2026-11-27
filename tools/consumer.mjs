@@ -9,6 +9,11 @@
 	    node tools/consumer.mjs signature     the protocol signature against tests/consumer/hand.luau
 	    node tools/consumer.mjs studio-compile, studio-place, studio-play
 	                                          the same for tests/studio, the place for the Studio checks
+	    node tools/consumer.mjs macro-pack    rbxts-transformer-netweave packed and installed under its name
+	    node tools/consumer.mjs macro-hand    the macro consumer writes types.* only where PLAN-M1 lists it
+	    node tools/consumer.mjs macro-compile, macro-place, macro-play, macro-signature
+	                                          the same game with its schemas written as types (PLAN-M1 T5),
+	                                          against the same assertions and tests/consumer/hand.luau
 
 	Each stage reads what an earlier one wrote, so each begins by deleting what it and every stage that
 	reads it write, and deletes it again when it fails. A stage whose input is missing says which stage makes it.
@@ -42,6 +47,30 @@ const studioOut = path.join(studio, "out");
 const studioInclude = path.join(studio, "include");
 const studioPlace = path.join(studio, "studio.rbxl");
 const studioSignature = path.join(studioOut, "signature.txt");
+
+/*
+	The macro consumer (PLAN-M1 T5): tests/consumer's game, with tests/consumer-macro/src in place of the
+	files it has of the same name. tsconfig.consumer-macro.json puts both folders in rootDirs, leaves the
+	replaced files out, and resolves `shared/*` to the macro version first, so that one copy of the game and
+	of its assertions serves both consumers. It names the transformer as a game does, by the installed name.
+*/
+const macro = at("tests", "consumer-macro");
+const macroSource = path.join(macro, "src");
+const macroOut = path.join(macro, "out");
+const macroInclude = path.join(macro, "include");
+const macroPlace = path.join(macro, "consumer-macro.rbxl");
+const macroSignature = path.join(macroOut, "signature.txt");
+const macroConfig = at("tsconfig.consumer-macro.json");
+const transformer = at("packages", "netweave-transformer");
+const transformerBuilt = path.join(transformer, "out");
+const transformerTarball = path.join(macro, "transformer.tgz");
+const transformerInstalled = at("node_modules", "rbxts-transformer-netweave");
+
+/*
+	Where the macro consumer may write types.* instead of a type, and why: a value that a type cannot
+	name (PLAN-M1 §9). By variable, the members it may use.
+*/
+const HAND = new Map([["Touch", ["struct", "instance"]]]);
 
 function fail(message) {
 	throw new Error(message);
@@ -82,6 +111,34 @@ function readTarball(file) {
 	return files;
 }
 
+/* `npm pack` of `folder`, into `target`. */
+function npmPack(folder, target) {
+	const staging = fs.mkdtempSync(at("node_modules", ".pack-"));
+	try {
+		/* One string, because npm is a .cmd on Windows and needs the shell, and Node deprecates args with one. */
+		const command = `npm pack --silent --offline --ignore-scripts --pack-destination "${staging}"`;
+		run(command, [], { cwd: folder, shell: true, env: { ...process.env, npm_config_update_notifier: "false" } });
+		const [made, ...more] = fs.readdirSync(staging);
+		if (!made || more.length > 0) fail(`npm pack wrote ${1 + more.length} files where one tarball was expected`);
+		fs.mkdirSync(path.dirname(target), { recursive: true });
+		fs.renameSync(path.join(staging, made), target);
+	} finally {
+		fs.rmSync(staging, { recursive: true, force: true });
+	}
+}
+
+/* The tarball's files, each the file on disk, into `into`. */
+function install(files, from, into) {
+	for (const [name, body] of files) {
+		if (!body.equals(fs.readFileSync(path.join(from, name)))) fail(`${name} in the tarball is not the file on disk`);
+	}
+	for (const [name, body] of files) {
+		const target = path.join(into, name);
+		fs.mkdirSync(path.dirname(target), { recursive: true });
+		fs.writeFileSync(target, body);
+	}
+}
+
 function pack() {
 	const manifest = JSON.parse(fs.readFileSync(path.join(package_, "package.json"), "utf8"));
 	if (manifest.private !== true) fail('packages/netweave/package.json has to say "private": true, so that npm publish refuses (PLAN-M0 D-13)');
@@ -89,17 +146,7 @@ function pack() {
 		fail("packages/netweave/package.json declares dependencies or scripts; the package is Luau and one .d.ts, and needs neither");
 	}
 
-	const staging = fs.mkdtempSync(at("node_modules", ".pack-"));
-	try {
-		/* One string, because npm is a .cmd on Windows and needs the shell, and Node deprecates args with one. */
-		const command = `npm pack --silent --offline --ignore-scripts --pack-destination "${staging}"`;
-		run(command, [], { cwd: package_, shell: true, env: { ...process.env, npm_config_update_notifier: "false" } });
-		const [made, ...more] = fs.readdirSync(staging);
-		if (!made || more.length > 0) fail(`npm pack wrote ${1 + more.length} files where one tarball was expected`);
-		fs.renameSync(path.join(staging, made), tarball);
-	} finally {
-		fs.rmSync(staging, { recursive: true, force: true });
-	}
+	npmPack(package_, tarball);
 
 	/* `src` is pinned by tools/vendor.mjs, so what is on disk is what has to be in the tarball. */
 	const sources = listFiles(path.join(package_, "src")).map(file => path.relative(package_, file).replaceAll("\\", "/"));
@@ -207,6 +254,150 @@ function playStudio() {
 	return run("lune", ["run", "tools/place", relative(studioPlace), relative(path.join(studio, "expected.json")), relative(studioSignature)]);
 }
 
+// the macro consumer ------------------------------------------------------------------------------
+
+/* The transformer as a game installs it: packed, and unpacked under node_modules by its name. */
+function packTransformer() {
+	const manifest = JSON.parse(fs.readFileSync(path.join(transformer, "package.json"), "utf8"));
+	if (manifest.private !== true) fail('packages/netweave-transformer/package.json has to say "private": true, so that npm publish refuses');
+	if (manifest.name !== "rbxts-transformer-netweave") fail(`packages/netweave-transformer/package.json names ${manifest.name}`);
+	if (manifest.dependencies || manifest.peerDependencies || manifest.scripts) {
+		fail("packages/netweave-transformer/package.json declares dependencies or scripts; it uses the TypeScript roblox-ts passes it");
+	}
+	npmPack(transformer, transformerTarball);
+	const built = listFiles(transformerBuilt).map(file => path.relative(transformer, file).replaceAll("\\", "/"));
+	if (!built.includes(manifest.main)) fail(`${manifest.main}, which package.json names as main, is not built`);
+	const wanted = new Set([...built, "package.json"]);
+	const files = readTarball(transformerTarball);
+	const wrong = [
+		...[...files.keys()].filter(name => !wanted.has(name)).map(name => `${name} is in the tarball and should not be`),
+		...[...wanted].filter(name => !files.has(name)).map(name => `${name} is missing from the tarball`),
+	];
+	if (wrong.length > 0) fail(`the transformer's tarball is not out and package.json\n  ${wrong.sort().join("\n  ")}`);
+	install(files, transformer, transformerInstalled);
+	return `${files.size} files, installed in ${relative(transformerInstalled)}`;
+}
+
+/*
+	The macro consumer writes every schema as a type, except where a type cannot say it (HAND). A value
+	use of `types` anywhere else is a schema written by hand that the signature would not notice.
+*/
+function handWritten() {
+	const problems = [];
+	const used = new Map([...HAND.keys()].map(name => [name, new Set()]));
+	const files = listFiles(macroSource).filter(file => file.endsWith(".ts"));
+	for (const file of files) {
+		const source = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.ESNext, true);
+		const named = new Set();
+		const whole = new Set();
+		for (const statement of source.statements) {
+			if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== "@rbxts/netweave") continue;
+			const clause = statement.importClause;
+			if (clause?.name) whole.add(clause.name.text);
+			const bindings = clause?.namedBindings;
+			if (bindings && ts.isNamedImports(bindings)) {
+				for (const element of bindings.elements) if ((element.propertyName ?? element.name).text === "types") named.add(element.name.text);
+			}
+			if (bindings && ts.isNamespaceImport(bindings)) whole.add(bindings.name.text);
+		}
+		const visit = node => {
+			if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
+			let member;
+			if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && named.has(node.expression.text)) member = node.name.text;
+			const viaWhole =
+				ts.isPropertyAccessExpression(node) &&
+				ts.isPropertyAccessExpression(node.expression) &&
+				ts.isIdentifier(node.expression.expression) &&
+				whole.has(node.expression.expression.text) &&
+				node.expression.name.text === "types";
+			if (viaWhole) member = node.name.text;
+			if (member !== undefined) {
+				let owner = node.parent;
+				while (owner && !ts.isVariableDeclaration(owner)) owner = owner.parent;
+				const name = owner && ts.isIdentifier(owner.name) ? owner.name.text : "(no variable)";
+				const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+				if (!HAND.get(name)?.includes(member)) problems.push(`${relative(file)}:${line + 1} writes types.${member} in ${name}, which is not listed as written by hand`);
+				else used.get(name).add(member);
+				return;
+			}
+			if (ts.isIdentifier(node) && named.has(node.text) && !ts.isImportSpecifier(node.parent)) {
+				const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+				problems.push(`${relative(file)}:${line + 1} uses types as a value other than to call one of its members`);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(source);
+	}
+	for (const [name, members] of HAND) {
+		for (const member of members) if (!used.get(name).has(member)) problems.push(`${name} is listed as writing types.${member} by hand, and does not`);
+	}
+	if (problems.length > 0) fail(problems.join("\n"));
+	return `${files.length} files; types.* only in ${[...HAND].map(([name, members]) => `${name} (${members.join(", ")})`).join(", ")}`;
+}
+
+/* The files the macro consumer is made of: tests/consumer's, less those tests/consumer-macro replaces. */
+function macroSources() {
+	const replaced = listFiles(macroSource).filter(file => file.endsWith(".ts"));
+	const names = new Set(replaced.map(file => path.relative(macroSource, file)));
+	const kept = listFiles(path.join(consumer, "src")).filter(file => file.endsWith(".ts") && !names.has(path.relative(path.join(consumer, "src"), file)));
+	return [...kept, ...replaced];
+}
+
+/*
+	roblox-ts writes rootDirs under their common folder, out/consumer and out/consumer-macro, so the Rojo
+	project places each replacing module beside the modules it sits with. That list is the replaced files.
+*/
+function checkMacroProject() {
+	const project = JSON.parse(fs.readFileSync(path.join(macro, "default.project.json"), "utf8"));
+	const placed = Object.entries(project.tree.ReplicatedStorage.TS)
+		.filter(([key]) => !key.startsWith("$"))
+		.map(([key, node]) => `${key}=${node.$path}`)
+		.sort();
+	const wanted = listFiles(macroSource)
+		.filter(file => file.endsWith(".ts"))
+		.map(file => path.relative(macroSource, file).replaceAll("\\", "/"))
+		.map(name => {
+			if (!name.startsWith("shared/")) fail(`tests/consumer-macro/src/${name} is not in shared, the one folder its Rojo project places`);
+			return `${path.basename(name, ".ts")}=out/consumer-macro/src/${name.replace(/\.ts$/, ".luau")}`;
+		})
+		.sort();
+	if (placed.join() !== wanted.join()) fail(`tests/consumer-macro/default.project.json places ${placed.join(", ")}, and the replaced files are ${wanted.join(", ")}`);
+	const { config } = ts.readConfigFile(macroConfig, ts.sys.readFile);
+	const excluded = (config.exclude ?? []).map(name => name.replace("tests/consumer/src/", "")).sort();
+	const replaced = wanted.map(entry => entry.split("=")[1].replace("out/consumer-macro/src/", "").replace(/\.luau$/, ".ts")).sort();
+	if (excluded.join() !== replaced.join()) fail(`tsconfig.consumer-macro.json leaves out ${excluded.join(", ")}, and the replaced files are ${replaced.join(", ")}`);
+}
+
+function compileMacro() {
+	checkMacroProject();
+	const cli = at("node_modules", "roblox-ts", "out", "CLI", "cli.js");
+	const output = run(process.execPath, [cli, "build", "-p", macroConfig, "--type", "game", "--rojo", path.join(macro, "default.project.json"), "--includePath", macroInclude]);
+	/* roblox-ts builds without a transformer it cannot load and only warns, which would test nothing. */
+	if (output !== "") fail(`rbxtsc printed\n${output}`);
+	const sources = macroSources();
+	const lua = listFiles(macroOut).filter(file => /\.luau?$/.test(file));
+	if (lua.length !== sources.length) fail(`${sources.length} sources became ${lua.length} Luau files`);
+	for (const file of lua) {
+		if (fs.readFileSync(file, "utf8").includes('"macros"')) fail(`${relative(file)} imports the stub of the macros, so the transformer did not run`);
+	}
+	const replaced = listFiles(macroSource).filter(file => file.endsWith(".ts")).length;
+	return `${sources.length} sources (${replaced} of them tests/consumer-macro's), ${lua.length} Luau files, no import of the stub`;
+}
+
+function buildMacroPlace() {
+	run("rojo", ["build", path.join(macro, "default.project.json"), "--output", macroPlace]);
+	return `${relative(macroPlace)}, ${fs.statSync(macroPlace).size} bytes`;
+}
+
+/* tests/consumer's expected.json: the same assertions, as many of them. */
+function playMacro() {
+	return run("lune", ["run", "tools/place", relative(macroPlace), relative(path.join(consumer, "expected.json")), relative(macroSignature)]);
+}
+
+function compareMacroSignature() {
+	return run("lune", ["run", "tests/consumer/hand", relative(macroSignature)]);
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "pack", needs: [], makes: [tarball, installed], work: pack },
@@ -218,6 +409,12 @@ const STAGES = [
 	{ name: "studio-compile", needs: [installed], makes: [studioOut, studioInclude], work: compileStudio },
 	{ name: "studio-place", needs: [studioOut, studioInclude], makes: [studioPlace], work: buildStudioPlace },
 	{ name: "studio-play", needs: [studioPlace], makes: [studioSignature], work: playStudio },
+	{ name: "macro-pack", needs: [transformerBuilt], makes: [transformerTarball, transformerInstalled], work: packTransformer },
+	{ name: "macro-hand", needs: [], makes: [], work: handWritten },
+	{ name: "macro-compile", needs: [installed, transformerInstalled], makes: [macroOut, macroInclude], work: compileMacro },
+	{ name: "macro-place", needs: [macroOut, macroInclude], makes: [macroPlace], work: buildMacroPlace },
+	{ name: "macro-play", needs: [macroPlace], makes: [macroSignature], work: playMacro },
+	{ name: "macro-signature", needs: [macroSignature], makes: [], work: compareMacroSignature },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */
@@ -249,7 +446,8 @@ function main() {
 		clear();
 		for (const file of stage.needs) {
 			const maker = STAGES.find(other => other.makes.includes(file));
-			if (!fs.existsSync(file)) fail(`${relative(file)} is missing; run \`node tools/consumer.mjs ${maker.name}\` first, and if it ran, it failed`);
+			const command = maker === undefined ? "check-transformer.mjs build" : `consumer.mjs ${maker.name}`;
+			if (!fs.existsSync(file)) fail(`${relative(file)} is missing; run \`node tools/${command}\` first, and if it ran, it failed`);
 		}
 		console.log(`${stage.name}: ${stage.work()}`);
 	} catch (error) {
