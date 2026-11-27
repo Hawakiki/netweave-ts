@@ -1,7 +1,7 @@
 /*
 	Runs luau-lsp over the Luau that is ours, under one of the two type solvers (PLAN-M0 D-12).
 
-	    node tools/analyze.mjs old    tools/place.luau
+	    node tools/analyze.mjs old    tools/place.luau, packages/netweave/macros.luau
 	    node tools/analyze.mjs new    the same, and what requires the vendored runtime
 
 	The vendored runtime needs the new solver, and analysing a file that requires it analyses it too, so
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const globalTypes = process.env.NETWEAVE_GLOBAL_TYPES ?? "C:/Users/vaxze/workspace-roblox/.luau/globalTypes.d.luau";
-const STANDALONE = ["tools/place.luau"];
+const STANDALONE = ["tools/place.luau", "packages/netweave/macros.luau"];
 const SOLVERS = {
 	old: { flag: "false", files: STANDALONE },
 	new: { flag: "true", files: [...STANDALONE, "tools/keys.luau", "tests/consumer/hand.luau"] },

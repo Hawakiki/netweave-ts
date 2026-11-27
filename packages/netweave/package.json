@@ -8,6 +8,8 @@
 	"files": [
 		"src",
 		"index.d.ts",
+		"macros.luau",
+		"macros.d.ts",
 		"LICENSE"
 	]
 }

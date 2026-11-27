@@ -29,7 +29,8 @@ Push-Location $root
 try {
 	$steps = [System.Collections.Generic.List[object]]::new()
 
-	function Add-Step([string] $name, [string[]] $command, [string] $needs = "") {
+	# $needs: the steps whose output this one reads. It does not run when one of them failed.
+	function Add-Step([string] $name, [string[]] $command, [string[]] $needs = @()) {
 		$steps.Add([pscustomobject]@{ Name = $name; Command = $command; Needs = $needs })
 	}
 
@@ -59,9 +60,18 @@ try {
 	Add-Step "studio-compile" @("node", "tools/consumer.mjs", "studio-compile") "pack"
 	Add-Step "studio-place" @("node", "tools/consumer.mjs", "studio-place") "studio-compile"
 	Add-Step "studio-play" @("node", "tools/consumer.mjs", "studio-play") "studio-place"
+	# The transformer, and roblox-ts with and without it (tools/check-transformer.mjs).
+	Add-Step "transformer-build" @("node", "tools/check-transformer.mjs", "build")
+	Add-Step "transformer-load" @("node", "tools/check-transformer.mjs", "load") @("transformer-build", "pack")
+	Add-Step "transformer-originals" @("node", "tools/check-transformer.mjs", "originals") @("transformer-build", "pack")
+	Add-Step "transformer-versions" @("node", "tools/check-transformer.mjs", "versions") "transformer-build"
+	Add-Step "transformer-macros" @("node", "tools/check-transformer.mjs", "macros") @("transformer-build", "pack")
+	Add-Step "transformer-absent-compile" @("node", "tools/check-transformer.mjs", "absent-compile") "pack"
+	Add-Step "transformer-absent-place" @("node", "tools/check-transformer.mjs", "absent-place") "transformer-absent-compile"
+	Add-Step "transformer-absent-play" @("node", "tools/check-transformer.mjs", "absent-play") "transformer-absent-place"
 	Add-Step "names" @("node", "tools/exports.mjs")
 
-	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/src")
+	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/macros.luau", "packages/netweave/src")
 	Add-Step "luau-lsp-old" @("node", "tools/analyze.mjs", "old")
 	Add-Step "luau-lsp-new" @("node", "tools/analyze.mjs", "new")
 
@@ -73,7 +83,7 @@ try {
 		}
 		# Backwards, because a step only ever needs an earlier one.
 		for ($index = $steps.Count - 1; $index -ge 0; $index--) {
-			if ($wanted -contains $steps[$index].Name -and $steps[$index].Needs -ne "") { $wanted += $steps[$index].Needs }
+			if ($wanted -contains $steps[$index].Name) { $wanted += $steps[$index].Needs }
 		}
 		$steps = @($steps | Where-Object { $wanted -contains $_.Name })
 	}
@@ -90,8 +100,9 @@ try {
 		# A missing executable is a terminating error under `pwsh -File`, and $LASTEXITCODE would keep
 		# the previous step's value. Start from a sentinel so "did not run" cannot read as "passed".
 		$global:LASTEXITCODE = -1
-		if ($step.Needs -ne "" -and $failed -contains $step.Needs) {
-			$output = @("not run, because $($step.Needs) failed")
+		$blocked = @($step.Needs | Where-Object { $failed -contains $_ })
+		if ($blocked.Count -gt 0) {
+			$output = @("not run, because $($blocked -join " and ") failed")
 			$code = -1
 		} else {
 			try {

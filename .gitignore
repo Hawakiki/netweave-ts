@@ -9,3 +9,6 @@ node_modules/
 *.rbxl
 *.rbxl.lock
 *.tgz
+/packages/netweave-transformer/out/
+/tests/transformer/out/
+/tsconfig.transformer.json

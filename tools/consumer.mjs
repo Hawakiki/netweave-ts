@@ -104,7 +104,8 @@ function pack() {
 	/* `src` is pinned by tools/vendor.mjs, so what is on disk is what has to be in the tarball. */
 	const sources = listFiles(path.join(package_, "src")).map(file => path.relative(package_, file).replaceAll("\\", "/"));
 	if (sources.length === 0) fail("packages/netweave/src holds no files; import a copy with tools/vendor.mjs");
-	const wanted = new Set([...sources, "index.d.ts", "LICENSE", "package.json"]);
+	/* The macros are ours and not the copy's: their stub, and what the transformer replaces (PLAN-M1 D-3). */
+	const wanted = new Set([...sources, "index.d.ts", "macros.luau", "macros.d.ts", "LICENSE", "package.json"]);
 	const files = readTarball(tarball);
 	const wrong = [
 		...[...files.keys()].filter(name => !wanted.has(name)).map(name => `${name} is in the tarball and should not be`),
@@ -113,7 +114,9 @@ function pack() {
 	for (const [name, body] of files) {
 		if (wanted.has(name) && !body.equals(fs.readFileSync(path.join(package_, name)))) wrong.push(`${name} is not the file on disk`);
 	}
-	if (wrong.length > 0) fail(`the tarball is not src, index.d.ts, LICENSE and package.json\n  ${wrong.sort().join("\n  ")}`);
+	if (wrong.length > 0) {
+		fail(`the tarball is not src, index.d.ts, macros.luau, macros.d.ts, LICENSE and package.json\n  ${wrong.sort().join("\n  ")}`);
+	}
 
 	for (const [name, body] of files) {
 		const target = path.join(installed, name);

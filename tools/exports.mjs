@@ -11,6 +11,11 @@
 
 	What is left out on purpose is in EXCLUDED with the reason, and an entry that no longer excludes
 	anything fails too.
+
+	@rbxts/netweave/macros is not compared. Its names are not the runtime's: the transformer replaces
+	each call, and macros.luau has no names, only an error for any of them (PLAN-M1 D-3). What holds its
+	two files to each other is tools/check-transformer.mjs, which plays a build with and without the
+	transformer against them.
 */
 import { spawnSync } from "node:child_process";
 import path from "node:path";

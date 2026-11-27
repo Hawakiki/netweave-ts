@@ -28,6 +28,14 @@ pwsh scripts/check.ps1 -Show         # 통과한 단계의 출력도
 종료 코드는 실패한 단계 수다. 앞 단계가 실패하면 그 산출물을 읽는 단계는 실행하지 않고 실패한다. 단계별 명령은
 `tools/*.mjs` 머리 주석에 있다.
 
+transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 루트의 tsc 로 `out/` 에 빌드한다. 따로 빌드할
+때는 `node tools/check-transformer.mjs build`. 시험 픽스처는 `tests/transformer/src/`, 기대 진단은 해당 줄 끝의
+`// expect: TS2322` 같은 주석이다.
+
+```sh
+pwsh scripts/check.ps1 -Only transformer   # transformer 빌드와 시험(pack 포함)
+```
+
 ## 원본 사본
 
 `packages/netweave/{src,tests,LICENSE}` 는 netweave 한 커밋에 `packages/netweave/patches/` 를 이름 순으로 적용한

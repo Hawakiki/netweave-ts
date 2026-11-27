@@ -4,7 +4,8 @@
 **Depends on:** M0(`index.d.ts`, 검사 묶음, 루프백). M0 의 S2, S3 는 Studio 대기 중이며 S3 결과는 D-4 의 근거를 더한다.
 **Blocks:** M2 (데코레이터는 이 transformer 위에 얹는다)
 
-근거 표기: **[스파이크]** = `reports/spike/transformer/`(2026-11-23), **[M0]** = `PLAN-M0.md`. 표기가 없으면 설계 판단이다.
+근거 표기: **[스파이크]** = `reports/spike/transformer/`(2026-11-23), **[M0]** = `PLAN-M0.md`, **[Phase 1]** = §6 Phase 1 결과.
+표기가 없으면 설계 판단이다.
 
 ---
 
@@ -59,8 +60,10 @@ transformer 없이 빌드하면 다른 코드가 조용히 나오지 않고, 실
 그래서 "같은 선언, 같은 서명"을 M0 의 `hand.luau` 로 검사할 수 있다 [스파이크: 서명 동일].
 
 **D-3. transformer 가 없으면 실행 첫 줄에서 멈춘다.** roblox-ts 는 transformer 를 못 찾아도 경고만 낸다 [스파이크]. 매크로는
-`@rbxts/netweave` 의 우리 Luau 파일(사본 밖, 예: `macros.luau`)에 stub 으로 있고, 불리면 "tsconfig plugins 에 transformer 를
-넣으라"는 오류를 낸다. transformer 는 호출을 바꿔치기하므로 stub 은 실행되지 않는다.
+`@rbxts/netweave` 의 우리 Luau 파일(사본 밖, `macros.luau`)에 stub 으로 있고, 그 모듈에서 이름을 **읽으면**(`__index`) "tsconfig
+plugins 에 transformer 를 넣으라"는 오류를 읽은 줄 위치로 낸다. roblox-ts 는 named import 를 import 줄에서 읽으므로 매크로를 쓰는
+모듈의 첫 문장에서 멈춘다(Phase 1 에서 "불리면" 을 고침, 이유는 §6 Phase 1). transformer 는 사용을 바꿔치기하므로 stub 은 실행되지
+않는다.
 
 **D-4. 선언 자동 등록, 수동 모드 없음.** transformer 가 프로그램 전체에서 최상위 `nw.namespace(...)` 를 가진 모듈을 찾아,
 netweave 를 (간접으로라도) 불러오는 진입 스크립트(`*.server.ts`, `*.client.ts`) 맨 위에 그 모듈들의 import 를 넣는다. 어느
@@ -96,7 +99,9 @@ S3 위험뿐이다. 실제로 필요한 경우가 나오면 plugin 설정 하나
 | X4 | 매크로에 타입 인자가 없거나 풀 수 없음 |
 
 **D-7. 원래 타입 오류를 가리지 않는다.** roblox-ts 는 바뀐 프로그램만 진단하므로, 바뀐 식 안의 오류가 사라진다 [스파이크].
-transformer 가 원래 파일의 `getPreEmitDiagnostics` 를 직접 보고하고, 중복은 뺀다.
+transformer 가 빌드를 멈출 때(자기 오류가 있거나 원래 프로그램에 오류가 있을 때)는 원래 프로그램 모든 파일의
+`getPreEmitDiagnostics` 를 그대로, 같은 것은 한 번만 보고한다. 멈추지 않을 때는 보고하지 않는다(roblox-ts 가 보고한다). 바뀐
+것이 없어도 필요하다: roblox-ts 는 transformer 가 있으면 다시 찍은 텍스트로 검사해 줄 번호가 어긋난다 [Phase 1].
 
 **D-8. 버전 고정.** TypeScript 5.5.3, roblox-ts 3.0.0 과 정확히 맞을 때만 동작하고, 다르면 어느 버전이 필요한지 말하는
 **진단**으로 빌드를 멈춘다(로드 중 예외는 roblox-ts 가 경고로 바꾸고 transformer 없이 빌드한다, Phase 0). 올리는 것은
@@ -125,9 +130,86 @@ transformer 가 원래 파일의 `getPreEmitDiagnostics` 를 직접 보고하고
 | 간접 import | `ts.resolveModuleName` 으로 import 그래프를 따라가면, netweave 를 불러오지 않는 진입 스크립트(일반 LocalScript, ReplicatedFirst 로딩)를 가려낸다 | D-4 그대로 |
 
 ### Phase 1 — 패키지와 안전장치
-- [ ] T1 뼈대, tsconfig `plugins` 로 로드, D-8 버전 검사
-- [ ] D-7 원래 진단 보고
-- [ ] D-3 stub 과, transformer 없이 빌드한 소비자가 루프백 첫 줄에서 그 오류로 실패하는 시험
+- [x] T1 뼈대, tsconfig `plugins` 로 로드, D-8 버전 검사
+- [x] D-7 원래 진단 보고
+- [x] D-3 stub 과, transformer 없이 빌드한 소비자가 루프백 첫 줄에서 그 오류로 실패하는 시험
+
+결과(2026-11-27). 만든 것: `packages/netweave-transformer/`(src/index.ts, tsconfig, package.json), `packages/netweave/macros.luau`,
+`macros.d.ts`(`schema<T>(): nw.Type<T>` 하나), `tests/transformer/src/`(픽스처 4개), `tools/check-transformer.mjs`.
+
+정한 것과 이유:
+
+| 항목 | 정한 것 | 이유 |
+|---|---|---|
+| stub 시점 | 모듈에서 이름을 읽을 때(`__index`, `error(..., 2)`). 위치는 읽은 사용자 줄 | roblox-ts 는 `local schema = TS.import(...).schema` 처럼 import 줄에서 읽으므로 그 모듈의 첫 문장에서 멈춘다. 호출 때면 import 와 호출 사이 코드가 돈다(음성 대조에서 "before" 가 찍히고 위치는 호출 줄). require 때면 Roblox 는 요구한 쪽에 "Requested module experienced an error while loading" 만 주므로 사용자 줄을 가리킬 수 없다 |
+| roblox-ts 버전 | factory 를 부른 함수의 파일(V8 스택, `Error.captureStackTrace(holder, factory)`)에서 가장 가까운 package.json 이 `"name": "roblox-ts"` 이면 그 `version`. 아니면 "none (…에서 불림)" 으로 진단 | 이 빌드를 실제로 돌리는 것은 factory 를 부른 roblox-ts(`createTransformerList.js`)다. tsconfig 옆 설치본은 전역 rbxtsc 일 때 틀리고, `require.cache` 는 사본이 여럿이면 모호하다. 시험은 가짜 `roblox-ts` package.json 아래 파일에서 부르는 것으로 바꾸므로 제품 코드에 뒷문이 없다 |
+| Phase 2 전 macros | macros 의 함수를 값으로 쓰는 곳마다(호출이면 호출 전체 위치) 오류 진단. re-export, `export *` 도 | transformer 를 켠 빌드가 stub 을 내보내지 않게. re-export 는 런타임에 stub 을 읽는다 |
+| 오류가 아닌 진단 | 빌드를 멈출 때는 원래 진단을 범주와 상관없이 전부, 멈추지 않을 때는 하나도 | 멈추면 roblox-ts 는 자기 검사를 하지 않아 경고도 사라진다. 멈추지 않으면 roblox-ts 가 내므로 두 번이 된다 |
+| 모르는 설정 키 | `transform`, `import`(roblox-ts 의 것), `rojo`(Phase 3 자리, 문자열만) 밖은 오류 진단 | 읽히지 않는 키는 조용히 적용되지 않는 설정이고, `rojo` 오타가 가장 그럴듯하다 |
+| `"type"` 이 있는 항목 | checker·compilerOptions·config·raw 도 예외 대신 진단 | 이때 roblox-ts 는 `ts` 를 넘기지 않아, 그냥 두면 예외 → 경고로 transformer 가 조용히 빠진다 |
+| 진단 코드 | `" netweave"`, 출력은 `error TS netweave: …` | roblox-ts 가 자기 것을 `TS roblox-ts` 로 내는 방식과 같다 |
+| 시험 배치 | 빌드마다 루트에 `tsconfig.transformer.json` 을 쓰고 지운다(gitignore). 산출물은 `tests/transformer/out/<빌드>` | D-11 실측: roblox-ts 는 `typeRoots` 에 `<tsconfig 폴더>/node_modules/@rbxts` 를 요구한다(`validateCompilerOptions.js`). 픽스처마다 루트 tsconfig 를 두는 것보다 한 파일이 덜 어지럽다 |
+| 시험이 부르는 경로 | `"transform": "./packages/netweave-transformer"`(폴더 → `main`) | 이름으로 설치하면 아래 이름 문제가 시험 place 에도 들어온다 |
+| `tools/exports.mjs` | macros 는 대조하지 않는다(머리 주석에 사유) | 이름이 런타임 것이 아니고 stub 에는 이름이 없다. 두 파일은 check-transformer 가 맞춘다 |
+
+실측한 roblox-ts 3.0.0 동작:
+
+- factory 는 `(program, entry, { ts })`. `entry` 는 plugins 항목에서 `after`, `afterDeclarations`, `type` 을 뺀 것이라 `transform`
+  (과 `import`)이 들어 있다.
+- `context.addDiagnostic` 은 TypeScript 내부 API(공개 d.ts 에 없음)다. roblox-ts 가 `ts.transformNodes` 의 diagnostics 를 읽는다.
+  D-8 고정이 이것도 지킨다.
+- transformer 가 하나라도 로드되면 roblox-ts 는 결과를 printer 로 다시 찍은 프로그램으로 검사한다. 바꾼 것이 없어도 원래 오류의
+  **줄 번호가 다시 찍힌 텍스트 기준**이 된다(`typeerror/shared/b.ts:4` → `:3`, 빈 줄이 빠짐). Luau 출력은 같다. D-7 이 이것도 막는다.
+- 파일마다 `getPreEmitDiagnostics` 를 불러 옵션·전역 진단을 파일 수만큼 되풀이한다. transformer 는 한 번씩만 낸다.
+- 숨은 옵션 `--writeTransformedFiles` 는 transformer 가 하나 이상 로드됐을 때만 `<파일>.transformed.ts` 를 쓴다. (a) 의 증인이다.
+- 주석 지시문 검사(`getCustomPreEmitDiagnostics`)는 roblox-ts 자기 검사 안에 있어, transformer 가 멈춘 빌드에서는 나오지 않는다.
+  멈춘 원인을 고친 다음 빌드에서 나온다.
+- lune 루프백은 스레드 오류 앞에 `runtime error: ` 를 붙인다(lune 의 것). (d) 의 기대값에 반영했다.
+
+시험(`tools/check-transformer.mjs`, 검사 묶음의 `transformer-*`):
+
+| 단계 | 확인 |
+|---|---|
+| build | 시작할 때 out 삭제, tsc(`noEmitOnError`), `main` 파일 존재 |
+| load (a) | `plain` 을 transformer 유·무로: 둘 다 exit 0·출력 없음, 소스 3개 모두 `.transformed.ts`, Luau 3개 바이트 동일 |
+| originals (b) | `typeerror`(두 파일에 오류), `mixed`(오류 + 다른 파일의 매크로): `// expect:` 줄마다 정확히 한 번, 그 밖 없음, transformer 없는 빌드와 문구 동일, Luau 안 씀. 매크로 인자 안의 오류(기준 5)는 Phase 2 에서 더할 자리를 주석으로 남김 |
+| versions (c) | factory 직접 12가지(맞는 버전, TS 5.5.4, roblox-ts 3.0.1, 둘 다, roblox-ts 가 아닌 호출자, `type` checker·config·raw, 모르는 키, `rojo` 비문자열, `rojo` 문자열, ts 가 아닌 값): 예외 없음, 진단이 기대와 정확히 같음 |
+| macros (e) | `macros` 를 transformer 로: exit≠0, 호출 줄에 진단 하나, Luau 안 씀 |
+| absent-compile / -place / -play (d) | 같은 `macros` 를 transformer 없이 → rojo → 루프백: server·Alice·Bob 이 각각 한 번 `ReplicatedStorage.TS.schemas:3`(import 줄, `local TS` 다음 첫 문장)에서 stub 메시지로 멈춤, 그 뒤 print 없음 |
+
+검사 묶음: 34 → 42단계, 41.2s·41.7s(transformer 단계 합 약 13s). 산출물(transformer out, `node_modules/@rbxts/netweave`,
+`tests/transformer/out`, tarball)을 지운 상태에서 두 번 연속 exit 0.
+
+음성 대조(각각 되돌린 뒤 `git status -s` 동일, `vendor --verify` 통과):
+
+| 바꾼 것 | 결과 |
+|---|---|
+| `ROBLOX_TS` 를 3.0.1 로 | 실제 rbxtsc exit 1, `error TS netweave: … needs TypeScript 5.5.3 and roblox-ts 3.0.1 exactly, and this build runs … roblox-ts 3.0.0` → load 실패 |
+| `TYPESCRIPT` 를 5.5.2 로 | 같은 진단으로 macros 실패(기대한 호출 진단 대신 버전 진단) |
+| 모듈 로드 때 throw | rbxtsc 는 경고 `Transformer … was not found!` 만 내고 exit 0 → load·originals·versions·macros 실패 |
+| D-7 보고 끔 | originals 실패(`b.ts:4` 0번, 다시 찍힌 `b.ts:3` 이 나옴) |
+| D-7 두 번 보고 | originals 실패(`a.ts:2`, `b.ts:4` 각 2번) |
+| macros 사용을 보고하지 않음 | macros 실패(exit 0 으로 빌드됨) |
+| stub 이 오류를 내지 않음 | absent-play 실패(`schemas:6: attempt to call a nil value`) |
+| stub 메시지 변경 | absent-play 실패 |
+| stub 위치가 stub 안(level 1) | absent-play 실패(`…netweave.macros:19`) |
+| 호출 때 오류(탐침 모양) | absent-play 실패(`schemas:6`, "before the first macro" 출력) |
+| `files` 에서 `macros.luau` 제거 | pack 실패(`macros.luau is missing from the tarball`) |
+| transformer 소스에 타입 오류 | transformer-build 실패, load·originals·versions·macros 는 "not run, because transformer-build failed". 직접 `load` 를 돌려도 `out is missing` |
+| `macros.luau` 에 타입 오류 | luau-lsp-old, luau-lsp-new 둘 다 실패 |
+
+패키지 이름 실측(보고만, 이름은 그대로): 임시 소비자(M0 소비자와 같은 tsconfig·rojo 배치, `typeRoots` 만 있고 `types` 없음)에
+`npm pack` 한 transformer 를 `node_modules/@rbxts/netweave-transformer` 로 넣었다.
+
+- rbxtsc 가 `error TS2688: Cannot find type definition file for 'netweave-transformer'` 로 **실패**한다. `typeRoots` 의 모든 폴더가
+  암묵 타입 라이브러리이기 때문이다. 이 진단은 transformer 가 D-7 로 낸 것이다(없어도 roblox-ts 가 낸다).
+- place 에는 `ReplicatedStorage.rbxts_include.node_modules.@rbxts.netweave-transformer` Folder 와 빈 `out` Folder 가 생긴다(rojo 는
+  `.js` 를 무시).
+- 패키지에 빈 `index.d.ts` 를 넣으면 빌드는 통과한다(place 의 빈 Folder 는 남는다). `@rbxts` 밖 이름(예: flamework 식
+  `rbxts-transformer-netweave`)이면 빌드가 통과하고 place 에 아무것도 생기지 않는다.
+
+Phase 2 에 넘길 것: 매크로 치환과 그때 `macroUses` 를 지원 목록과의 대조로 바꾸기, 매크로 인자 안 오류 픽스처(`originals`),
+`import * as m` 처럼 모듈 자체를 값으로 쓰는 경우의 처리, transformer 가 원래 프로그램을 한 번 더 검사하는 비용(Phase 4 시간 기록).
 
 ### Phase 2 — 스키마 매크로
 - [ ] D-5 대응표 확정, 타입 어휘를 `index.d.ts` 에 추가
@@ -175,4 +257,4 @@ transformer 가 원래 파일의 `getPreEmitDiagnostics` 를 직접 보고하고
 | D-4 선언 등록 | 자동. 수동 모드는 두지 않고, 필요가 생기면 설정으로 더한다 | 2026-11-26 |
 | D-3 transformer 없이 빌드했을 때 | 실행 첫 줄에서 멈춘다 | 2026-11-26 |
 | D-9 구현 언어 | TypeScript | 2026-11-26 |
-| 패키지 이름 | 가칭 `@rbxts/netweave-transformer`. 배포 전에 다시 묻는다 | — |
+| 패키지 이름 | 가칭 `@rbxts/netweave-transformer`. 배포 전에 다시 묻는다. `@rbxts` 범위면 타입 파일이 있어야 한다(§6 Phase 1 실측) | — |
