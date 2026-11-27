@@ -136,6 +136,13 @@ try {
 	# The sizes the transformer works out against the ones the three played games printed (PLAN-M1 N2).
 	Add-Step "transformer-sizes" @("node", "tools/check-transformer.mjs", "sizes") @("transformer-wire-play", "consumer-play", "consumer-macro-play")
 	Add-Step "names" @("node", "tools/exports.mjs")
+	# The user documentation against what it describes (tools/check-docs.mjs): its code is the example's, what it says
+	# does not compile does not, its lists are the transformer's and the declarations', and its tutorial, followed in
+	# an empty folder with the two packed packages, builds a game that plays as it says.
+	Add-Step "docs-snippets" @("node", "tools/check-docs.mjs", "snippets")
+	Add-Step "docs-types" @("node", "tools/check-docs.mjs", "types")
+	Add-Step "docs-reference" @("node", "tools/check-docs.mjs", "reference")
+	Add-Step "docs-tutorial" @("node", "tools/check-docs.mjs", "tutorial") @("pack", "consumer-macro-pack")
 
 	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/macros.luau", "packages/netweave/src")
 	Add-Step "luau-lsp-old" @("node", "tools/analyze.mjs", "old")

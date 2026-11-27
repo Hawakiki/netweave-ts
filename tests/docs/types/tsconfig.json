@@ -1,0 +1,24 @@
+{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"downlevelIteration": true,
+		"module": "commonjs",
+		"moduleResolution": "Node",
+		"noLib": true,
+		"moduleDetection": "force",
+		"strict": true,
+		"experimentalDecorators": true,
+		"target": "ESNext",
+		"noEmit": true,
+		"typeRoots": ["../../../node_modules/@rbxts"],
+		"types": ["types", "compiler-types"],
+		"baseUrl": ".",
+		"paths": {
+			"@rbxts/netweave": ["../../../packages/netweave/index.d.ts"],
+			"@rbxts/netweave/macros": ["../../../packages/netweave/macros.d.ts"],
+			"shared/*": ["../../../examples/tutorial/src/shared/*"],
+			"server/*": ["../../../examples/tutorial/src/server/*"]
+		}
+	},
+	"include": ["**/*.ts"]
+}

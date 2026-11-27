@@ -1,0 +1,461 @@
+# Build errors and warnings
+
+Everything `rbxts-transformer-netweave` can say during a build, with what causes it and what to do.
+
+A diagnostic of the transformer is printed by `rbxtsc` the way its own are, under the code
+`TS netweave`:
+
+<!-- docs:shape the form of what rbxtsc prints, with made-up places -->
+```text
+src/shared/net.ts:17:2 - warning TS netweave: combat.equip is declared and nothing uses it
+
+17  equip: nw.command({
+    ~~~~~
+
+src/server/main.server.ts:4:1 - error TS netweave: nw.configure at the top level of a script runs after ...
+
+4 nw.configure({ limits: { queueCapacity: 512 } });
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+error TS netweave: rbxts-transformer-netweave cannot keep its imports right in an incremental build: ...
+```
+
+A diagnostic that is about a place shows the line of source with a mark under the part it means.
+The path is from the folder `rbxtsc` ran in. One that is about the whole build has no place.
+
+- An error stops the build, and nothing is written. Together with its own errors the
+  transformer then prints every error TypeScript has for the program, each once, because roblox-ts
+  does not get as far as printing them itself.
+- A warning is printed and the build goes on.
+- One place gets one diagnostic. Where TypeScript already reports an error inside a macro call or
+  on a decorator, the transformer adds nothing to it.
+- The editor shows none of these. They are found by building. What can be said as a type error is
+  a type error instead, and the editor shows those.
+
+In the messages below, `‹...›` stands for a part that changes: a name, a file, a number.
+
+## Versions and the plugins entry
+
+### The wrong TypeScript or roblox-ts
+
+<!-- docs:messages -->
+```text
+rbxts-transformer-netweave needs TypeScript 5.5.3 and roblox-ts 3.0.0 exactly, and this build runs TypeScript ‹version› and roblox-ts ‹version›. Install those versions, or the version of rbxts-transformer-netweave made for these.
+```
+
+Error. The transformer is written against one version of each and does not run on another.
+Install the versions it names, exactly; [Settings and versions](configuration.md) has the commands.
+In place of a roblox-ts version the message can say one of these:
+
+<!-- docs:parts -->
+```text
+unknown (the caller could not be read off the stack)
+none (the transformer was called from ‹file›, which is not part of roblox-ts)
+```
+
+Both mean that something other than `rbxtsc` loaded the transformer. It runs only inside a
+roblox-ts build.
+
+### The plugins entry
+
+<!-- docs:messages -->
+```text
+rbxts-transformer-netweave: its tsconfig plugins entry is not an object
+rbxts-transformer-netweave does not know "‹key›" in its tsconfig plugins entry; it knows ‹the keys it reads›
+rbxts-transformer-netweave: "rojo" in its tsconfig plugins entry has to be the path of a Rojo project file
+rbxts-transformer-netweave: "unused" in its tsconfig plugins entry has to be "off", "warn" or "error"
+rbxts-transformer-netweave is a program transformer: its tsconfig plugins entry takes no "type", and roblox-ts passes TypeScript only to a program transformer
+```
+
+Errors. The entry is `{ "transform": "rbxts-transformer-netweave" }`, with `"rojo"` and `"unused"`
+where they are needed; [Settings and versions](configuration.md) lists the keys. A key the
+transformer does not read is refused, so that a misspelt setting is not one that silently does
+nothing. Take `"type"` out of the entry.
+
+### The Rojo project
+
+<!-- docs:messages -->
+```text
+rbxts-transformer-netweave: ‹what is wrong›
+```
+
+Error. The transformer reads the game's Rojo project to know which side loads each module, and
+could not. What is wrong is one of:
+
+<!-- docs:parts -->
+```text
+there is no Rojo project file (default.project.json) in ‹folder›; name the one this game is built with as "rojo" in the tsconfig plugins entry
+"rojo" in its tsconfig plugins entry names ‹path›, and there is no such file in ‹folder›
+the Rojo project ‹file› could not be read: ‹why›
+tsconfig.json has no outDir and rootDir, which roblox-ts needs as well
+roblox-ts, whose Rojo resolver this uses, could not be found from the call
+roblox-ts's Rojo resolver could not be loaded: ‹why›
+```
+
+The first two are about where the project file is: it is looked for next to `tsconfig.json`, and
+`"rojo"` in the plugins entry names one that is elsewhere, as a path from the folder of
+`tsconfig.json`. The third is a project file Rojo's own resolver cannot read. The fourth is a
+`tsconfig.json` without `rootDir` (or `rootDirs`) and `outDir`. The last two mean the transformer
+was not loaded by a roblox-ts it can use; reinstall roblox-ts at the pinned version.
+
+### An incremental build
+
+<!-- docs:messages -->
+```text
+rbxts-transformer-netweave cannot keep its imports right in an incremental build: roblox-ts compiles only the files that changed and what imports them, and a script it skips keeps the declarations of an older build. Set "incremental": false in tsconfig.json
+```
+
+Error. `incremental` or `composite` is on, and the project has declarations for its scripts to
+load. Take `"incremental": true` out of `tsconfig.json`, or set it to `false`.
+
+### A script left behind in watch mode
+
+<!-- docs:messages -->
+```text
+this script was compiled before the modules that configure and declare changed (‹what changed›), and this build does not compile it again, so it does not load them first. Save it again, or restart rbxtsc
+```
+
+Warning, under `rbxtsc -w`. A module that declares or configures was added or removed, and this
+script was not compiled again, so the Luau it has still loads the old list. Save the script, or
+restart `rbxtsc`. What changed is given as one or both of:
+
+<!-- docs:parts -->
+```text
+now also ‹modules›
+no longer ‹modules›
+```
+
+### The transformer itself failed
+
+<!-- docs:messages -->
+```text
+rbxts-transformer-netweave failed: ‹what was raised›
+rbxts-transformer-netweave cannot compile ‹macro›: ‹why›
+```
+
+Errors. Neither comes from what a game writes. The first is an error inside the transformer. The second, and the first when it says one of the lines below, means the
+`@rbxts/netweave` that is installed is not the one this transformer was written for. Install the
+two packages at versions that belong together.
+
+<!-- docs:parts -->
+```text
+@rbxts/netweave/macros does not import @rbxts/netweave
+‹file› declares no Mark, Fallback and Known, so it is not the @rbxts/netweave this compiles against
+‹file› has no Known.‹name›
+Known.‹name› in ‹file› has no symbol
+```
+
+## Macros
+
+`schema`, `listen` and `handle` of `@rbxts/netweave/macros` exist only for the build to replace.
+Anything that would make a running game read that module is an error.
+
+<!-- docs:messages -->
+```text
+@rbxts/netweave/macros is not a value; call its macros, as in schema<T>()
+‹name› from @rbxts/netweave/macros is a macro, and a macro can only be called: ‹name›<T>()
+‹name› from @rbxts/netweave/macros is a decorator, and a decorator can only be written above a method: @‹name›(view)
+‹what› would load the stub of @rbxts/netweave/macros at run time; import the macros where they are called
+‹name› from @rbxts/netweave/macros is not a macro this version of rbxts-transformer-netweave compiles
+```
+
+Errors.
+
+- The first is the module used as a value, as with `import * as macros` and then `macros` passed
+  somewhere. `macros.schema<T>()` is fine.
+- The second and third are a macro named and not called: stored in a variable, passed as an
+  argument.
+- The fourth is a re-export, `export { schema } from ...` or `export *`. Import the macros in the
+  file that uses them.
+- The fifth is a name the installed `@rbxts/netweave` declares and this transformer does not know.
+  Install the two packages at versions that belong together.
+
+<!-- docs:messages -->
+```text
+‹macro› needs its type argument written: ‹macro›<T>(). One TypeScript infers is not checked where it is written
+‹macro› takes one type argument, T; the second is T again and is filled in for you
+```
+
+Errors. Write `schema<Equip>()`, with the type between the brackets and nothing else. A call whose
+type TypeScript would have to infer from where it is used, `const s: nw.Type<Equip> = schema()`, is
+refused.
+
+## `schema<T>`: a type with no schema
+
+<!-- docs:messages -->
+```text
+schema<T>: ‹where in T› ‹why›
+```
+
+Error. `T`, or the part of it the message names, cannot be carried. `‹where in T›` is a path such
+as `inner.depth` or `tags[]`, and `T` for the whole type. Most of these are also type errors, with
+the same words, and then the type error is the one you see; the transformer reports what the type
+level cannot catch, such as `any` at the top and a template literal type.
+
+A type that has no schema at all:
+
+<!-- docs:parts -->
+```text
+is any, which has no schema; name the type
+is unknown, which has no schema; name the type
+is never, which has no schema
+is void, which has no schema
+is undefined alone; a value that may be absent is T | undefined
+is a type parameter, which has no schema until it is a type
+is a function, which cannot cross the network
+is a tuple, which has no schema; write nw.List<T, 3> for a fixed length
+is a template literal type, which has no schema; write string or nw.Str<Min, Max>
+is a Roblox type that netweave has no schema for
+is ‹the type›, which has no schema
+is ‹the type›, which is not a class of Instances
+is nested more than 8 deep, and a schema cannot be recursive
+```
+
+A number, a string or a list that does not say enough:
+
+<!-- docs:parts -->
+```text
+is a number without a width; write nw.u8, nw.i16<-300, 300>, nw.f32 or nw.Quantized<0, 1, 0.25>
+is not a number with a width; write nw.f32, nw.i16<-2048, 2048> or nw.Quantized<-1, 1, 0.25>
+has a maximum and no minimum; give both bounds
+has a minimum and no maximum; give both bounds
+has ‹what› that is ‹what it is›; write one literal
+has ‹what› that is never
+holds optionals and has no exact length; write nw.List<T | undefined, 4>
+is marked ‹how› on a type it does not fit
+```
+
+In the fifth and sixth, `‹what›` is one of the first six lines below and `‹what it is›` is `number`,
+`string` or one of the next two. In the last, `‹how›` is `with no kind` or `as` and a kind.
+
+<!-- docs:parts -->
+```text
+a bound
+a length
+a step
+a default
+a value
+a ‹name› option
+a union
+not a literal
+with no kind
+```
+
+A default, a key, a struct or a union that is not one:
+
+<!-- docs:parts -->
+```text
+has a default, so it is never absent; drop the ? or the | undefined
+has a default on some of its members only
+may be absent, and a Luau table has no nil key
+is not a number, a string, a boolean, an enum or an instance. Anything else decodes to a fresh value nobody can look up; key by an id or a name.
+has an index signature; a record of any keys is a Map
+has no fields, and a struct needs one
+has a key that is not a name
+is a union of numbers; use a union of names, which is an enum, or a number with a range
+is a union of instance classes; name a class they share
+is one of several objects that are not each { tag, value }; write nw.Union<{ a: A; b: B }>
+is a union netweave has no schema for: only string literals (an enum) and { tag, value } objects (a union) can be one of several
+has a tag that is not one string literal
+has the tag "‹tag›" twice
+```
+
+Each says what to write instead. [The type vocabulary](types.md) has the notations.
+
+## Where a namespace is declared
+
+Every script has to load every declaration before the first packet moves. The build arranges
+that, and refuses a declaration it cannot arrange it for.
+
+<!-- docs:messages -->
+```text
+the namespace "‹name›" is declared in ‹where in the game›, which ‹who loads it›, so the two sides could never agree on the protocol. Declare it in a module both sides load, under ReplicatedStorage
+the namespace "‹name›" is declared in a script, which nothing can require, so the other side never declares it. Declare it in a module both sides load
+```
+
+Errors. The module is where one side cannot load it: under `ServerScriptService`, or under
+`StarterPlayerScripts`, as the Rojo project places it, or in a `*.server.ts` or `*.client.ts`. Move
+the declaration to a module under `ReplicatedStorage`, and keep server-only code in the policy
+and the handler. `‹who loads it›` is one of the first two:
+
+<!-- docs:parts -->
+```text
+only the server loads
+only a client loads
+both sides load
+```
+
+<!-- docs:messages -->
+```text
+nw.namespace is called where it does not run when its module loads: in a function, a block or a condition. Every channel id depends on every namespace, so one declared later than the rest finds the protocol sealed. Call it at the top level of a module
+nw.namespace can only be called, at the top level of a module: a declaration the build cannot see is one it cannot load before the first packet
+a namespace's name has to be a string literal: it is half of every channel id, and the build reads it where it is written
+```
+
+Errors. Write `export const combat = nw.namespace("combat", { ... })` as a statement of the module
+itself: not in a function or a condition, with the name as a string between quotes, and with
+`nw.namespace` called there and not passed on as a value.
+
+<!-- docs:messages -->
+```text
+the namespace "‹name›" is declared here and in ‹file and line›. A channel id is the namespace and the key, so two namespaces of one name collide; rename one
+```
+
+Error, on each of the two declarations. Rename one.
+
+## Where netweave is configured
+
+A module that calls `nw.configure` at its top level is loaded by the build before every module that
+declares, on the sides that can load it. There may be one such module for both sides, one for the
+server and one for the clients; the one for both sides runs first. A call inside a function is not
+touched and not reported.
+
+<!-- docs:messages -->
+```text
+nw.configure at the top level of a script runs after the declarations, which the build imports above it, and after any script the engine starts first. Move it to a module: the build loads a module that configures before every module that declares
+‹file› configures netweave when it loads too, and ‹who loads it› both: which of the two runs last is not for the build to choose. Configure in one module
+this module configures netweave and loads ‹file›, which declares a namespace, so the declaration runs before the configuration meant for it. Configure in a module that imports no declaration
+nw.configure comes after nw.namespace("‹name›") in this module, and limits are read when a channel is built. Configure first
+```
+
+Errors.
+
+- The first: move the call out of the script into a module of its own.
+- The second: two modules that the same side loads both configure. Keep one of them.
+- The third and fourth: the configuring module declares, or imports a module that declares, before
+  it configures. Keep `nw.configure` in a module that imports no declaration.
+
+## An unreliable channel that can be too large
+
+<!-- docs:messages -->
+```text
+‹channel› is unreliable and a value of it can be ‹bytes› bytes on the wire, over the ‹limit› an unreliable packet may be‹which module set the limit›. netweave does not send a packet over the limit.‹what has no bound› Bound what it carries, as in nw.Str<0, 64> and nw.List<T, 0, 8>, or leave unreliable out
+```
+
+Error, on an `intent`, a `signal`, a `state` or an `event` declared `unreliable: true`. The largest
+packet one value of the channel can make is over the limit of the side that sends it. The limit is
+908 bytes, or what a module that configures sets `limits.unreliableBytes` to. It is held against
+the whole packet, which is the payload and a few bytes in front of it. A string, a buffer or an
+array with no upper bound is always over, and so is a map or a set whose key can take many values.
+Give every part of the payload a bound, lower what it carries, or do not declare the channel
+unreliable. The two optional parts of the message are:
+
+<!-- docs:parts -->
+```text
+, which ‹file› sets as limits.unreliableBytes
+Something in it has no upper bound: a string, a buffer, an array or a map.
+```
+
+The build reports this only for a channel whose schema and `unreliable` it can read where they are
+declared. Whatever the build could read, netweave checks every unreliable packet when it is sent,
+and does not send one over the limit.
+
+## A channel the program does not use from both ends
+
+<!-- docs:messages -->
+```text
+‹channel› is declared and nothing uses it
+‹channel› is sent and nothing listens to it
+‹channel› is replicated and no client listens to it
+‹channel› is listened to and nothing sends it
+‹channel› is listened to on its ‹server or client› view only from code that runs on the ‹other side›, where it never arrives
+```
+
+Warnings by default. `"unused"` in the plugins entry makes them errors, or turns them off.
+
+A use is `combat.server.equip.listen(...)`, `combat.client.equip.send(...)` and the like, written
+on the constant that holds the namespace, or the same view under `@listen` or `@handle`. A
+`replicate` channel is sent by its store, so it only needs a client that listens.
+
+The last one is a `listen` or a `handle` that is written, and in code that only the other side
+runs: `combat.client.loadout.listen(...)` in a module under `ServerScriptService`.
+
+The build says nothing of a channel it cannot follow: a namespace or a
+channel that is passed to a function, stored, destructured, re-exported or reached by a computed
+key counts as used in every way.
+
+## Handlers: `@listen` and `@handle`
+
+### The option
+
+<!-- docs:messages -->
+```text
+@listen and @handle of @rbxts/netweave/macros need "experimentalDecorators": true in compilerOptions of tsconfig.json: roblox-ts compiles the decorators TypeScript calls experimental, and has no types for the others
+```
+
+Error, once for the build, next to an error of TypeScript's own on each decorator. Set
+`"experimentalDecorators": true`.
+
+### Where a decorator goes
+
+<!-- docs:messages -->
+```text
+‹name› from @rbxts/netweave/macros is a decorator, and what it attaches is the method under it: write @‹name›(view) above a method of a class
+@‹name› goes on a method, and this is ‹what it is on›: a method is what the build can call from the handler it writes
+@‹name› goes on a method of a class declared with a name: the build writes the call that attaches it into that class, and a static method is called by the class's name
+@‹name› goes on a method with a body: an abstract method or an overload has nothing to attach
+@‹name› goes on a method with a plain name, which the handler the build writes calls: this.name(...)
+@‹name› cannot attach a generator: calling one runs nothing of it
+@‹name› cannot attach a method with a rest parameter: the handler the build writes passes on the parameters the method names, so name them
+@‹name› takes one argument, the view of the channel: @‹name›(combat.server.fire)
+@‹name› takes the view as a name and its properties, @‹name›(combat.server.fire): the build writes that expression again where the handler attaches, so it cannot be a call or a computed key
+```
+
+Errors. A decorator goes directly above a method that has a body and an ordinary name, in a class
+declared with a name, and takes the view written out: `@listen(combat.server.equip)`. The method
+may be `static`, `private` or `protected`. For several of these places TypeScript has an error of
+its own, and then that one is shown instead. `‹what it is on›` is one of:
+
+<!-- docs:parts -->
+```text
+a property
+an accessor
+a class
+a parameter
+not one
+```
+
+### One handler for a channel
+
+<!-- docs:messages -->
+```text
+‹channel› is given a handler here and at ‹file and line›. A channel has one, and the second to attach raises when it runs; keep one and fan out inside it
+```
+
+Error, on each of the places. A channel has one handler. Keep one, and call the other code from
+it. The build reports this when at least one of the handlers is under a decorator; two `listen`
+calls written by hand are reported by netweave when the second one runs.
+
+### The constructor
+
+A method that is not `static` attaches at the end of its class's constructor.
+
+<!-- docs:messages -->
+```text
+the constructor of ‹class› returns here, and its handlers attach at the end of the constructor, which this never reaches. Leave a constructor of a class with @listen or @handle by its end
+‹name› means something else inside the constructor of ‹class›, where a parameter or a local of that name hides this one, and the constructor is where @‹decorator› attaches. Rename the one in the constructor
+‹class› has no constructor of its own, and its handlers attach at the end of one. The build writes one for a class that extends a plain name; for ‹what it extends› write it yourself: constructor(...) { super(...); }
+‹class› attaches its handlers at the end of its own constructor, which is before a class that extends it has its fields: a packet that was waiting would be handled by an object half made. Hold a ‹class› instead of extending it
+```
+
+Errors.
+
+- The first: a `return` in the constructor would skip the handlers. Restructure the constructor so
+  that it ends at its end.
+- The second: the view is `combat.server.equip`, and the constructor has a parameter or a variable
+  named `combat`. Rename that one.
+- The third: the class has no constructor and extends something other than a plain class name,
+  such as `Base<number>`. Write the constructor.
+- The fourth: a class with such handlers cannot be extended. Give the other class a field that
+  holds one. A class whose handlers are all `static` can be extended.
+
+### A class nothing constructs
+
+<!-- docs:messages -->
+```text
+‹class› has handlers that attach when it is constructed, and nothing in the program constructs it: write new ‹class›(...) where the game starts, or make the methods static
+```
+
+Warning by default, with the unused channels: `"unused"` in the plugins entry makes it an error or
+turns it off. The handlers of the class never attach, because nothing does `new`. The build says
+nothing when the class is passed somewhere as a value, since what receives it may construct it.

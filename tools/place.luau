@@ -3,7 +3,7 @@
 --[[
 	Plays a place file under lune: one server and two clients, joined by their remotes.
 
-	    lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times]
+	    lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times] [--plain]
 
 	Each side is a DataModel of its own with its own modules, so nothing is shared between them but what
 	crosses a remote: a copy of the buffer, and the other side's instance for each instance. Everything
@@ -36,6 +36,10 @@
 	failure. --times prints, for each script, how long it ran before it first yielded, on this
 	machine's clock and not the game's: the time its imports took, which is where a build puts the
 	modules that declare (PLAN-M1 D-4).
+
+	--plain plays a game that asserts nothing and prints no signature, such as the tutorial's example
+	(tools/check-docs.mjs): its scripts end at once, so it is played for a set time, and what it printed is
+	for the caller to judge, with --log. expected.json then says 0 for every side.
 ]]
 
 local fs = require("@lune/fs")
@@ -56,6 +60,8 @@ local STUDS_APART = 1000
 local UNRELIABLE_LIMIT = 1000
 --[[ How long the server runs before a client joins, under --race: long enough for a tick to send. ]]
 local RACE_FRAMES = 3
+--[[ How long a game is played under --plain, where no script waits for what it expects. ]]
+local PLAIN_FRAMES = 120
 
 type Signal = {
 	handlers: { (...any) -> () },
@@ -100,6 +106,7 @@ local timers: { Timer } = {}
 local deferred: { Timer } = {}
 local wire: { Delivery } = {}
 local racing = false
+local plain = false
 
 local function failed(world: World?, message: string)
 	table.insert(failures, if world then `{world.name}: {message}` else message)
@@ -763,7 +770,7 @@ local function play(source: string)
 		return nil
 	end
 
-	while running() and frames < LIMIT_SECONDS / FRAME do
+	while (running() or (plain and frames < PLAIN_FRAMES)) and frames < LIMIT_SECONDS / FRAME do
 		frame()
 	end
 	local unfinished = running()
@@ -779,7 +786,7 @@ local function judge(expected: { [string]: number })
 		local want = expected[world.name]
 		if want == nil then
 			failed(world, "expected.json does not say how many assertions this side makes")
-		elseif want < 1 or want ~= world.count then
+		elseif (want < 1 and not plain) or want ~= world.count then
 			failed(world, `{world.count} assertions ran where expected.json says {want}`)
 		end
 		if world.packets == 0 or world.bytes == 0 then
@@ -793,7 +800,9 @@ local function judge(expected: { [string]: number })
 					else "its first batch did not open with a hello, so a server on another build would not refuse it"
 			)
 		end
-		if world.signature == nil then
+		if plain then
+			--[[ A game that prints no signature. Two sides that disagree refuse each other, and that is in the log. ]]
+		elseif world.signature == nil then
 			failed(world, "nothing printed a signature")
 		elseif world.signature ~= worlds[1].signature then
 			failed(world, "the signature is not the server's")
@@ -835,7 +844,7 @@ local function report()
 end
 
 local placePath, expectedPath, signaturePath = process.args[1], process.args[2], process.args[3]
-local chosen = { ["--race"] = false, ["--log"] = false, ["--times"] = false }
+local chosen = { ["--race"] = false, ["--log"] = false, ["--times"] = false, ["--plain"] = false }
 local usable = placePath ~= nil and expectedPath ~= nil and signaturePath ~= nil
 for index = 4, #process.args do
 	local option = process.args[index]
@@ -844,11 +853,12 @@ for index = 4, #process.args do
 end
 if not usable then
 	print(
-		"usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times]"
+		"usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times] [--plain]"
 	)
 	process.exit(1)
 end
 racing = chosen["--race"]
+plain = chosen["--plain"]
 
 local frames = play(fs.readFile(placePath))
 local total = judge(serde.decode("json", fs.readFile(expectedPath)))

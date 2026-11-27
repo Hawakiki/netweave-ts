@@ -78,6 +78,28 @@ pwsh scripts/check.ps1 -Only consumer-macro   # 매크로 소비자(tests/consum
 어기는 두 규칙(함수 안의 선언, 한도를 넘는 unreliable 채널)은 런타임의 거부를 보려는 것이라, transformer 가 읽지 못하는 꼴
 (`nw["namespace"]`, `unreliable: unread(true)`)로 쓴다.
 
+## 사용자 문서
+
+사용자 문서(영어)는 `docs/tutorial/`, `docs/reference/`, `docs/from-luau.md`, 두 패키지의 `README.md` 다. 예제 프로젝트
+`examples/tutorial` 이 먼저이고 문서는 그것을 보여 준다. `docs-*` 네 단계(`tools/check-docs.mjs`)가 맞춘다:
+
+```sh
+pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transformer-build, consumer-macro-pack)
+```
+
+- 문서의 코드 블록은 바로 윗줄에 출처 표시(`<!-- docs:file … -->`, `docs:run`, `docs:excerpt <파일>` 등)가 있어야 한다.
+  표시의 종류는 `tools/check-docs.mjs` 머리 주석에 있다. `docs-snippets` 가 블록과 출처를 대조한다. 같은 단계가 없는 파일로
+  가는 링크와, 검토 때 단 `<!-- 지적: ... -->` 주석이 남아 있는 것도 막는다.
+- "컴파일되지 않는다"고 보여 주는 줄은 `tests/docs/types/*_reject.ts` 에 `// error: <문구 일부>` 로 쓰고 발췌한다(`docs-types`).
+- `docs-reference`: 빌드 진단 목록 = transformer 소스의 문구(양방향), 어휘 표 = `index.d.ts`·`macros.d.ts` 의 이름(양방향)이고
+  각 행은 `tests/transformer/src/generated/shared` 의 쌍, 고정 버전과 plugin 키, stub 문구.
+- `docs-tutorial`: 저장소 밖 임시 폴더에서 1~4단계를 적힌 순서대로 따라 한다(명령 실행, 파일 쓰기, 단계마다 빌드, rojo,
+  루프백). 두 패키지는 `pack` 이 만든 tarball 로, 나머지는 문서에 적힌 대로 npm·rokit 으로 설치하므로 npm 캐시나 네트워크가
+  필요하다. 결과 프로젝트가 `examples/tutorial` 과 같아야 하고, 지은 place 를 `examples/tutorial/tutorial.rbxl` 에 둔다.
+
+transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-diagnostics.md` 도, 어휘·매크로를 더하면
+`docs/reference/types.md` 도 고쳐야 통과한다.
+
 ## 원본 사본
 
 `packages/netweave/{src,tests,LICENSE}` 는 netweave 한 커밋에 `packages/netweave/patches/` 를 이름 순으로 적용한

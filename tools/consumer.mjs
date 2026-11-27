@@ -182,8 +182,11 @@ function pack() {
 	/* `src` is pinned by tools/vendor.mjs, so what is on disk is what has to be in the tarball. */
 	const sources = listFiles(path.join(package_, "src")).map(file => path.relative(package_, file).replaceAll("\\", "/"));
 	if (sources.length === 0) fail("packages/netweave/src holds no files; import a copy with tools/vendor.mjs");
-	/* The macros are ours and not the copy's: their stub, and what the transformer replaces (PLAN-M1 D-3). */
-	const wanted = new Set([...sources, "index.d.ts", "macros.luau", "macros.d.ts", "LICENSE", "package.json"]);
+	/*
+		The macros are ours and not the copy's: their stub, and what the transformer replaces (PLAN-M1 D-3).
+		README.md is the page npm shows, and npm packs it whether or not `files` names it.
+	*/
+	const wanted = new Set([...sources, "index.d.ts", "macros.luau", "macros.d.ts", "LICENSE", "README.md", "package.json"]);
 	const files = readTarball(tarball);
 	const wrong = [
 		...[...files.keys()].filter(name => !wanted.has(name)).map(name => `${name} is in the tarball and should not be`),
@@ -193,7 +196,7 @@ function pack() {
 		if (wanted.has(name) && !body.equals(fs.readFileSync(path.join(package_, name)))) wrong.push(`${name} is not the file on disk`);
 	}
 	if (wrong.length > 0) {
-		fail(`the tarball is not src, index.d.ts, macros.luau, macros.d.ts, LICENSE and package.json\n  ${wrong.sort().join("\n  ")}`);
+		fail(`the tarball is not src, index.d.ts, macros.luau, macros.d.ts, LICENSE, README.md and package.json\n  ${wrong.sort().join("\n  ")}`);
 	}
 
 	for (const [name, body] of files) {
@@ -298,13 +301,13 @@ function packTransformer() {
 	npmPack(transformer, transformerTarball);
 	const built = listFiles(transformerBuilt).map(file => path.relative(transformer, file).replaceAll("\\", "/"));
 	if (!built.includes(manifest.main)) fail(`${manifest.main}, which package.json names as main, is not built`);
-	const wanted = new Set([...built, "package.json"]);
+	const wanted = new Set([...built, "README.md", "package.json"]);
 	const files = readTarball(transformerTarball);
 	const wrong = [
 		...[...files.keys()].filter(name => !wanted.has(name)).map(name => `${name} is in the tarball and should not be`),
 		...[...wanted].filter(name => !files.has(name)).map(name => `${name} is missing from the tarball`),
 	];
-	if (wrong.length > 0) fail(`the transformer's tarball is not out and package.json\n  ${wrong.sort().join("\n  ")}`);
+	if (wrong.length > 0) fail(`the transformer's tarball is not out, README.md and package.json\n  ${wrong.sort().join("\n  ")}`);
 	install(files, transformer, transformerInstalled);
 	return `${files.size} files, installed in ${relative(transformerInstalled)}`;
 }
