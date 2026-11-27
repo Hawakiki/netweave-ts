@@ -1,5 +1,5 @@
 {
-	"name": "@rbxts/netweave-transformer",
+	"name": "rbxts-transformer-netweave",
 	"version": "0.0.0",
 	"private": true,
 	"license": "MIT",

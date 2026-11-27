@@ -2,7 +2,7 @@
 
 --[[
 	What `import { schema } from "@rbxts/netweave/macros"` finds when the build did not run
-	@rbxts/netweave-transformer (PLAN-M1 D-3). The transformer replaces every use of a macro, so with it
+	rbxts-transformer-netweave (PLAN-M1 D-3). The transformer replaces every use of a macro, so with it
 	nothing requires this module.
 
 	Reading anything off it raises, at the line of the game that reads it. roblox-ts reads a named import
@@ -12,7 +12,7 @@
 	the game's line.
 ]]
 
-local TRANSFORMER = "@rbxts/netweave-transformer"
+local TRANSFORMER = "rbxts-transformer-netweave"
 
 local macros = setmetatable({}, {
 	__index = function(_: {}, key: any): never

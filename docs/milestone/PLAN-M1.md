@@ -53,8 +53,9 @@ transformer 없이 빌드하면 다른 코드가 조용히 나오지 않고, 실
 
 ## 5. Design decisions
 
-**D-1. 별도 패키지.** `@rbxts/netweave-transformer`(가칭, devDependency). 런타임 패키지는 Luau 와 `.d.ts` 로 남고, tarball 검사
-(M0 기준 10)도 그대로다. flamework 와 같은 배치다.
+**D-1. 별도 패키지.** `rbxts-transformer-netweave`(devDependency, 폴더는 `packages/netweave-transformer`). 런타임 패키지는 Luau 와
+`.d.ts` 로 남고, tarball 검사(M0 기준 10)도 그대로다. flamework 와 같은 배치이고 이름도 같은 꼴이다. `@rbxts` 범위 밖이어야 한다:
+범위 안이면 typeRoots 가 타입 라이브러리로 읽어 빌드가 실패하고 place 에 빈 폴더가 생긴다(§6 Phase 1 실측).
 
 **D-2. 출력은 손으로 쓸 수 있는 코드뿐이다.** 매크로는 `nw.types.*` 호출을 만들고, 숨은 런타임 API 를 부르지 않는다.
 그래서 "같은 선언, 같은 서명"을 M0 의 `hand.luau` 로 검사할 수 있다 [스파이크: 서명 동일].
@@ -257,4 +258,4 @@ Phase 2 에 넘길 것: 매크로 치환과 그때 `macroUses` 를 지원 목록
 | D-4 선언 등록 | 자동. 수동 모드는 두지 않고, 필요가 생기면 설정으로 더한다 | 2026-11-26 |
 | D-3 transformer 없이 빌드했을 때 | 실행 첫 줄에서 멈춘다 | 2026-11-26 |
 | D-9 구현 언어 | TypeScript | 2026-11-26 |
-| 패키지 이름 | 가칭 `@rbxts/netweave-transformer`. 배포 전에 다시 묻는다. `@rbxts` 범위면 타입 파일이 있어야 한다(§6 Phase 1 실측) | — |
+| 패키지 이름 | `rbxts-transformer-netweave`(범위 밖, Phase 1 실측) | 2026-11-27 |

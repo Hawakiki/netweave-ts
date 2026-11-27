@@ -48,9 +48,9 @@ const PLUGINS = [{ transform: "./packages/netweave-transformer" }];
 
 /* What macros.luau raises and what the transformer reports, said a second time so a change shows here. */
 const STUB =
-	'schema from @rbxts/netweave/macros needs @rbxts/netweave-transformer, which did not run on this build: add { "transform": "@rbxts/netweave-transformer" } to compilerOptions.plugins in tsconfig.json';
+	'schema from @rbxts/netweave/macros needs rbxts-transformer-netweave, which did not run on this build: add { "transform": "rbxts-transformer-netweave" } to compilerOptions.plugins in tsconfig.json';
 const UNSUPPORTED =
-	"schema from @rbxts/netweave/macros is not compiled by this version of @rbxts/netweave-transformer, which does not implement macros yet";
+	"schema from @rbxts/netweave/macros is not compiled by this version of rbxts-transformer-netweave, which does not implement macros yet";
 
 const absent = path.join(out, "absent");
 const absentPlace = path.join(absent, "absent.rbxl");
@@ -291,9 +291,9 @@ function versions() {
 	const at301 = callerIn("3.0.1");
 	const at310 = callerIn("3.1.0");
 	const version = value => Object.create(ts, { version: { value } });
-	const needs = "@rbxts/netweave-transformer needs TypeScript 5.5.3 and roblox-ts 3.0.0 exactly, and this build runs";
-	const plain = { transform: "@rbxts/netweave-transformer" };
-	const wrongType = /^@rbxts\/netweave-transformer is a program transformer: its tsconfig plugins entry takes no "type"/;
+	const needs = "rbxts-transformer-netweave needs TypeScript 5.5.3 and roblox-ts 3.0.0 exactly, and this build runs";
+	const plain = { transform: "rbxts-transformer-netweave" };
+	const wrongType = /^rbxts-transformer-netweave is a program transformer: its tsconfig plugins entry takes no "type"/;
 
 	const cases = [
 		{ name: "the versions it is made for", call: () => at300(factory, program, plain, { ts }), expect: [] },
@@ -311,7 +311,7 @@ function versions() {
 		{ name: "an unknown key", call: () => at300(factory, program, { ...plain, rojoo: "x" }, { ts }), expect: [/does not know "rojoo" in its tsconfig plugins entry; it knows "transform", "import", "rojo"$/] },
 		{ name: "rojo that is not a path", call: () => at300(factory, program, { ...plain, rojo: 1 }, { ts }), expect: [/"rojo" in its tsconfig plugins entry has to be the path of a Rojo project file$/] },
 		{ name: "rojo, the key Phase 3 reads", call: () => at300(factory, program, { ...plain, rojo: "default.project.json" }, { ts }), expect: [] },
-		{ name: "a ts that is not TypeScript", call: () => at300(factory, program, plain, { ts: {} }), expect: [/^@rbxts\/netweave-transformer (needs|failed)/] },
+		{ name: "a ts that is not TypeScript", call: () => at300(factory, program, plain, { ts: {} }), expect: [/^rbxts-transformer-netweave (needs|failed)/] },
 	];
 
 	const problems = [];

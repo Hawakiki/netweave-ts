@@ -2,7 +2,7 @@
 	The netweave transformer, in the shape roblox-ts calls from tsconfig `compilerOptions.plugins`
 	(PLAN-M1 D-1, D-9):
 
-	    "plugins": [{ "transform": "@rbxts/netweave-transformer" }]
+	    "plugins": [{ "transform": "rbxts-transformer-netweave" }]
 
 	This version changes no code. It stops the build with a diagnostic wherever going on would compile
 	something other than what was written:
@@ -24,7 +24,7 @@ import type * as ts from "typescript";
 type Ts = typeof ts;
 type Factory = ts.TransformerFactory<ts.SourceFile>;
 
-const NAME = "@rbxts/netweave-transformer";
+const NAME = "rbxts-transformer-netweave";
 const TYPESCRIPT = "5.5.3";
 const ROBLOX_TS = "3.0.0";
 const MACROS = "@rbxts/netweave/macros";
