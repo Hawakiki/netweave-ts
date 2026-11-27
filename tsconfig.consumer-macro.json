@@ -15,7 +15,7 @@
 		"outDir": "tests/consumer-macro/out",
 		"baseUrl": ".",
 		"paths": { "shared/*": ["tests/consumer-macro/src/shared/*", "tests/consumer/src/shared/*"] },
-		"plugins": [{ "transform": "rbxts-transformer-netweave" }]
+		"plugins": [{ "transform": "rbxts-transformer-netweave", "rojo": "tests/consumer-macro/default.project.json" }]
 	},
 	"include": ["tests/consumer/src", "tests/consumer-macro/src"],
 	"exclude": ["tests/consumer/src/shared/schemas.ts", "tests/consumer/src/shared/net.ts"]

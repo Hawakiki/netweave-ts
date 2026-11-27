@@ -6,7 +6,9 @@
 	    node tools/check-transformer.mjs contract        the macros the transformer compiles are the ones
 	                                                     macros.d.ts declares, both ways
 	    node tools/check-transformer.mjs load            (a) rbxtsc loads the transformer and runs it on every
-	                                                     file, and the Luau is byte for byte a build without it
+	                                                     file; a script that does not load netweave and every
+	                                                     module are byte for byte a build without it, and a
+	                                                     script that does differs by what it imports first
 	    node tools/check-transformer.mjs originals       (b) the program's own errors, each once, where they are,
 	                                                     those inside a macro's type argument too (criterion 5)
 	    node tools/check-transformer.mjs versions        (c) the factory, called the way roblox-ts calls it, with
@@ -14,15 +16,34 @@
 	    node tools/check-transformer.mjs generated       a schema per row of D-5, as a macro and by hand: the
 	                                                     same Luau, and the import the calls use
 	    node tools/check-transformer.mjs refused         (X4) what the type of schema<T>() cannot refuse, each once
+	    node tools/check-transformer.mjs declared        (X1 to X3, N1) declarations and configurations the build
+	                                                     cannot load in time on both sides, each once
+	    node tools/check-transformer.mjs limits          (N2) unreliable channels that can be over the limit
+	    node tools/check-transformer.mjs unused          (N3) channels not used from both ends: a warning each,
+	                                                     the build goes on, and none for what cannot be followed
+	    node tools/check-transformer.mjs partial         (P) a script a later build does not compile again, though
+	                                                     what it should import first changed: a warning
 	    node tools/check-transformer.mjs macros          (e) the game of (d) builds with the transformer, and
 	                                                     its Luau does not import the stub
 	    node tools/check-transformer.mjs absent-compile  (d) the same game built without the transformer,
 	    node tools/check-transformer.mjs absent-place        into a place,
 	    node tools/check-transformer.mjs absent-play         which stops on its first line with the stub's error
+	    node tools/check-transformer.mjs wire-compile    a game no file of which imports its settings or one of
+	    node tools/check-transformer.mjs wire-place          its declarations, into a place,
+	    node tools/check-transformer.mjs wire-play           where both were loaded first all the same (D-4, N1),
+	                                                         and a packet at the limit is as long as the build said
+	    node tools/check-transformer.mjs sizes           (N2) every schema the build can read in tests/consumer,
+	                                                     tests/consumer-macro and that game: the size it works
+	                                                     out is the one nw.signature() printed when it was played
+	    node tools/check-transformer.mjs race-compile    (T6) tests/studio built with the transformer,
+	    node tools/check-transformer.mjs race-place          into a place,
+	    node tools/check-transformer.mjs race-play           which wins the race of PLAN-M0 S3 in the one order
+	                                                         that loses it (tools/place.luau --race),
+	    node tools/check-transformer.mjs race-bare           and tests/studio/studio.rbxl, built without, loses
 
 	A fixture says on the line itself what a build of it reports there: `// expect: TS2322`, or
-	`// expect: netweave <words of the message>`. A build that fails has to report each of those exactly
-	once, and nothing else.
+	`// expect: netweave <words of the message>` for an error of the transformer and `// warn: netweave
+	<words>` for a warning. A build has to report each of those exactly once, and nothing else.
 
 	roblox-ts takes node_modules from the folder of its tsconfig.json (PLAN-M0 D-11), so each build
 	writes tsconfig.transformer.json to the root and deletes it afterwards. Everything else a build
@@ -51,8 +72,17 @@ const tsconfig = at("tsconfig.transformer.json");
 const installed = at("node_modules", "@rbxts", "netweave");
 const cli = at("node_modules", "roblox-ts", "out", "CLI", "cli.js");
 
-/* How a game turns the transformer on. The folder, so that what is loaded is what package.json `main` names. */
-const PLUGINS = [{ transform: "./packages/netweave-transformer" }];
+/* What tools/consumer.mjs makes and stages here read. Each says which of its stages to run. */
+const studio = at("tests", "studio");
+const studioPlace = path.join(studio, "studio.rbxl");
+const consumerSignature = at("tests", "consumer", "out", "signature.txt");
+const macroSignature = at("tests", "consumer-macro", "out", "signature.txt");
+const ELSEWHERE = new Map([
+	[installed, "consumer.mjs pack"],
+	[studioPlace, "consumer.mjs studio-place"],
+	[consumerSignature, "consumer.mjs play"],
+	[macroSignature, "consumer.mjs macro-play"],
+]);
 
 /* What macros.luau raises and what the transformer reports, said a second time so a change shows here. */
 const STUB =
@@ -63,6 +93,11 @@ const ROWS = ["N1", "N2", "N3", "B1", "S1", "S2", "S3", "F1", "V1", "V2", "V3", 
 
 const absent = path.join(out, "absent");
 const absentPlace = path.join(absent, "absent.rbxl");
+const wire = path.join(out, "wire");
+const wirePlace = path.join(wire, "wire.rbxl");
+const wireSignature = path.join(wire, "signature.txt");
+const race = path.join(out, "race");
+const racePlace = path.join(race, "race.rbxl");
 
 function fail(message) {
 	throw new Error(message);
@@ -105,22 +140,44 @@ function rojoProject(folder) {
 	};
 }
 
-/* rbxtsc over tests/transformer/src/<fixture>, into tests/transformer/out/<name>. The consumer's options. */
-function rbxtsc(fixture, name, plugins, extra = []) {
+/* The folder of a build, with the Rojo project that places what it compiles. */
+function buildFolder(name) {
 	const folder = path.join(out, name);
-	const game = path.join(folder, "game");
 	const project = path.join(folder, "default.project.json");
 	fs.mkdirSync(folder, { recursive: true });
 	fs.writeFileSync(project, JSON.stringify(rojoProject(folder), null, "\t"));
+	return { folder, project, game: path.join(folder, "game") };
+}
 
+/* The consumer's compiler options, over one folder of sources. */
+function optionsFor(source, game) {
 	const { config } = ts.readConfigFile(at("tsconfig.consumer.json"), ts.sys.readFile);
-	const rootDir = relative(path.join(fixtures, fixture));
-	Object.assign(config.compilerOptions, { rootDir, outDir: relative(game), baseUrl: rootDir, declaration: false, plugins });
+	const rootDir = relative(source);
+	Object.assign(config.compilerOptions, { rootDir, outDir: relative(game), baseUrl: rootDir, declaration: false });
 	config.include = [rootDir];
+	return config;
+}
+
+/*
+	How a game turns the transformer on. The folder, so that what is loaded is what package.json `main`
+	names; and the Rojo project by name, because these builds pass theirs to rbxtsc with --rojo, which a
+	transformer is not told.
+*/
+const pluginsFor = (project, settings = {}) => [{ transform: "./packages/netweave-transformer", rojo: relative(project), ...settings }];
+
+/*
+	rbxtsc over tests/transformer/src/<fixture>, or over `source`, into tests/transformer/out/<name>.
+	`withIt` is false for a build without the transformer, true for one with it, or the settings to
+	give it.
+*/
+function rbxtsc(fixture, name, withIt, extra = [], source = path.join(fixtures, fixture)) {
+	const { folder, project, game } = buildFolder(name);
+	const config = optionsFor(source, game);
+	config.compilerOptions.plugins = withIt === false ? [] : pluginsFor(project, withIt === true ? {} : withIt);
 	fs.writeFileSync(tsconfig, JSON.stringify(config, null, "\t"));
 	try {
 		const args = [cli, "build", "-p", tsconfig, "--type", "game", "--rojo", project, "--includePath", path.join(folder, "include")];
-		return { ...run(process.execPath, [...args, ...extra]), game, project };
+		return { ...run(process.execPath, [...args, ...extra]), game, project, folder };
 	} finally {
 		fs.rmSync(tsconfig, { force: true });
 	}
@@ -146,18 +203,18 @@ function diagnosticsOf(output) {
 	return found;
 }
 
-/* The `// expect: <code>` markers of a fixture. */
+/* The `// expect: <code>` and `// warn: <code>` markers of a fixture. */
 function expectedOf(fixture) {
 	const found = [];
 	for (const file of sourcesOf(fixture)) {
 		fs.readFileSync(file, "utf8")
 			.split(/\r?\n/)
 			.forEach((text, index) => {
-				const marker = /\/\/ expect: (\S+)(?: (.*\S))?\s*$/.exec(text);
+				const marker = /\/\/ (expect|warn): (\S+)(?: (.*\S))?\s*$/.exec(text);
 				if (!marker) return;
-				const code = marker[1].replace(/^TS/, "");
-				if (code === "netweave" && marker[2] === undefined) fail(`${relative(file)}:${index + 1} expects netweave without saying what it says`);
-				found.push({ file: relative(file), line: index + 1, code, words: marker[2] });
+				const code = marker[2].replace(/^TS/, "");
+				if (code === "netweave" && marker[3] === undefined) fail(`${relative(file)}:${index + 1} expects netweave without saying what it says`);
+				found.push({ file: relative(file), line: index + 1, code, words: marker[3], category: marker[1] === "warn" ? "warning" : "error" });
 			});
 	}
 	if (found.length === 0) fail(`tests/transformer/src/${fixture} expects nothing, so nothing would be checked`);
@@ -166,7 +223,7 @@ function expectedOf(fixture) {
 
 const where = one => `${one.file}:${one.line} TS${one.code}`;
 
-/* Each expected diagnostic exactly once, as an error, and no other. */
+/* Each expected diagnostic exactly once, in its category and with its words, and no other. */
 function compare(found, expected, build) {
 	const problems = [];
 	for (const want of expected) {
@@ -174,12 +231,10 @@ function compare(found, expected, build) {
 		if (count !== 1) problems.push(`${where(want)} was reported ${count} times, where it has to be once`);
 	}
 	for (const one of found) {
-		if (!expected.some(want => where(want) === where(one))) problems.push(`${where(one)} was reported and is not expected: ${one.message}`);
-		else if (one.category !== "error") problems.push(`${where(one)} is a ${one.category}, where an error is expected`);
-		else {
-			const want = expected.find(other => where(other) === where(one));
-			if (want.words !== undefined && !one.message.includes(want.words)) problems.push(`${where(one)} says "${one.message}", where "${want.words}" is expected`);
-		}
+		const want = expected.find(other => where(other) === where(one));
+		if (want === undefined) problems.push(`${where(one)} was reported and is not expected: ${one.message}`);
+		else if (one.category !== want.category) problems.push(`${where(one)} is a ${one.category}, where a ${want.category} is expected`);
+		else if (want.words !== undefined && !one.message.includes(want.words)) problems.push(`${where(one)} says "${one.message}", where "${want.words}" is expected`);
 	}
 	if (problems.length > 0) fail(`${build.project ? relative(path.dirname(build.project)) : "the build"}:\n  ${problems.join("\n  ")}\n${build.output}`);
 }
@@ -196,6 +251,51 @@ function expectSuccess(build, fixture) {
 	if (printed.length > 0) fail(`rbxtsc built tests/transformer/src/${fixture} and printed\n${build.output}`);
 }
 
+/* A build that goes through and warns: exit 0, a Luau file per source, and the warnings its fixture marks. */
+function expectWarnings(build, fixture) {
+	if (build.status !== 0) fail(`rbxtsc exited with ${build.status} on tests/transformer/src/${fixture}\n${build.output}`);
+	const sources = sourcesOf(fixture);
+	const luau = luauOf(build.game);
+	if (luau.length !== sources.length) fail(`${sources.length} sources became ${luau.length} Luau files\n${build.output}`);
+	const expected = expectedOf(fixture);
+	compare(diagnosticsOf(build.output), expected, build);
+	return expected;
+}
+
+// The factory, called directly ----------------------------------------------------------------------
+
+function loadTransformer() {
+	let loaded;
+	try {
+		loaded = require(transformer);
+	} catch (error) {
+		fail(`loading ${relative(transformer)} threw, which roblox-ts would turn into a warning: ${error.message}`);
+	}
+	if (typeof loaded.default !== "function") fail(`${relative(transformer)} has no default export that is a function`);
+	return loaded;
+}
+
+/* A stand-in for roblox-ts's createTransformerList.js: a file in a package that says it is roblox-ts `version`. */
+function callerIn(version) {
+	const folder = path.join(out, "versions", `roblox-ts-${version}`);
+	fs.mkdirSync(path.join(folder, "out"), { recursive: true });
+	fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name: "roblox-ts", version }));
+	const file = path.join(folder, "out", "call.js");
+	fs.writeFileSync(file, "module.exports = (factory, ...args) => factory(...args);\n");
+	return require(file);
+}
+
+/* The compiler options of a build of `source` into `game`, as TypeScript takes them. */
+function compilerOptions(source, game, more = {}) {
+	const config = optionsFor(source, game);
+	Object.assign(config.compilerOptions, { noEmit: true, ...more });
+	const { options, errors } = ts.convertCompilerOptionsFromJson(config.compilerOptions, root);
+	if (errors.length > 0) fail(ts.flattenDiagnosticMessageText(errors[0].messageText, "\n"));
+	return options;
+}
+
+const textOf = diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+
 // Stages --------------------------------------------------------------------------------------------
 
 function build() {
@@ -207,14 +307,22 @@ function build() {
 	return `${listFiles(built).length} files in ${relative(built)}`;
 }
 
+/* The scripts of the `plain` fixture that load netweave, and the module that declares, which each has to load first. */
+const REGISTERED = ["client/main.client.luau", "server/main.server.luau"];
+const DECLARES = 'TS.import(script, game:GetService("ReplicatedStorage"), "TS", "net")';
+
 /*
 	(a) roblox-ts only warns when it cannot load a transformer, and builds without it, so a build that
 	passes says nothing. --writeTransformedFiles is the witness: roblox-ts writes <file>.transformed.ts
 	for each file the transformers ran on, and only when one loaded.
+
+	Then what it changed (criterion 7). Nothing in a module, and nothing in a script that does not load
+	netweave: those are byte for byte what a build without it writes. A script that does load netweave
+	has one statement more, the require of the module that declares, in front of every other.
 */
 function load() {
-	const bare = rbxtsc("plain", "plain-bare", []);
-	const withIt = rbxtsc("plain", "plain", PLUGINS, ["--writeTransformedFiles"]);
+	const bare = rbxtsc("plain", "plain-bare", false);
+	const withIt = rbxtsc("plain", "plain", true, ["--writeTransformedFiles"]);
 	expectSuccess(bare, "plain");
 	expectSuccess(withIt, "plain");
 
@@ -230,12 +338,22 @@ function load() {
 	if (ours.length !== sources.length || ours.join() !== names(bare.game).join()) {
 		fail(`the builds wrote different Luau files: ${ours.join(", ")} and ${names(bare.game).join(", ")}`);
 	}
+	const missing = REGISTERED.filter(name => !ours.includes(name));
+	if (missing.length > 0) fail(`the plain fixture has no ${missing.join(", ")}`);
 	for (const name of ours) {
-		if (!fs.readFileSync(path.join(withIt.game, name)).equals(fs.readFileSync(path.join(bare.game, name)))) {
-			fail(`${name} is not the same with the transformer as without it`);
+		const with_ = fs.readFileSync(path.join(withIt.game, name), "utf8");
+		const without = fs.readFileSync(path.join(bare.game, name), "utf8");
+		if (!REGISTERED.includes(name)) {
+			if (with_ !== without) fail(`${name} does not load netweave or is a module, and is not the same with the transformer as without it`);
+			continue;
 		}
+		const lines = without.split("\n");
+		const runtime = lines.findIndex(line => line.startsWith("local TS = "));
+		if (runtime === -1) fail(`${name} has no \`local TS = \` line to import after:\n${without}`);
+		const wanted = [...lines.slice(0, runtime + 1), DECLARES, ...lines.slice(runtime + 1)].join("\n");
+		if (with_ !== wanted) fail(`${name} with the transformer is not the build without it plus \`${DECLARES}\` in front of every statement:\n${with_}`);
 	}
-	return `${sources.length} sources, each transformed; ${ours.length} Luau files, byte for byte those of a build without it`;
+	return `${sources.length} sources, each transformed; ${ours.length - REGISTERED.length} Luau files byte for byte those of a build without it, ${REGISTERED.length} scripts with the declaration required first`;
 }
 
 /*
@@ -252,11 +370,11 @@ function originals() {
 	for (const fixture of ["typeerror", "mixed", "argerror"]) {
 		const expected = expectedOf(fixture);
 		const own = expected.filter(one => one.code !== "netweave");
-		const bare = rbxtsc(fixture, `${fixture}-bare`, []);
+		const bare = rbxtsc(fixture, `${fixture}-bare`, false);
 		expectFailure(bare, fixture);
 		compare(diagnosticsOf(bare.output), own, bare);
 
-		const withIt = rbxtsc(fixture, fixture, PLUGINS);
+		const withIt = rbxtsc(fixture, fixture, true);
 		expectFailure(withIt, fixture);
 		const found = diagnosticsOf(withIt.output);
 		compare(found, expected, withIt);
@@ -269,36 +387,15 @@ function originals() {
 	return `each diagnostic once, where TypeScript puts it and as it words it (${told.join(", ")})`;
 }
 
-/* A stand-in for roblox-ts's createTransformerList.js: a file in a package that says it is roblox-ts `version`. */
-function callerIn(version) {
-	const folder = path.join(out, "versions", `roblox-ts-${version}`);
-	fs.mkdirSync(path.join(folder, "out"), { recursive: true });
-	fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name: "roblox-ts", version }));
-	const file = path.join(folder, "out", "call.js");
-	fs.writeFileSync(file, "module.exports = (factory, ...args) => factory(...args);\n");
-	return require(file);
-}
-
 /*
 	(c) The factory called directly, from callers that stand where roblox-ts does, with what roblox-ts
 	passes or something else. Whatever it is given, it must not throw, and it must report what it was
 	given with one diagnostic. The real rbxtsc refusing a version is the negative control in PLAN-M1.
 */
 function versions() {
-	let factory;
-	try {
-		factory = require(transformer).default;
-	} catch (error) {
-		fail(`loading ${relative(transformer)} threw, which roblox-ts would turn into a warning: ${error.message}`);
-	}
-	if (typeof factory !== "function") fail(`${relative(transformer)} has no default export that is a function`);
-
-	const { config } = ts.readConfigFile(at("tsconfig.consumer.json"), ts.sys.readFile);
-	const rootDir = relative(path.join(fixtures, "plain"));
-	Object.assign(config.compilerOptions, { rootDir, baseUrl: rootDir, noEmit: true, declaration: false });
-	delete config.compilerOptions.outDir;
-	const { options, errors } = ts.convertCompilerOptionsFromJson(config.compilerOptions, root);
-	if (errors.length > 0) fail(ts.flattenDiagnosticMessageText(errors[0].messageText, "\n"));
+	const factory = loadTransformer().default;
+	const { project, game } = buildFolder("versions");
+	const options = compilerOptions(path.join(fixtures, "plain"), game);
 	const program = ts.createProgram(sourcesOf("plain"), options);
 	const files = program.getSourceFiles().filter(file => !file.isDeclarationFile);
 
@@ -307,7 +404,7 @@ function versions() {
 	const at310 = callerIn("3.1.0");
 	const version = value => Object.create(ts, { version: { value } });
 	const needs = "rbxts-transformer-netweave needs TypeScript 5.5.3 and roblox-ts 3.0.0 exactly, and this build runs";
-	const plain = { transform: "rbxts-transformer-netweave" };
+	const plain = { transform: "rbxts-transformer-netweave", rojo: relative(project) };
 	const wrongType = /^rbxts-transformer-netweave is a program transformer: its tsconfig plugins entry takes no "type"/;
 
 	const cases = [
@@ -323,9 +420,12 @@ function versions() {
 		{ name: '"type": "checker", which passes no TypeScript', call: () => at300(factory, program.getTypeChecker(), plain), expect: [wrongType] },
 		{ name: '"type": "config"', call: () => at300(factory, plain), expect: [wrongType] },
 		{ name: '"type": "raw"', raw: true, expect: [wrongType] },
-		{ name: "an unknown key", call: () => at300(factory, program, { ...plain, rojoo: "x" }, { ts }), expect: [/does not know "rojoo" in its tsconfig plugins entry; it knows "transform", "import", "rojo"$/] },
-		{ name: "rojo that is not a path", call: () => at300(factory, program, { ...plain, rojo: 1 }, { ts }), expect: [/"rojo" in its tsconfig plugins entry has to be the path of a Rojo project file$/] },
-		{ name: "rojo, the key Phase 3 reads", call: () => at300(factory, program, { ...plain, rojo: "default.project.json" }, { ts }), expect: [] },
+		{ name: "an unknown key", call: () => at300(factory, program, { ...plain, rojoo: "x" }, { ts }), expect: [/does not know "rojoo" in its tsconfig plugins entry; it knows "transform", "import", "rojo", "unused"$/] },
+		{ name: "rojo that is not a path", call: () => at300(factory, program, { ...plain, rojo: 1 }, { ts }), expect: [/"rojo" in its tsconfig plugins entry has to be the path of a Rojo project file$/, /there is no Rojo project file/] },
+		{ name: "rojo that is not there", call: () => at300(factory, program, { ...plain, rojo: "nowhere.project.json" }, { ts }), expect: [/"rojo" in its tsconfig plugins entry names nowhere\.project\.json, and there is no such file/] },
+		{ name: "no rojo, and no project file to find", call: () => at300(factory, program, { transform: plain.transform }, { ts }), expect: [/there is no Rojo project file \(default\.project\.json\) in /] },
+		{ name: "unused that is not a severity", call: () => at300(factory, program, { ...plain, unused: "loud" }, { ts }), expect: [/"unused" in its tsconfig plugins entry has to be "off", "warn" or "error"$/] },
+		{ name: "unused, off", call: () => at300(factory, program, { ...plain, unused: "off" }, { ts }), expect: [] },
 		{ name: "a ts that is not TypeScript", call: () => at300(factory, program, plain, { ts: {} }), expect: [/^rbxts-transformer-netweave (needs|failed)/] },
 	];
 
@@ -343,7 +443,7 @@ function versions() {
 			problems.push(`${one.name}: threw ${error.stack}`);
 			continue;
 		}
-		const texts = diagnostics.map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+		const texts = diagnostics.map(textOf);
 		const matches = (want, text) => (typeof want === "string" ? text.startsWith(want) : want.test(text));
 		if (texts.length !== one.expect.length || !one.expect.every((want, index) => matches(want, texts[index]))) {
 			problems.push(`${one.name}: reported ${texts.length === 0 ? "nothing" : texts.map(text => `"${text}"`).join(", ")}`);
@@ -400,7 +500,7 @@ function code(file) {
 	and otherwise one added under a name the file does not use (fresh.ts, shadow.ts).
 */
 function generated() {
-	const withIt = rbxtsc("generated", "generated", PLUGINS, ["--writeTransformedFiles"]);
+	const withIt = rbxtsc("generated", "generated", true, ["--writeTransformedFiles"]);
 	expectSuccess(withIt, "generated");
 	const shared = path.join(withIt.game, "shared");
 	const source = fs.readFileSync(path.join(fixtures, "generated", "shared", "macro.ts"), "utf8").replaceAll("\r\n", "\n");
@@ -433,18 +533,123 @@ function generated() {
 	return `${ROWS.length} rows, ${macro.length} lines of Luau the same as by hand; types reused in 2 files, added in 2`;
 }
 
+/* A fixture every marked line of which the build refuses, once, and which it does not compile. */
+function refusing(fixture, settings = true) {
+	const withIt = rbxtsc(fixture, fixture, settings);
+	expectFailure(withIt, fixture);
+	const expected = expectedOf(fixture);
+	compare(diagnosticsOf(withIt.output), expected, withIt);
+	return expected;
+}
+
 /* (X4) Each use the type cannot refuse is refused by the build, once, on its line. */
 function refused() {
-	const withIt = rbxtsc("refused", "refused", PLUGINS);
-	expectFailure(withIt, "refused");
-	const expected = expectedOf("refused");
-	compare(diagnosticsOf(withIt.output), expected, withIt);
-	return `${expected.length} refusals, each once where it is`;
+	return `${refusing("refused").length} refusals, each once where it is`;
+}
+
+/*
+	(X1 to X3, N1) Each declaration and each configuration the build cannot have both sides load in time,
+	once, on its line. Without the warnings of N3, which this fixture would earn on every channel.
+*/
+function declared() {
+	const expected = refusing("declared", { unused: "off" });
+	return `${expected.length} refusals, each once where it is, and none for a configuration inside a function`;
+}
+
+/* (N2) Each unreliable channel that can be over its side's limit, once, at its key. */
+function limits() {
+	const expected = refusing("limits", { unused: "off" });
+	return `${expected.length} channels over the limit, each once; none for one at the limit, a map of few keys, or what the build cannot read`;
+}
+
+/*
+	(N3) The build goes through, and warns once at each channel the program does not use from both
+	ends, and at no other: not at one used in a way it cannot follow. Then the same program with the
+	setting that makes those errors, and the one that turns them off.
+*/
+function unused() {
+	const withIt = rbxtsc("unused", "unused", true);
+	const expected = expectWarnings(withIt, "unused");
+
+	const factory = loadTransformer().default;
+	const call = callerIn("3.0.0");
+	const options = compilerOptions(path.join(fixtures, "unused"), withIt.game);
+	const program = ts.createProgram(sourcesOf("unused"), options);
+	const reported = setting => ts.transform([], [call(factory, program, { transform: "x", rojo: relative(withIt.project), unused: setting }, { ts })], options).diagnostics ?? [];
+	const asErrors = reported("error");
+	if (asErrors.length !== expected.length || asErrors.some(one => one.category !== ts.DiagnosticCategory.Error)) {
+		fail(`with "unused": "error", ${expected.length} errors are expected, and it reported\n${asErrors.map(one => `${ts.DiagnosticCategory[one.category]} ${textOf(one)}`).join("\n")}`);
+	}
+	const off = reported("off");
+	if (off.length > 0) fail(`with "unused": "off" it still reported\n${off.map(textOf).join("\n")}`);
+	return `${expected.length} warnings, each once at its channel, and the game is built; the same ${expected.length} as errors with "unused": "error", none with "off"`;
+}
+
+/*
+	(P) roblox-ts in watch mode calls the transformer again for every change and compiles only the files
+	that changed and what imports them. Here that is done by hand: the factory is called on a program,
+	then on the same program with a module that declares added, and each time only some of the files are
+	put through. A script that is left out, and that should now import the new module first, is warned
+	of until it comes through. And an incremental build, where no later run can know what an earlier
+	one compiled, is refused.
+*/
+function partial() {
+	const factory = loadTransformer().default;
+	const call = callerIn("3.0.0");
+	const { project, game } = buildFolder("partial");
+	const base = path.join(fixtures, "plain");
+	const entry = { transform: "rbxts-transformer-netweave", rojo: relative(project) };
+	const named = name => path.join(base, name);
+
+	const pass = (changes, compiled, more = {}) => {
+		const options = compilerOptions(base, game, more);
+		const overlay = new Map(Object.entries(changes).map(([name, text]) => [path.resolve(named(name)), text]));
+		const host = ts.createCompilerHost(options);
+		const { fileExists, readFile, getSourceFile } = host;
+		host.fileExists = file => overlay.has(path.resolve(file)) || fileExists.call(host, file);
+		host.readFile = file => overlay.get(path.resolve(file)) ?? readFile.call(host, file);
+		host.getSourceFile = (file, version, ...rest) => {
+			const text = overlay.get(path.resolve(file));
+			return text === undefined ? getSourceFile.call(host, file, version, ...rest) : ts.createSourceFile(file, text, version, true);
+		};
+		const program = ts.createProgram([...new Set([...sourcesOf("plain"), ...overlay.keys()])], options, host);
+		const files = compiled.map(name => program.getSourceFile(named(name)) ?? fail(`the program has no ${name}`));
+		return (ts.transform(files, [call(factory, program, entry, { ts })], options).diagnostics ?? []).map(one => ({
+			category: ts.DiagnosticCategory[one.category],
+			file: one.file === undefined ? "(no file)" : path.relative(base, one.file.fileName).replaceAll("\\", "/"),
+			text: textOf(one),
+		}));
+	};
+
+	const everything = sourcesOf("plain").map(file => path.relative(base, file));
+	const added = {
+		"shared/extra.ts": 'import nw, { types as t } from "@rbxts/netweave";\nexport const extra = nw.namespace("extra", { only: nw.signal({ data: t.u8, rate: 1 }) });\n',
+		"client/main.client.ts": `${fs.readFileSync(named("client/main.client.ts"), "utf8")}import { extra } from "shared/extra";\nextra.client.only.send(1);\n`,
+	};
+	const saved = { ...added, "server/main.server.ts": `${fs.readFileSync(named("server/main.server.ts"), "utf8")}\n/* saved again */\n` };
+	const stale = [{ category: "Warning", file: "server/main.server.ts", words: "now also ../shared/extra" }];
+	const steps = [
+		{ name: "the first build, of everything", found: pass({}, everything), expect: [] },
+		{ name: "a module that declares is added, and one script imports it", found: pass(added, ["shared/extra.ts", "client/main.client.ts"]), expect: stale },
+		{ name: "a build of nothing", found: pass(added, []), expect: stale },
+		{ name: "the other script is saved again", found: pass(saved, ["server/main.server.ts"]), expect: [] },
+		{ name: "a build of nothing, after it", found: pass(saved, []), expect: [] },
+		{ name: "an incremental build", found: pass(saved, everything, { incremental: true, tsBuildInfoFile: relative(path.join(game, "tsconfig.tsbuildinfo")) }), expect: [{ category: "Error", file: "(no file)", words: "cannot keep its imports right in an incremental build" }] },
+	];
+	const problems = [];
+	for (const step of steps) {
+		/* The new channel has a sender and no listener, which N3 says too; it is not what this is about. */
+		const found = step.found.filter(one => !one.text.includes("is sent and nothing listens"));
+		const fits = found.length === step.expect.length && step.expect.every((want, index) => found[index].category === want.category && found[index].file === want.file && found[index].text.includes(want.words));
+		if (!fits) problems.push(`${step.name}: reported ${found.length === 0 ? "nothing" : found.map(one => `${one.category} at ${one.file}: ${one.text}`).join("; ")}`);
+	}
+	if (problems.length > 0) fail(problems.join("\n"));
+	return `${steps.length} builds: a script left out of one is warned of until it is compiled again, and an incremental build is refused`;
 }
 
 /* (e) The game absent-* plays, built with the transformer: it builds, and nothing requires the stub. */
 function macros() {
-	const withIt = rbxtsc("macros", "macros", PLUGINS);
+	const withIt = rbxtsc("macros", "macros", true);
 	expectSuccess(withIt, "macros");
 	const schemas = fs.readFileSync(path.join(withIt.game, "shared", "schemas.luau"), "utf8");
 	if (schemas.includes('"macros"')) fail(`schemas.luau still imports the macros:\n${schemas}`);
@@ -453,17 +658,24 @@ function macros() {
 }
 
 function compileAbsent() {
-	const bare = rbxtsc("macros", "absent", []);
+	const bare = rbxtsc("macros", "absent", false);
 	expectSuccess(bare, "macros");
 	const luau = luauOf(bare.game);
 	if (luau.length !== sourcesOf("macros").length) fail(`${sourcesOf("macros").length} sources became ${luau.length} Luau files`);
 	return `${luau.length} Luau files, built without the transformer`;
 }
 
-function placeAbsent() {
-	const done = run("rojo", ["build", path.join(absent, "default.project.json"), "--output", absentPlace]);
+function place(folder, target) {
+	const done = run("rojo", ["build", path.join(folder, "default.project.json"), "--output", target]);
 	if (done.status !== 0) fail(`rojo exited with ${done.status}\n${done.output}`);
-	return `${relative(absentPlace)}, ${fs.statSync(absentPlace).size} bytes`;
+	return `${relative(target)}, ${fs.statSync(target).size} bytes`;
+}
+
+/* tools/place.luau over a place, with what each side has to assert. */
+function play(target, expected, signature, ...more) {
+	const file = typeof expected === "string" ? expected : path.join(path.dirname(signature), "expected.json");
+	if (typeof expected !== "string") fs.writeFileSync(file, JSON.stringify(expected));
+	return run("lune", ["run", "tools/place", relative(target), relative(file), relative(signature), ...more]);
 }
 
 /*
@@ -471,9 +683,7 @@ function placeAbsent() {
 	error at that line of the game, on the server and on each client.
 */
 function playAbsent() {
-	const expected = path.join(absent, "expected.json");
-	fs.writeFileSync(expected, JSON.stringify({ server: 1, Alice: 1, Bob: 1 }));
-	const done = run("lune", ["run", "tools/place", relative(absentPlace), relative(expected), relative(path.join(absent, "signature.txt"))]);
+	const done = play(absentPlace, { server: 1, Alice: 1, Bob: 1 }, path.join(absent, "signature.txt"));
 	if (done.status === 0) fail(`the place played through, where it has to stop on the stub\n${done.output}`);
 
 	/* The line of the compiled module that imports the macros: its first after the runtime's own. */
@@ -499,6 +709,156 @@ function playAbsent() {
 	return `server, Alice and Bob each stopped at ReplicatedStorage.TS.schemas:${line}, the import, with the stub's error`;
 }
 
+// The game that is played -----------------------------------------------------------------------------
+
+/* The sizes the build works out for the program of a tsconfig, or of a fixture. */
+function sizesOf(config, base = root) {
+	const parsed = ts.parseJsonConfigFileContent(config, ts.sys, base);
+	if (parsed.errors.length > 0) fail(textOf(parsed.errors[0]));
+	const program = ts.createProgram(parsed.fileNames, { ...parsed.options, noEmit: true });
+	return loadTransformer().channelSizes(ts, program);
+}
+
+const wireSizes = () => sizesOf(optionsFor(path.join(fixtures, "wire"), path.join(wire, "game")));
+
+/*
+	The game is built with the one warning it marks: of the namespace nothing imports, which nothing can
+	then use (N3). A build that warns still writes its Luau.
+*/
+function compileWire() {
+	const withIt = rbxtsc("wire", "wire", true);
+	const expected = expectWarnings(withIt, "wire");
+	for (const name of ["settings", "extra"]) {
+		const importers = sourcesOf("wire").filter(file => new RegExp(`from "shared/${name}"|import "shared/${name}"`).test(fs.readFileSync(file, "utf8")));
+		if (importers.length > 0) fail(`${relative(importers[0])} imports shared/${name}, which this game has to leave to the build`);
+	}
+	return `${sourcesOf("wire").length} sources, built with ${expected.length} warning; no file imports shared/settings or shared/extra`;
+}
+
+/*
+	Both were loaded first all the same: the settings were in force when the first namespace was
+	declared (N1), and the namespace nobody imports is in the protocol of both sides (D-4). And the
+	longest packet each side put on the unreliable remote is as long as the build said its channel can
+	be, which is the limit the game set and not a byte over (N2).
+*/
+function playWire() {
+	const done = play(wirePlace, { server: 9, Alice: 8, Bob: 8 }, wireSignature);
+	if (done.status !== 0) fail(`the place did not play through\n${done.output}`);
+	const sized = wireSizes();
+	const packetOf = name => sized.find(one => one.name === name)?.packet ?? fail(`the build has no size for ${name}`);
+	const problems = [];
+	for (const [side, channel] of [["server", "wire.brim"], ["Alice", "wire.edge"], ["Bob", "wire.edge"]]) {
+		const largest = new RegExp(`^${side}: .* sent unreliable packets up to (\\d+) bytes$`, "m").exec(done.output)?.[1];
+		if (Number(largest) !== packetOf(channel)) problems.push(`${side} sent ${channel} as ${largest} bytes, and the build works out ${packetOf(channel)}`);
+	}
+	if (packetOf("wire.edge") !== 200 || packetOf("wire.brim") !== 200) problems.push("wire.edge and wire.brim are not the 200 bytes settings.ts allows, so the limit is not what was reached");
+	if (problems.length > 0) fail(`${problems.join("\n")}\n${done.output}`);
+	return `${done.output.split(/\r?\n/).at(-1)}; settings and both declarations loaded first; wire.edge and wire.brim crossed at 200 bytes, the limit and what the build worked out`;
+}
+
+/* What `nw.signature()` says of each channel, in the order of their ids: Protocol.luau describeLayout. */
+function signatureOf(file) {
+	const channels = [];
+	for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+		const head = /^([^|=(]+)\|(\w+)$/.exec(line);
+		const layout = /^(data|returns|subject|change)=(static|counted)\/(nil|\d+)\/(\d+)\/(nil|\d+):/.exec(line);
+		if (head) channels.push({ name: head[1], class: head[2], layouts: {} });
+		else if (layout && channels.length > 0) {
+			const number = text => (text === "nil" ? undefined : Number(text));
+			channels.at(-1).layouts[layout[1]] = { framing: layout[2], fixedSize: number(layout[3]), maxSize: Number(layout[4]), instances: number(layout[5]) };
+		}
+	}
+	if (channels.length === 0) fail(`${relative(file)} holds no signature: it is what nw.signature() returns, which the game has to print`);
+	return channels;
+}
+
+/*
+	(N2) The build and the runtime work a size out separately: the runtime in Luau when the game starts
+	(Ir.luau), the build in TypeScript before there is a game (sizes.ts). A build that came out a byte
+	lower would let through a channel the runtime then refuses to send, and one a byte higher would
+	refuse a channel that works. So for every channel of three played games, and every schema of it the
+	runtime prints, the build has to have read the schema and reached the same four numbers, and the
+	same id.
+*/
+function sizes() {
+	const games = [
+		/* Its net.ts declares one namespace in a function, to see it refused: the build says its ids are the least they can be. */
+		{ name: "tests/consumer", sized: () => sizesOf(ts.readConfigFile(at("tsconfig.consumer.json"), ts.sys.readFile).config), signature: consumerSignature, exact: false },
+		{ name: "tests/consumer-macro", sized: () => sizesOf(ts.readConfigFile(at("tsconfig.consumer-macro.json"), ts.sys.readFile).config), signature: macroSignature, exact: true },
+		{ name: "tests/transformer/src/wire", sized: wireSizes, signature: wireSignature, exact: true },
+	];
+	const told = [];
+	for (const game of games) {
+		const theirs = signatureOf(game.signature);
+		const ours = game.sized();
+		const problems = [];
+		let layouts = 0;
+		theirs.forEach((channel, index) => {
+			const mine = ours.find(one => one.name === channel.name);
+			if (mine === undefined) return problems.push(`${channel.name} is in the played game and the build did not find it`);
+			if (mine.class !== channel.class) problems.push(`${channel.name} is a ${channel.class}, and the build reads ${mine.class}`);
+			if (mine.id !== index + 1) problems.push(`${channel.name} has id ${index + 1}, and the build says ${mine.id}`);
+			if (mine.exact !== game.exact) problems.push(`${channel.name}: the build is ${mine.exact ? "" : "not "}sure of its id, and should ${game.exact ? "" : "not "}be`);
+			for (const label of ["data", "returns", "subject"]) {
+				const want = channel.layouts[label];
+				const have = mine[label];
+				if (want === undefined && have === undefined) continue;
+				if (want === undefined || have === undefined) {
+					problems.push(`${channel.name} ${label}: ${want === undefined ? "the runtime has none and the build has one" : "the build could not read the schema"}`);
+					continue;
+				}
+				layouts += 1;
+				const said = one => `${one.framing}/${one.fixedSize ?? "nil"}/${one.maxSize}/${one.instances ?? "nil"}`;
+				if (said(want) !== said(have)) problems.push(`${channel.name} ${label}: the runtime says ${said(want)}, and the build ${said(have)}`);
+			}
+		});
+		for (const mine of ours) {
+			if (!theirs.some(channel => channel.name === mine.name)) problems.push(`${mine.name} is a channel to the build, and the played game has none of that name`);
+		}
+		if (problems.length > 0) fail(`${game.name}:\n  ${problems.join("\n  ")}`);
+		told.push(`${game.name} ${theirs.length} channels, ${layouts} layouts`);
+	}
+	return `the build and the runtime agree on every id and every size (${told.join("; ")})`;
+}
+
+// The race ------------------------------------------------------------------------------------------
+
+const studioSources = () => listFiles(path.join(studio, "src")).filter(file => file.endsWith(".ts"));
+
+/* (T6) tests/studio, as it is, built with the transformer. Nothing of it is changed, and tests/studio/studio.rbxl is not this. */
+function compileRace() {
+	const withIt = rbxtsc("studio", "race", true, [], path.join(studio, "src"));
+	if (withIt.status !== 0 || withIt.output !== "") fail(`rbxtsc exited with ${withIt.status} on tests/studio/src and printed\n${withIt.output}`);
+	const luau = luauOf(withIt.game);
+	if (luau.length !== studioSources().length) fail(`${studioSources().length} sources became ${luau.length} Luau files`);
+	return `${luau.length} Luau files of tests/studio/src, built with the transformer`;
+}
+
+/* The order that loses the race, and the game passes what it passes in any other: every script loaded the declaration first. */
+function playRace() {
+	const done = play(racePlace, path.join(studio, "expected.json"), path.join(race, "signature.txt"), "--race");
+	if (done.status !== 0) fail(`tests/studio, built with the transformer, did not play through under --race\n${done.output}`);
+	return `${done.output.split(/\r?\n/).at(-1)}, in the order that loses the race`;
+}
+
+/*
+	The same game and the same order without the transformer: the script that imports netweave alone
+	starts first, the server's packet seals the numbering as soon as it ends, and the next script's
+	declaration is refused. This is what makes the pass above mean something.
+*/
+function playRaceBare() {
+	const folder = path.join(out, "race-bare");
+	fs.mkdirSync(folder, { recursive: true });
+	const done = play(studioPlace, path.join(studio, "expected.json"), path.join(folder, "signature.txt"), "--race");
+	if (done.status === 0) fail(`tests/studio/studio.rbxl played through under --race, where the race has to be lost\n${done.output}`);
+	const sealed = "the namespace studio was declared after the protocol was sealed";
+	const raised = done.output.split(/\r?\n/).filter(text => text.startsWith("FAILED ") && text.includes(sealed));
+	for (const side of ["Alice", "Bob"]) {
+		if (!raised.some(text => text.startsWith(`FAILED ${side}: a thread raised`))) fail(`${side} did not raise "${sealed}"\n${done.output}`);
+	}
+	return `tests/studio/studio.rbxl, built without it, loses: on each client "${sealed}"`;
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "build", needs: [], makes: [built], work: build },
@@ -510,13 +870,25 @@ const STAGES = [
 		makes: ["typeerror", "typeerror-bare", "mixed", "mixed-bare", "argerror", "argerror-bare"].map(name => path.join(out, name)),
 		work: originals,
 	},
-	{ name: "versions", needs: [built], makes: [path.join(out, "versions")], work: versions },
+	{ name: "versions", needs: [built, installed], makes: [path.join(out, "versions")], work: versions },
 	{ name: "generated", needs: [built, installed], makes: [path.join(out, "generated")], work: generated },
 	{ name: "refused", needs: [built, installed], makes: [path.join(out, "refused")], work: refused },
+	{ name: "declared", needs: [built, installed], makes: [path.join(out, "declared")], work: declared },
+	{ name: "limits", needs: [built, installed], makes: [path.join(out, "limits")], work: limits },
+	{ name: "unused", needs: [built, installed], makes: [path.join(out, "unused")], work: unused },
+	{ name: "partial", needs: [built, installed], makes: [path.join(out, "partial")], work: partial },
 	{ name: "macros", needs: [built, installed], makes: [path.join(out, "macros")], work: macros },
 	{ name: "absent-compile", needs: [installed], makes: [absent], work: compileAbsent },
-	{ name: "absent-place", needs: [path.join(absent, "game")], makes: [absentPlace], work: placeAbsent },
+	{ name: "absent-place", needs: [path.join(absent, "game")], makes: [absentPlace], work: () => place(absent, absentPlace) },
 	{ name: "absent-play", needs: [absentPlace], makes: [], work: playAbsent },
+	{ name: "wire-compile", needs: [built, installed], makes: [wire], work: compileWire },
+	{ name: "wire-place", needs: [path.join(wire, "game")], makes: [wirePlace], work: () => place(wire, wirePlace) },
+	{ name: "wire-play", needs: [built, wirePlace], makes: [wireSignature], work: playWire },
+	{ name: "sizes", needs: [built, installed, wireSignature, consumerSignature, macroSignature], makes: [], work: sizes },
+	{ name: "race-compile", needs: [built, installed], makes: [race], work: compileRace },
+	{ name: "race-place", needs: [path.join(race, "game")], makes: [racePlace], work: () => place(race, racePlace) },
+	{ name: "race-play", needs: [racePlace], makes: [], work: playRace },
+	{ name: "race-bare", needs: [studioPlace], makes: [path.join(out, "race-bare")], work: playRaceBare },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */
@@ -549,7 +921,7 @@ function main() {
 		clear();
 		for (const file of stage.needs) {
 			if (fs.existsSync(file)) continue;
-			const maker = file === installed ? "consumer.mjs pack" : `check-transformer.mjs ${STAGES.find(other => other.makes.some(made => file === made || file.startsWith(made + path.sep))).name}`;
+			const maker = ELSEWHERE.get(file) ?? `check-transformer.mjs ${STAGES.find(other => other.makes.some(made => file === made || file.startsWith(made + path.sep))).name}`;
 			fail(`${relative(file)} is missing; run \`node tools/${maker}\` first, and if it ran, it failed`);
 		}
 		console.log(`${stage.name}: ${stage.work()}`);

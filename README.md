@@ -32,8 +32,21 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 때는 `node tools/check-transformer.mjs build`. 시험 픽스처는 `tests/transformer/src/`, 기대 진단은 해당 줄 끝의
 `// expect: TS2322` 같은 주석이다.
 
-빌드 진단은 `// expect: netweave <메시지 일부>` 로 쓴다. `macros.d.ts` 에 매크로를 더하면 transformer 의 `MACROS` 에도
-더해야 한다(`transformer-contract` 가 양쪽을 맞춘다).
+빌드 진단은 `// expect: netweave <메시지 일부>`, 경고는 `// warn: netweave <메시지 일부>` 로 쓴다(표시 없는 줄에 진단이 나오면
+실패). `macros.d.ts` 에 매크로를 더하면 transformer 의 `MACROS` 에도 더해야 한다(`transformer-contract` 가 양쪽을 맞춘다).
+
+프로그램 전체를 보는 규칙(선언 위치, configure 순서, unreliable 크기, 안 쓰는 채널)의 픽스처는 `declared`, `limits`,
+`unused` 다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
+`rbxtsc --rojo` 로 프로젝트 파일을 주므로 plugin 항목에도 `"rojo"` 로 같은 파일을 준다(transformer 는 `--rojo` 를 전달받지 못한다).
+
+transformer 의 크기 계산(`src/sizes.ts`)은 원본 `codec/Ir.luau` 를 한 번 더 쓴 것이다. `transformer-sizes` 가 두 소비자와 `wire`
+의 재생이 남긴 `signature.txt` 와 채널마다 맞추므로, 원본을 올리거나 스키마 종류를 더하면 이 단계가 알려 준다. 새 모양은
+`tests/transformer/src/wire/shared/net.ts` 의 `shapes` 에 채널로 더한다.
+
+```sh
+pwsh scripts/check.ps1 -Only transformer-race   # S3 경쟁 재현(T6): transformer 있으면 통과, 없으면 실패
+lune run tools/place <place.rbxl> <expected.json> <signature.txt> --race   # 지는 순서로 재생
+```
 
 ```sh
 pwsh scripts/check.ps1 -Only transformer      # transformer 빌드와 시험(pack 포함)
@@ -43,7 +56,9 @@ pwsh scripts/check.ps1 -Only consumer-macro   # 매크로 소비자(tests/consum
 매크로 소비자는 `tests/consumer` 의 게임과 단언을 그대로 쓰고 `tests/consumer-macro/src` 의 파일만 바꿔 끼운다. 파일을
 더하면 `tsconfig.consumer-macro.json` 의 `exclude` 와 `tests/consumer-macro/default.project.json` 의 배치에도 더한다
 (`consumer-macro-compile` 이 셋을 맞춘다). transformer 는 pack 해서 `node_modules/rbxts-transformer-netweave` 에 설치한
-이름으로 부른다. 스키마를 `types.*` 로 직접 쓰는 곳은 `tools/consumer.mjs` 의 `HAND` 에 적힌 것만 허용된다.
+이름으로 부른다. 스키마를 `types.*` 로 직접 쓰는 곳은 `tools/consumer.mjs` 의 `HAND` 에 적힌 것만 허용된다. 게임이 일부러
+어기는 두 규칙(함수 안의 선언, 한도를 넘는 unreliable 채널)은 런타임의 거부를 보려는 것이라, transformer 가 읽지 못하는 꼴
+(`nw["namespace"]`, `unreliable: unread(true)`)로 쓴다.
 
 ## 원본 사본
 

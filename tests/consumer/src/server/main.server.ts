@@ -447,7 +447,8 @@ function main() {
 	schemas();
 	validation();
 	raises("namespace: a server module cannot declare one", "ServerScriptService", () => {
-		nw.namespace("hidden", { one: nw.signal({ data: t.u8, rate: 1 }) });
+		/* By its key, which rbxts-transformer-netweave does not follow: built with it, `nw.namespace` here does not build (PLAN-M1 X2). */
+		nw["namespace"]("hidden", { one: nw.signal({ data: t.u8, rate: 1 }) });
 	});
 
 	check("session: both clients are here", waitFor(() => ready.size() === 2));

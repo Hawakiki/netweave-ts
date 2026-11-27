@@ -11,6 +11,7 @@
 import type * as ts from "typescript";
 import { NAME, nodeDiagnostic, type Ts } from "./diagnostics";
 import { Emitter, Unschemable, vocabularyOf, type Vocabulary } from "./schema";
+import type { Built } from "./static";
 
 export const MACROS_MODULE = "@rbxts/netweave/macros";
 const RUNTIME_MODULE = "@rbxts/netweave";
@@ -29,6 +30,8 @@ export interface FilePlan {
 export interface Compiled {
 	readonly diagnostics: ts.Diagnostic[];
 	readonly plans: Map<string, FilePlan>;
+	/* What each compiled call stands for, for whatever reads the schema where the call is (static.ts). */
+	readonly built: Map<ts.Node, Built>;
 }
 
 function isMacrosModule(ts: Ts, specifier: ts.Expression | undefined): specifier is ts.StringLiteral {
@@ -65,6 +68,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 	const checker = program.getTypeChecker();
 	const diagnostics: ts.Diagnostic[] = [];
 	const plans = new Map<string, FilePlan>();
+	const built = new Map<ts.Node, Built>();
 
 	const modules = new Set<ts.SourceFile>();
 	for (const file of files) {
@@ -75,7 +79,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 			if (declaration !== undefined && ts.isSourceFile(declaration)) modules.add(declaration);
 		}
 	}
-	if (modules.size === 0) return { diagnostics, plans };
+	if (modules.size === 0) return { diagnostics, plans, built };
 
 	const target = (symbol: ts.Symbol | undefined): ts.Symbol | undefined =>
 		symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
@@ -157,8 +161,12 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		const compiled = new Map<ts.Node, ts.Expression>();
 		for (const call of calls) {
 			const done = compileCall(ts, checker, found, binding.name, call);
-			if (typeof done !== "string") compiled.set(call.node, done);
-			else if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done));
+			if (typeof done === "string") {
+				if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done));
+				continue;
+			}
+			compiled.set(call.node, done.typed);
+			built.set(call.node, { expression: done.expression, binding: binding.name });
 		}
 
 		const imports = new Set<ts.Node>();
@@ -169,7 +177,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		}
 		plans.set(file.fileName, { calls: compiled, imports, added: binding.added });
 	}
-	return { diagnostics, plans };
+	return { diagnostics, plans, built };
 }
 
 /*
@@ -205,8 +213,14 @@ function bindingFor(ts: Ts, checker: ts.TypeChecker, file: ts.SourceFile, calls:
 	return { name, added };
 }
 
-/* One call as its `types.*` expression, typed as what the call was, or why it cannot be compiled. */
-function compileCall(ts: Ts, checker: ts.TypeChecker, vocabulary: Vocabulary, binding: string, call: Call): ts.Expression | string {
+/* One call as its `types.*` expression, bare and typed as what the call was, or why it cannot be compiled. */
+function compileCall(
+	ts: Ts,
+	checker: ts.TypeChecker,
+	vocabulary: Vocabulary,
+	binding: string,
+	call: Call,
+): { expression: ts.Expression; typed: ts.Expression } | string {
 	const written = call.node.typeArguments;
 	if (written === undefined || written.length === 0) {
 		return `${call.macro} needs its type argument written: ${call.macro}<T>(). One TypeScript infers is not checked where it is written`;
@@ -227,5 +241,5 @@ function compileCall(ts: Ts, checker: ts.TypeChecker, vocabulary: Vocabulary, bi
 	*/
 	const f = ts.factory;
 	const type = f.createImportTypeNode(f.createLiteralTypeNode(f.createStringLiteral(RUNTIME_MODULE)), undefined, f.createIdentifier("Type"), [node]);
-	return f.createAsExpression(f.createAsExpression(expression, f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)), type);
+	return { expression, typed: f.createAsExpression(f.createAsExpression(expression, f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)), type) };
 }

@@ -8,7 +8,13 @@ import { beacons, doors, flags, moods, profiles, tallies, teams, walletsAtom } f
 /*
 	tests/consumer/src/shared/net.ts with its inline schemas written as types. tests/consumer/hand.luau
 	says all of this a second time, in Luau. Change all three.
+
+	The game goes past two rules on purpose, to see the runtime refuse what it does, and the transformer
+	this is built with would refuse both first (PLAN-M1 X2, N2). So each is written in a way the build
+	does not read: a namespace declared by its key, and `unreliable` out of a function.
 */
+
+const unread = (given: boolean): boolean => given;
 
 const teamOf = (name: string) => teams.get(name) ?? [];
 
@@ -50,7 +56,7 @@ export const combat = nw.namespace("combat", {
 
 /* For the side that wants to see a declaration refused. It is here because a server script may not declare. */
 export function declareAnother() {
-	nw.namespace("another", { one: nw.signal({ data: schema<nw.u8>(), rate: 1 }) });
+	nw["namespace"]("another", { one: nw.signal({ data: schema<nw.u8>(), rate: 1 }) });
 }
 
 /* Server to client. */
@@ -58,7 +64,8 @@ export const world = nw.namespace("world", {
 	clock: nw.state({ data: schema<{ round: nw.u8 }>(), audience: nw.audience.everyone }),
 	where: nw.state({ data: schema<{ at: Vector3 }>(), audience: nw.audience.nearby(120), unreliable: true }),
 	wallet: nw.state({ data: schema<nw.u32>(), audience: nw.audience.owner }),
-	heavy: nw.state({ data: schema<nw.Str<0, 200>>(), audience: nw.audience.everyone, unreliable: true }),
+	/* 205 bytes on the wire where settings.ts allows 64, and the server sees its send refused. */
+	heavy: nw.state({ data: schema<nw.Str<0, 200>>(), audience: nw.audience.everyone, unreliable: unread(true) }),
 	notice: nw.event({ data: schema<nw.Str<1, 64>>(), audience: nw.audience.everyone }),
 	whisper: nw.event({ data: Act, audience: nw.audience.select(teamOf) }),
 	loot: nw.event({ data: schema<Map<nw.Str<1, 8>, nw.u16>>(), audience: nw.audience.everyone }),

@@ -5,12 +5,18 @@
 	    "plugins": [{ "transform": "rbxts-transformer-netweave" }]
 
 	It compiles the macros of @rbxts/netweave/macros into the `types.*` code they stand for (D-5,
-	macros.ts), and changes nothing else. It stops the build with a diagnostic instead wherever going on
-	would compile something other than what was written:
+	macros.ts), and has every script that loads netweave import the modules that configure and declare
+	before anything else (D-4, N1, declarations.ts). It changes nothing else. It stops the build with a
+	diagnostic instead wherever going on would compile something other than what was written:
 
 	  - TypeScript or roblox-ts is not exactly the version this was written against (D-8).
 	  - The plugin entry has a key this does not know.
 	  - A macro is used in a way this cannot compile, or its type has no schema (X4).
+	  - A namespace is declared where both sides cannot load it in time, or twice (X1 to X3).
+	  - A configuration cannot be made to run before the declarations (N1).
+	  - An unreliable channel can be larger than an unreliable packet may be (N2, limits.ts).
+
+	And it warns, without stopping, of a channel the program does not use from both ends (N3, unused.ts).
 
 	An error from a transformer stops roblox-ts before it checks the program itself, so whenever this
 	stops the build it also reports the program's own diagnostics, every file's, each once (D-7). Then it
@@ -22,8 +28,15 @@
 	from where this is installed finds another copy or none.
 */
 import type * as ts from "typescript";
-import { describe, NAME, textDiagnostic, type Ts } from "./diagnostics";
+import { register, track } from "./declarations";
+import { describe, isError, NAME, textDiagnostic, type Severity, type Ts } from "./diagnostics";
+import { checkLimits, measure, type Measured } from "./limits";
 import { compileMacros, type FilePlan } from "./macros";
+import { pathOf, placesOf, projectOf } from "./places";
+import { Reader, readProgram } from "./program";
+import { packetOf } from "./sizes";
+import { Schemas, type Built } from "./static";
+import { checkUnused } from "./unused";
 
 export { MACROS } from "./macros";
 
@@ -34,11 +47,13 @@ const ROBLOX_TS = "3.0.0";
 
 /*
 	What a plugin entry may hold once roblox-ts has taken `after`, `afterDeclarations` and `type` out of
-	it. `transform` and `import` are roblox-ts's own; `rojo` is where Phase 3 reads the Rojo project from.
-	Any other key is refused: a key that nothing reads is a setting that silently does not apply, and a
-	misspelt `rojo` would be the likeliest one.
+	it. `transform` and `import` are roblox-ts's own. `rojo` is the Rojo project file, for a build that
+	names one (`rbxtsc --rojo`) instead of leaving it to be found next to tsconfig.json. `unused` is how
+	loud a channel the program does not use is (N3), in netweave's own words for it. Any other key is
+	refused: a key that nothing reads is a setting that silently does not apply.
 */
-const KEYS = ["transform", "import", "rojo"];
+const KEYS = ["transform", "import", "rojo", "unused"];
+const UNUSED = ["off", "warn", "error"];
 
 /*
 	Where a transformer's diagnostics go. TypeScript marks it internal; roblox-ts reads what lands there
@@ -49,7 +64,13 @@ type Context = ts.TransformationContext & { addDiagnostic(diagnostic: ts.Diagnos
 interface Outcome {
 	readonly diagnostics: readonly ts.Diagnostic[];
 	readonly plans: ReadonlyMap<string, FilePlan>;
+	/* By file name: the modules a script imports before anything it wrote. */
+	readonly imports: ReadonlyMap<string, readonly string[]>;
+	/* Told of each file the build compiles. */
+	readonly compiled: ((file: ts.SourceFile) => void) | undefined;
 }
+
+const NOTHING: Pick<Outcome, "plans" | "imports" | "compiled"> = { plans: new Map(), imports: new Map(), compiled: undefined };
 
 /* What `run` decides, applied: its diagnostics reported, and each file changed as its plan says. */
 function applying(ts: Ts | undefined, run: () => Outcome): Factory {
@@ -58,31 +79,41 @@ function applying(ts: Ts | undefined, run: () => Outcome): Factory {
 		try {
 			outcome = run();
 		} catch (error) {
-			outcome = { diagnostics: [textDiagnostic(`${NAME} failed: ${describe(error)}`)], plans: new Map() };
+			outcome = { diagnostics: [textDiagnostic(`${NAME} failed: ${describe(error)}`)], ...NOTHING };
 		}
 		for (const one of outcome.diagnostics) (context as Context).addDiagnostic(one);
 		return file => {
+			if (ts === undefined) return file;
+			outcome.compiled?.(file);
+			let result = file;
 			const plan = outcome.plans.get(file.fileName);
-			if (ts === undefined || plan === undefined) return file;
-			let placed = false;
-			const visit = (node: ts.Node): ts.VisitResult<ts.Node | undefined> => {
-				const replaced = plan.calls.get(node);
-				if (replaced !== undefined) return replaced;
-				if (plan.imports.has(node)) {
-					if (placed || plan.added === undefined) return undefined;
-					placed = true;
-					return plan.added;
-				}
-				return ts.visitEachChild(node, visit, context);
-			};
-			return ts.visitEachChild(file, visit, context);
+			if (plan !== undefined) {
+				let placed = false;
+				const visit = (node: ts.Node): ts.VisitResult<ts.Node | undefined> => {
+					const replaced = plan.calls.get(node);
+					if (replaced !== undefined) return replaced;
+					if (plan.imports.has(node)) {
+						if (placed || plan.added === undefined) return undefined;
+						placed = true;
+						return plan.added;
+					}
+					return ts.visitEachChild(node, visit, context);
+				};
+				result = ts.visitEachChild(file, visit, context);
+			}
+			const first = outcome.imports.get(file.fileName);
+			if (first === undefined || first.length === 0) return result;
+			/* `import "../shared/net"`: for what loading the module does, above every statement of the script. */
+			const f = ts.factory;
+			const loads = first.map(specifier => f.createImportDeclaration(undefined, undefined, f.createStringLiteral(specifier)));
+			return f.updateSourceFile(result, [...loads, ...result.statements]);
 		};
 	};
 }
 
 /* A transformer that changes no file and reports what `find` finds. */
 function reporting(find: () => readonly ts.Diagnostic[]): Factory {
-	return applying(undefined, () => ({ diagnostics: find(), plans: new Map() }));
+	return applying(undefined, () => ({ diagnostics: find(), ...NOTHING }));
 }
 
 // Versions (D-8) -----------------------------------------------------------------------------------
@@ -107,13 +138,6 @@ function callerOf(below: (...args: never[]) => unknown): string | undefined {
 	} finally {
 		Error.prepareStackTrace = prepare;
 	}
-}
-
-/* A caller in an ES module is a file URL. */
-function pathOf(file: string): string {
-	if (!file.startsWith("file://")) return file;
-	const path = decodeURIComponent(file.slice("file://".length));
-	return /^\/[A-Za-z]:/.test(path) ? path.slice(1) : path;
 }
 
 /* The roblox-ts that `caller` is part of: what the nearest package.json above it names. */
@@ -150,19 +174,35 @@ function versionProblem(ts: Ts, caller: string | undefined): ts.Diagnostic | und
 
 // The plugin entry ---------------------------------------------------------------------------------
 
-function configProblems(config: unknown): ts.Diagnostic[] {
-	if (config === undefined) return [];
-	if (typeof config !== "object" || config === null) return [textDiagnostic(`${NAME}: its tsconfig plugins entry is not an object`)];
+interface Settings {
+	readonly problems: ts.Diagnostic[];
+	readonly rojo: string | undefined;
+	readonly unused: Severity | "off";
+}
+
+function settingsOf(config: unknown): Settings {
+	if (config === undefined) return { problems: [], rojo: undefined, unused: "warn" };
+	if (typeof config !== "object" || config === null) {
+		return { problems: [textDiagnostic(`${NAME}: its tsconfig plugins entry is not an object`)], rojo: undefined, unused: "warn" };
+	}
 	const known = KEYS.map(key => `"${key}"`).join(", ");
-	const found: ts.Diagnostic[] = [];
+	const problems: ts.Diagnostic[] = [];
 	for (const key of Object.keys(config)) {
-		if (!KEYS.includes(key)) found.push(textDiagnostic(`${NAME} does not know "${key}" in its tsconfig plugins entry; it knows ${known}`));
+		if (!KEYS.includes(key)) problems.push(textDiagnostic(`${NAME} does not know "${key}" in its tsconfig plugins entry; it knows ${known}`));
 	}
 	const rojo: unknown = (config as Record<string, unknown>)["rojo"];
 	if (rojo !== undefined && typeof rojo !== "string") {
-		found.push(textDiagnostic(`${NAME}: "rojo" in its tsconfig plugins entry has to be the path of a Rojo project file`));
+		problems.push(textDiagnostic(`${NAME}: "rojo" in its tsconfig plugins entry has to be the path of a Rojo project file`));
 	}
-	return found;
+	const unused: unknown = (config as Record<string, unknown>)["unused"];
+	if (unused !== undefined && !UNUSED.includes(unused as string)) {
+		problems.push(textDiagnostic(`${NAME}: "unused" in its tsconfig plugins entry has to be "off", "warn" or "error"`));
+	}
+	return {
+		problems,
+		rojo: typeof rojo === "string" ? rojo : undefined,
+		unused: unused === "off" || unused === "error" ? unused : "warn",
+	};
 }
 
 // The program --------------------------------------------------------------------------------------
@@ -193,6 +233,83 @@ function programDiagnostics(ts: Ts, program: ts.Program): ts.Diagnostic[] {
 	});
 }
 
+interface Whole {
+	readonly diagnostics: ts.Diagnostic[];
+	readonly imports: ReadonlyMap<string, readonly string[]>;
+	readonly compiled: ((file: ts.SourceFile) => void) | undefined;
+}
+
+/* Everything that takes the whole program to say (Phase 3): X1 to X3, N1 to N3, and what scripts import first. */
+function wholeOf(
+	ts: Ts,
+	program: ts.Program,
+	files: readonly ts.SourceFile[],
+	built: ReadonlyMap<ts.Node, Built>,
+	caller: string | undefined,
+	settings: Settings,
+): Whole {
+	const reader = new Reader(ts, program.getTypeChecker(), files);
+	const model = readProgram(reader, program, files);
+	/* A program that says nothing to netweave has nothing to place, and need not be a game at all. */
+	if (model.declared.length === 0 && model.configured.length === 0 && model.strays.length === 0) {
+		return { diagnostics: [], imports: new Map(), compiled: undefined };
+	}
+	const places = placesOf(ts, program, caller, settings.rojo);
+	if (typeof places === "string") return { diagnostics: [textDiagnostic(`${NAME}: ${places}`)], imports: new Map(), compiled: undefined };
+
+	const registered = register(program, model, places);
+	const measured = measure(reader, model, new Schemas(reader, built));
+	const tracking = track(projectOf(program), model, registered.imports);
+	const diagnostics = [...registered.diagnostics, ...checkLimits(program, reader, measured, registered.configuring), ...tracking.diagnostics];
+	if (settings.unused !== "off") diagnostics.push(...checkUnused(reader, model, places, settings.unused));
+	return { diagnostics, imports: registered.imports, compiled: tracking.compiled };
+}
+
+/* What `nw.signature()` prints of a schema, as far as it is about size. */
+export interface SizedLayout {
+	readonly framing: "static" | "counted";
+	readonly fixedSize: number | undefined;
+	readonly maxSize: number;
+	readonly instances: number | undefined;
+}
+
+export interface Sized {
+	readonly name: string;
+	readonly class: string | undefined;
+	readonly id: number;
+	/* Whether `id` is the id, or the least it can be because a declaration could not be read. */
+	readonly exact: boolean;
+	readonly unreliable: boolean | undefined;
+	readonly data: SizedLayout | undefined;
+	readonly returns: SizedLayout | undefined;
+	readonly subject: SizedLayout | undefined;
+	/* The longest batch of one it can be on the wire, which is what the unreliable limit is held against. */
+	readonly packet: number | undefined;
+}
+
+/*
+	The sizes the build works out for every channel it can read, for tools/check-transformer.mjs to hold
+	against what the runtime says of the same game (PLAN-M1 N2). Not something a game calls.
+*/
+export function channelSizes(ts: Ts, program: ts.Program): Sized[] {
+	const files = sourcesOf(program);
+	const reader = new Reader(ts, program.getTypeChecker(), files);
+	const { built } = compileMacros(ts, program, files, []);
+	const plain = (layout: Measured["layouts"]["data"]): SizedLayout | undefined =>
+		layout === undefined ? undefined : { framing: layout.framing, fixedSize: layout.fixedSize, maxSize: layout.maxSize, instances: layout.instances };
+	return measure(reader, readProgram(reader, program, files), new Schemas(reader, built)).map(one => ({
+		name: one.name,
+		class: one.klass,
+		id: one.id,
+		exact: one.exact,
+		unreliable: one.unreliable,
+		data: plain(one.layouts.data),
+		returns: plain(one.layouts.returns),
+		subject: plain(one.layouts.subject),
+		packet: one.layouts.data === undefined ? undefined : packetOf(one.layouts.data, one.id),
+	}));
+}
+
 // The factory --------------------------------------------------------------------------------------
 
 const WRONG_TYPE =
@@ -214,20 +331,26 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 		const ts = extras?.ts;
 		if (typeof ts !== "object" || ts === null) return reporting(() => [textDiagnostic(WRONG_TYPE)]);
 
-		const version = versionProblem(ts, callerOf(factory));
+		const caller = callerOf(factory);
+		const version = versionProblem(ts, caller);
 		if (version !== undefined) return reporting(() => [version]);
 
 		return applying(ts, () => {
 			const original = programDiagnostics(ts, program);
-			const macros = compileMacros(ts, program, sourcesOf(program), original);
-			const own = [...configProblems(config), ...macros.diagnostics];
+			const files = sourcesOf(program);
+			const settings = settingsOf(config);
+			const macros = compileMacros(ts, program, files, original);
+			const whole = wholeOf(ts, program, files, macros.built, caller, settings);
+			const own = [...settings.problems, ...macros.diagnostics, ...whole.diagnostics];
 			/*
 				When this stops the build, roblox-ts shows nothing of its own, so the program's diagnostics
 				of every category go with it, and no file changes. When it does not, roblox-ts reports them
-				itself, and adding them here would show each twice.
+				itself, and adding them here would show each twice; what is left of this transformer's own
+				is its warnings.
 			*/
-			const stops = own.length > 0 || original.some(one => one.category === ts.DiagnosticCategory.Error);
-			return stops ? { diagnostics: [...original, ...own], plans: new Map() } : { diagnostics: [], plans: macros.plans };
+			const stops = own.some(isError) || original.some(one => one.category === ts.DiagnosticCategory.Error);
+			if (stops) return { diagnostics: [...original, ...own], ...NOTHING };
+			return { diagnostics: own, plans: macros.plans, imports: whole.imports, compiled: whole.compiled };
 		});
 	} catch (error) {
 		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`)]);

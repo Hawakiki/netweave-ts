@@ -65,13 +65,27 @@ try {
 	Add-Step "transformer-contract" @("node", "tools/check-transformer.mjs", "contract") "transformer-build"
 	Add-Step "transformer-load" @("node", "tools/check-transformer.mjs", "load") @("transformer-build", "pack")
 	Add-Step "transformer-originals" @("node", "tools/check-transformer.mjs", "originals") @("transformer-build", "pack")
-	Add-Step "transformer-versions" @("node", "tools/check-transformer.mjs", "versions") "transformer-build"
+	Add-Step "transformer-versions" @("node", "tools/check-transformer.mjs", "versions") @("transformer-build", "pack")
 	Add-Step "transformer-generated" @("node", "tools/check-transformer.mjs", "generated") @("transformer-build", "pack")
 	Add-Step "transformer-refused" @("node", "tools/check-transformer.mjs", "refused") @("transformer-build", "pack")
+	# What takes the whole program to say (PLAN-M1 Phase 3): declarations, limits, channels nothing uses.
+	Add-Step "transformer-declared" @("node", "tools/check-transformer.mjs", "declared") @("transformer-build", "pack")
+	Add-Step "transformer-limits" @("node", "tools/check-transformer.mjs", "limits") @("transformer-build", "pack")
+	Add-Step "transformer-unused" @("node", "tools/check-transformer.mjs", "unused") @("transformer-build", "pack")
+	Add-Step "transformer-partial" @("node", "tools/check-transformer.mjs", "partial") @("transformer-build", "pack")
 	Add-Step "transformer-macros" @("node", "tools/check-transformer.mjs", "macros") @("transformer-build", "pack")
 	Add-Step "transformer-absent-compile" @("node", "tools/check-transformer.mjs", "absent-compile") "pack"
 	Add-Step "transformer-absent-place" @("node", "tools/check-transformer.mjs", "absent-place") "transformer-absent-compile"
 	Add-Step "transformer-absent-play" @("node", "tools/check-transformer.mjs", "absent-play") "transformer-absent-place"
+	# A game whose settings and one of whose declarations only the transformer loads, played.
+	Add-Step "transformer-wire-compile" @("node", "tools/check-transformer.mjs", "wire-compile") @("transformer-build", "pack")
+	Add-Step "transformer-wire-place" @("node", "tools/check-transformer.mjs", "wire-place") "transformer-wire-compile"
+	Add-Step "transformer-wire-play" @("node", "tools/check-transformer.mjs", "wire-play") "transformer-wire-place"
+	# tests/studio in the script order that loses the race of PLAN-M0 S3: with the transformer, and without (T6).
+	Add-Step "transformer-race-compile" @("node", "tools/check-transformer.mjs", "race-compile") @("transformer-build", "pack")
+	Add-Step "transformer-race-place" @("node", "tools/check-transformer.mjs", "race-place") "transformer-race-compile"
+	Add-Step "transformer-race-play" @("node", "tools/check-transformer.mjs", "race-play") "transformer-race-place"
+	Add-Step "transformer-race-bare" @("node", "tools/check-transformer.mjs", "race-bare") "studio-place"
 	# The consumer game again, its schemas written as types and the transformer installed by name (PLAN-M1 T5).
 	Add-Step "consumer-macro-pack" @("node", "tools/consumer.mjs", "macro-pack") "transformer-build"
 	Add-Step "consumer-macro-hand" @("node", "tools/consumer.mjs", "macro-hand")
@@ -79,6 +93,8 @@ try {
 	Add-Step "consumer-macro-place" @("node", "tools/consumer.mjs", "macro-place") "consumer-macro-compile"
 	Add-Step "consumer-macro-play" @("node", "tools/consumer.mjs", "macro-play") "consumer-macro-place"
 	Add-Step "consumer-macro-signature" @("node", "tools/consumer.mjs", "macro-signature") "consumer-macro-play"
+	# The sizes the transformer works out against the ones the three played games printed (PLAN-M1 N2).
+	Add-Step "transformer-sizes" @("node", "tools/check-transformer.mjs", "sizes") @("transformer-wire-play", "consumer-play", "consumer-macro-play")
 	Add-Step "names" @("node", "tools/exports.mjs")
 
 	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/macros.luau", "packages/netweave/src")

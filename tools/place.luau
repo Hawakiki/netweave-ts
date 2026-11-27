@@ -3,7 +3,7 @@
 --[[
 	Plays a place file under lune: one server and two clients, joined by their remotes.
 
-	    lune run tools/place <place.rbxl> <expected.json> <signature.txt>
+	    lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race]
 
 	Each side is a DataModel of its own with its own modules, so nothing is shared between them but what
 	crosses a remote: a copy of the buffer, and the other side's instance for each instance. Everything
@@ -23,6 +23,14 @@
 	What this is not: Roblox. Order within a frame, the engine's own serialisation, throttling, packet
 	loss and the client's instance streaming are not here, and the Studio checks in PLAN-M0 section 7
 	are for them.
+
+	--race plays the one order that loses the race PLAN-M0 calls S3 (PLAN-M1 T6). The clients are in
+	the game and the server runs for a few frames before any of their scripts starts, so its first
+	packets are waiting on their remotes. A client's scripts start in name order. And what was waiting is delivered where
+	the engine delivers it, at the next point a script yields or ends, which is between two scripts. So
+	a script that loads netweave and none of the declarations has the numbering sealed under the
+	scripts that start after it. Without --race the scripts start in the order the place file holds
+	them, all of them before anything is delivered, and no script can lose.
 ]]
 
 local fs = require("@lune/fs")
@@ -41,6 +49,8 @@ local CLIENTS = { "Alice", "Bob" }
 local STUDS_APART = 1000
 --[[ What the engine silently drops on an UnreliableRemoteEvent. ]]
 local UNRELIABLE_LIMIT = 1000
+--[[ How long the server runs before a client joins, under --race: long enough for a tick to send. ]]
+local RACE_FRAMES = 3
 
 type Signal = {
 	handlers: { (...any) -> () },
@@ -68,6 +78,8 @@ type World = {
 	--[[ Packets and bytes this side was sent. ]]
 	packets: number,
 	bytes: number,
+	--[[ The largest packet this side put on an unreliable remote. ]]
+	largest: number,
 	--[[ A client's first batch on the reliable remote, and whether it opened with a hello. ]]
 	greeted: boolean?,
 }
@@ -81,6 +93,7 @@ local now = 1000
 local timers: { Timer } = {}
 local deferred: { Timer } = {}
 local wire: { Delivery } = {}
+local racing = false
 
 local function failed(world: World?, message: string)
 	table.insert(failures, if world then `{world.name}: {message}` else message)
@@ -212,7 +225,17 @@ local function connectable(world: World, key: string): any
 			local backlog = signal.backlog
 			signal.backlog = {}
 			for _, arguments in backlog do
-				call(world, handler, arguments)
+				if racing then
+					--[[ Not inside Connect: at the next point the script that connected yields or ends. ]]
+					table.insert(deferred, {
+						at = now,
+						world = world,
+						thread = coroutine.create(handler),
+						arguments = arguments :: any,
+					})
+				else
+					call(world, handler, arguments)
+				end
 			end
 			return {
 				Disconnect = function()
@@ -301,8 +324,14 @@ local function send(remote: any, from: World, to: World, sender: any, ...: any)
 	if type(packed) == "buffer" then
 		to.packets += 1
 		to.bytes += buffer.len(packed)
-		if remote:IsA("UnreliableRemoteEvent") and buffer.len(packed) > UNRELIABLE_LIMIT then
-			failed(from, `{buffer.len(packed)} bytes were put on {remote.Name}, and the engine drops those`)
+		if remote:IsA("UnreliableRemoteEvent") then
+			from.largest = math.max(from.largest, buffer.len(packed))
+			if buffer.len(packed) > UNRELIABLE_LIMIT then
+				failed(
+					from,
+					`{buffer.len(packed)} bytes were put on {remote.Name}, and the engine drops those`
+				)
+			end
 		end
 		--[[ The batch version, then channel id 0 and kind 1: a hello (WIRE-FORMAT.md §4). Read off the
 		     wire because a client that skips it is not refused by a server on another build, and
@@ -563,6 +592,7 @@ local function newWorld(name: string, isServer: boolean, source: string): World
 		signature = nil,
 		packets = 0,
 		bytes = 0,
+		largest = 0,
 		greeted = nil,
 	}
 	local globals: { [string]: any } = {}
@@ -632,11 +662,24 @@ local function mirror(from: any, to: any)
 end
 
 local function start(world: World, container: any, class: string)
+	local scripts: { any } = {}
 	for _, script in container:GetDescendants() do
 		if script.ClassName == class then
-			local thread = coroutine.create(chunkOf(world, script))
-			table.insert(world.scripts, { name = script:GetFullName(), thread = thread })
-			resume(world, thread)
+			table.insert(scripts, script)
+		end
+	end
+	if racing then
+		table.sort(scripts, function(a: any, b: any): boolean
+			return a:GetFullName() < b:GetFullName()
+		end)
+	end
+	for _, script in scripts do
+		local thread = coroutine.create(chunkOf(world, script))
+		table.insert(world.scripts, { name = script:GetFullName(), thread = thread })
+		resume(world, thread)
+		if racing then
+			--[[ Where the engine runs what was put off: the script has yielded or ended. ]]
+			runDeferred()
 		end
 	end
 	if #world.scripts == 0 then
@@ -660,12 +703,42 @@ local function play(source: string)
 	end
 
 	start(main, main.game:GetService("ServerScriptService"), "Script")
-	for index = 2, #worlds do
-		local client = worlds[index]
+	local frames = 0
+	local function frame()
+		frames += 1
+		now += FRAME
+		deliver()
+		runTimers()
+		for _, event in { "PostSimulation", "Heartbeat" } do
+			for _, world in worlds do
+				fire(world, event, FRAME)
+			end
+		end
+		runDeferred()
+	end
+	local function replicate(client: World)
 		for _, service in { "ReplicatedStorage", "Workspace" } do
 			mirror(main.game:GetService(service), client.game:GetService(service))
 		end
-		addPlayers(client)
+	end
+	if racing then
+		--[[ The clients are in the game, with their players and what the server made, and none of
+		     their scripts has started: what the server sends meanwhile waits on their remotes. ]]
+		for index = 2, #worlds do
+			replicate(worlds[index])
+			addPlayers(worlds[index])
+		end
+		for _ = 1, RACE_FRAMES do
+			frame()
+		end
+		deliver()
+	end
+	for index = 2, #worlds do
+		local client = worlds[index]
+		replicate(client)
+		if not racing then
+			addPlayers(client)
+		end
 		local scripts: any = client.game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 		start(client, scripts, "LocalScript")
 	end
@@ -681,18 +754,8 @@ local function play(source: string)
 		return nil
 	end
 
-	local frames = 0
 	while running() and frames < LIMIT_SECONDS / FRAME do
-		frames += 1
-		now += FRAME
-		deliver()
-		runTimers()
-		for _, event in { "PostSimulation", "Heartbeat" } do
-			for _, world in worlds do
-				fire(world, event, FRAME)
-			end
-		end
-		runDeferred()
+		frame()
 	end
 	local unfinished = running()
 	if unfinished then
@@ -747,7 +810,8 @@ local function report()
 			groups[group] = (groups[group] or 0) + count
 		end
 		print(
-			`{world.name}: {world.count} assertions, received {world.packets} packets and {world.bytes} bytes`
+			`{world.name}: {world.count} assertions, received {world.packets} packets and {world.bytes} bytes, `
+				.. `sent unreliable packets up to {world.largest} bytes`
 		)
 	end
 	local names: { string } = {}
@@ -762,10 +826,16 @@ local function report()
 end
 
 local placePath, expectedPath, signaturePath = process.args[1], process.args[2], process.args[3]
-if not placePath or not expectedPath or not signaturePath then
-	print("usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt>")
+if
+	not placePath
+	or not expectedPath
+	or not signaturePath
+	or (process.args[4] and process.args[4] ~= "--race")
+then
+	print("usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race]")
 	process.exit(1)
 end
+racing = process.args[4] == "--race"
 
 local frames = play(fs.readFile(placePath))
 local total = judge(serde.decode("json", fs.readFile(expectedPath)))
