@@ -7,6 +7,7 @@
 		"noLib": true,
 		"moduleDetection": "force",
 		"strict": true,
+		"experimentalDecorators": true,
 		"target": "ESNext",
 		"noEmit": true,
 		"typeRoots": ["../../node_modules/@rbxts"],

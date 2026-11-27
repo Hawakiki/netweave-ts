@@ -46,6 +46,11 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 `unused` 다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
 `rbxtsc --rojo` 로 프로젝트 파일을 주므로 plugin 항목에도 `"rojo"` 로 같은 파일을 준다(transformer 는 `--rojo` 를 전달받지 못한다).
 
+핸들러 데코레이터(`@listen`, `@handle`, PLAN-M2)의 픽스처는 `bound`(데코레이터로 쓴 `decorated.ts` 와 손으로 쓴 `hand.ts` 의 Luau 가
+같아야 한다. 결합 수는 `tools/check-transformer.mjs` 의 `ATTACHED`), `unbound`(거부), `heard`(N3·H5 경고), `handlers`(재생하는 게임)다.
+데코레이터를 쓰는 빌드는 `rbxtscDecorated` 가 그 빌드의 옵션에만 `experimentalDecorators` 를 넣는다. 데코레이터의 타입 가드는
+`macros.d.ts` 에 있고, `tools/mutate-types.mjs` 의 `macros: true` 변이가 푼다.
+
 transformer 의 크기 계산(`src/sizes.ts`)은 원본 `codec/Ir.luau` 를 한 번 더 쓴 것이다. `transformer-sizes` 가 두 소비자와 `wire`
 의 재생이 남긴 `signature.txt` 와 채널마다 맞추므로, 원본을 올리거나 스키마 종류를 더하면 이 단계가 알려 준다. 새 모양은
 `tests/transformer/src/wire/shared/net.ts` 의 `shapes` 에 채널로 더한다.
@@ -89,7 +94,7 @@ node tools/vendor.mjs --verify                                  # 사본 = 원�
 
 ## Studio 확인
 
-`pwsh scripts/check.ps1 -Only studio` 가 두 place 를 만들고 루프백으로 먼저 돌린다.
+`pwsh scripts/check.ps1 -Only studio` 가 세 place 를 만들고 루프백으로 먼저 돌린다.
 
 M0(S2, S3), transformer 없이 빌드한 place:
 
@@ -104,3 +109,11 @@ import 하지 않는다:
 2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
 3. Server 창 Output 의 `[M1-S1] RESULT PASS: server 9 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed`
    한 줄이 나오면 통과다. `RESULT FAIL` 이면 그 아래 `[M1-S1] … FAILED` 줄이 이유다.
+
+M2(M2-S1), 받는 코드를 전부 `@listen`·`@handle` 메서드로 쓴 place(`tests/studio-handlers`). 서버는 두 클라이언트의 command 가
+도착해 기다릴 때까지 핸들러 클래스를 만들지 않는다:
+
+1. Studio 에서 `tests/studio-handlers/studio-handlers.rbxl` 을 연다.
+2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
+3. Server 창 Output 의 `[M2-S1] RESULT PASS: server 13 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed`
+   한 줄이 나오면 통과다. `RESULT FAIL` 이면 그 아래 `[M2-S1] … FAILED` 줄이 이유다.

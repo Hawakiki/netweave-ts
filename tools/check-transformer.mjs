@@ -1017,6 +1017,184 @@ async function watch() {
 	return "rbxtsc -w: a module that declares was added, and each script was warned of until it was saved and compiled with the new import";
 }
 
+// Handlers (PLAN-M2) --------------------------------------------------------------------------------
+
+/*
+	rbxtsc as `rbxtsc` above runs it, for a game that writes `@listen` and `@handle`: with the option
+	roblox-ts's decorators need, which no other build here has, or with `options` in its place.
+*/
+function rbxtscDecorated(fixture, name, withIt, extra = [], options = { experimentalDecorators: true }, source = path.join(fixtures, fixture)) {
+	const { folder, project, game } = buildFolder(name);
+	const config = optionsFor(source, game);
+	Object.assign(config.compilerOptions, options);
+	const tsconfig = tsconfigOf(name);
+	config.compilerOptions.plugins = withIt === false ? [] : pluginsFor(project, withIt === true ? {} : withIt);
+	fs.writeFileSync(tsconfig, JSON.stringify(config, null, "\t"));
+	try {
+		const args = [cli, "build", "-p", tsconfig, "--type", "game", "--rojo", project, "--includePath", path.join(folder, "include")];
+		return { ...run(process.execPath, [...args, ...extra]), game, project, folder };
+	} finally {
+		fs.rmSync(tsconfig, { force: true });
+	}
+}
+
+/* How many handlers decorated.ts of the `bound` fixture attaches on each side: a comparison of two files with none would pass too. */
+const ATTACHED = { server: 10, client: 3 };
+
+/*
+	(Criterion 2) Every way a method is attached, with a decorator (decorated.ts) and by hand (hand.ts):
+	the Luau of the two is the same line for line, which is what makes a decorator's output code a game
+	could have written (D-1). They attach to two namespaces of one table, since a channel has one
+	handler, so the one line that differs is the module each takes its namespace from.
+*/
+function bound() {
+	const withIt = rbxtscDecorated("bound", "bound", { unused: "off" }, ["--writeTransformedFiles"]);
+	expectSuccess(withIt, "bound");
+	for (const file of luauOf(withIt.game)) {
+		if (fs.readFileSync(file, "utf8").includes('"macros"')) fail(`${relative(file)} imports the stub of the macros`);
+	}
+	let lines = 0;
+	for (const [side, count] of Object.entries(ATTACHED)) {
+		const decorated = code(path.join(withIt.game, side, "decorated.luau"));
+		const hand = code(path.join(withIt.game, side, "hand.luau")).map(line => line.replace('"TS", "twin")', '"TS", "net")'));
+		const differ = [];
+		for (let index = 0; index < Math.max(decorated.length, hand.length); index++) {
+			if (decorated[index] !== hand[index]) differ.push(`  decorated: ${decorated[index] ?? "(nothing)"}\n  hand:      ${hand[index] ?? "(nothing)"}`);
+		}
+		if (differ.length > 0) fail(`${side}/decorated.luau is not ${side}/hand.luau:\n${differ.slice(0, 10).join("\n")}`);
+		const attached = decorated.filter(line => /:(listen|handle)\(function\(/.test(line)).length;
+		if (attached !== count) fail(`${side}/decorated.luau attaches ${attached} handlers, where its ${count} decorators have to be ${count} calls`);
+		const transformed = fs.readFileSync(path.join(withIt.game, side, "decorated.transformed.ts"), "utf8");
+		if (/@(listen|handle)\b/.test(transformed)) fail(`${side}/decorated.transformed.ts still has a decorator of netweave's:\n${transformed}`);
+		if (side === "server" && !transformed.includes('@tag("kept")')) fail("server/decorated.transformed.ts lost @tag, a decorator that is not netweave's");
+		lines += decorated.length;
+	}
+	return `${ATTACHED.server + ATTACHED.client} decorators, ${lines} lines of Luau the same as by hand; a decorator of the game's own left in place`;
+}
+
+const NEEDS_OPTION = '@listen and @handle of @rbxts/netweave/macros need "experimentalDecorators": true in compilerOptions of tsconfig.json';
+
+/*
+	(Criterion 4: H1 to H4) Each decorator the build cannot attach, once, on its line, and where
+	TypeScript refuses it first, TypeScript's diagnostic alone. Without the warnings of N3 and H5, which
+	this fixture would earn on every channel and every class.
+
+	(H0) Then the `bound` fixture without the option its decorators need. TypeScript says of every
+	decorator that it cannot resolve it, and nothing of the option; the build names it, once.
+*/
+function unbound() {
+	const withIt = rbxtscDecorated("unbound", "unbound", { unused: "off" });
+	expectFailure(withIt, "unbound");
+	const expected = expectedOf("unbound");
+	compare(diagnosticsOf(withIt.output), expected, withIt);
+
+	const plain = rbxtscDecorated("bound", "unbound-plain", { unused: "off" }, [], {});
+	expectFailure(plain, "bound");
+	const found = diagnosticsOf(plain.output);
+	const ours = found.filter(one => one.code === "netweave");
+	if (ours.length !== 1 || ours[0].category !== "error" || !ours[0].message.startsWith(NEEDS_OPTION)) {
+		fail(`without experimentalDecorators the build has to say once that the decorators need it, and it said\n${ours.map(one => one.message).join("\n") || "nothing"}\n${plain.output}`);
+	}
+	/* Its decorators and the game's own: TypeScript resolves none of them without the option. */
+	const theirs = found.filter(one => one.code === "1241" && one.file.endsWith("/decorated.ts")).length;
+	if (theirs < ATTACHED.server + ATTACHED.client) fail(`TypeScript refused ${theirs} decorators of the bound fixture, which has ${ATTACHED.server + ATTACHED.client} of netweave's\n${plain.output}`);
+	const own = expected.filter(one => one.code === "netweave").length;
+	return `${own} refusals of the build's and ${expected.length - own} of TypeScript's, each once where it is; without experimentalDecorators, one diagnostic that names it`;
+}
+
+/*
+	(Criterion 7, H5) A decorator is the `listen` or `handle` it stands for: the build goes through, and
+	warns of a channel only a decorator hears and nothing sends, of one a decorator hears on the side it
+	never arrives, and of a class whose handlers attach in a constructor nothing calls. It warns of no
+	channel for being heard by a decorator alone, and of no class that is static, constructed or handed
+	on. Then the same program with the setting that makes those errors, and the one that turns them off.
+*/
+function heard() {
+	const withIt = rbxtscDecorated("heard", "heard", true);
+	const expected = expectWarnings(withIt, "heard");
+
+	const factory = loadTransformer().default;
+	const call = callerIn("heard", "3.0.0");
+	const options = compilerOptions(path.join(fixtures, "heard"), withIt.game, { experimentalDecorators: true });
+	const program = ts.createProgram(sourcesOf("heard"), options);
+	const reported = setting => ts.transform([], [call(factory, program, { transform: "x", rojo: relative(withIt.project), unused: setting }, { ts })], options).diagnostics ?? [];
+	const asErrors = reported("error");
+	if (asErrors.length !== expected.length || asErrors.some(one => one.category !== ts.DiagnosticCategory.Error)) {
+		fail(`with "unused": "error", ${expected.length} errors are expected, and it reported\n${asErrors.map(one => `${ts.DiagnosticCategory[one.category]} ${textOf(one)}`).join("\n")}`);
+	}
+	const off = reported("off");
+	if (off.length > 0) fail(`with "unused": "off" it still reported\n${off.map(textOf).join("\n")}`);
+	const classes = expected.filter(one => one.words.includes("has handlers")).length;
+	return `${expected.length - classes} channels and ${classes} class warned of, each once; none for a channel a decorator hears and something sends; errors with "unused": "error", none with "off"`;
+}
+
+const handlers = path.join(out, "handlers");
+const handlersPlace = path.join(handlers, "handlers.rbxl");
+/* What each side of the `handlers` game asserts. */
+const HANDLERS_ASSERT = { server: 4, Alice: 3, Bob: 3 };
+
+/* The game of criterion 5, built with the transformer: in silence, every source compiled, and no decorator's import left. */
+function compileHandlers() {
+	const withIt = rbxtscDecorated("handlers", "handlers", true);
+	expectSuccess(withIt, "handlers");
+	const luau = luauOf(withIt.game);
+	if (luau.length !== sourcesOf("handlers").length) fail(`${sourcesOf("handlers").length} sources became ${luau.length} Luau files`);
+	for (const file of luau) {
+		if (fs.readFileSync(file, "utf8").includes('"macros"')) fail(`${relative(file)} imports the stub of the macros`);
+	}
+	return `${luau.length} Luau files, built with the transformer and without a warning`;
+}
+
+/*
+	(Criterion 5) When a handler attaches, in a played game. The game asserts it: a static method was
+	attached when its class was defined, commands that waited were handled inside `new` and after the
+	constructor's body, a second `new` is refused by the runtime, and on a client a class constructed
+	late is handed what was replicated before it.
+*/
+function playHandlers() {
+	const done = play(handlersPlace, HANDLERS_ASSERT, path.join(handlers, "signature.txt"));
+	if (done.status !== 0) fail(`the place did not play through\n${done.output}`);
+	return `${done.output.split(/\r?\n/).at(-1)}; static handlers attached at load, the others inside new, a second new refused`;
+}
+
+/* The line of a compiled module that first reads a name off the macros, and the name: where the stub stops it. */
+function firstMacroOf(file) {
+	const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+	for (const [index, text] of lines.entries()) {
+		const read = /^local \w+ = (?:_macros|TS\.import\(.*"macros"\))\.(\w+)$/.exec(text);
+		if (read) return { line: index + 1, name: read[1] };
+	}
+	return fail(`${relative(file)} reads nothing off the macros, so it does not need the transformer:\n${lines.join("\n")}`);
+}
+
+/*
+	(Criterion 6) The same game built without the transformer. It builds: the decorators are functions as
+	far as TypeScript knows. And it does not play: the server and each client stop where they import a
+	decorator, with the stub's error at that line, before any handler could have been thought attached.
+*/
+function playHandlersBare() {
+	const bare = rbxtscDecorated("handlers", "handlers-bare", false);
+	expectSuccess(bare, "handlers");
+	const target = path.join(bare.folder, "bare.rbxl");
+	place(bare.folder, target);
+	const done = play(target, HANDLERS_ASSERT, path.join(bare.folder, "signature.txt"));
+	if (done.status === 0) fail(`the handlers game, built without the transformer, played through\n${done.output}`);
+
+	const lines = done.output.split(/\r?\n/);
+	const problems = [];
+	const stops = [];
+	for (const [side, module, script] of [["server", "server/combat.luau", "ServerScriptService.TS.combat"], ["Alice", "client/hud.luau", "TS.hud"], ["Bob", "client/hud.luau", "TS.hud"]]) {
+		const { line, name } = firstMacroOf(path.join(bare.game, module));
+		const stub = `${script}:${line}: ${STUB.replace(/^schema /, `${name} `)}`;
+		const raised = lines.filter(text => text.startsWith(`FAILED ${side}: a thread raised: `));
+		if (raised.length !== 1 || !raised[0].endsWith(stub)) problems.push(`${side} has to raise once, at ${stub}\n  and raised ${raised.join("\n  ") || "nothing"}`);
+		stops.push(`${side} at ${script.split(".").at(-1)}:${line} (${name})`);
+	}
+	if (lines.some(text => text.startsWith("CHECK ok new:") || text.includes("CHECK ok handle:"))) problems.push("a check of a handler passed, so the game ran past the import");
+	if (problems.length > 0) fail(`${problems.join("\n")}\n${done.output}`);
+	return `built without it, the game does not play: ${stops.join(", ")} stopped with the stub's error`;
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "build", needs: [], makes: [built], work: build },
@@ -1049,6 +1227,13 @@ const STAGES = [
 	{ name: "race-bare", needs: [studioPlace], makes: [path.join(out, "race-bare")], work: playRaceBare },
 	{ name: "studio-macro-bare", needs: [installed], makes: [path.join(out, "studio-macro-bare")], work: playStudioMacroBare },
 	{ name: "watch", needs: [built, installed], makes: [path.join(out, "watch")], work: watch },
+	{ name: "handlers-bound", needs: [built, installed], makes: [path.join(out, "bound")], work: bound },
+	{ name: "handlers-unbound", needs: [built, installed], makes: [path.join(out, "unbound"), path.join(out, "unbound-plain")], work: unbound },
+	{ name: "handlers-heard", needs: [built, installed], makes: [path.join(out, "heard")], work: heard },
+	{ name: "handlers-compile", needs: [built, installed], makes: [handlers], work: compileHandlers },
+	{ name: "handlers-place", needs: [path.join(handlers, "game")], makes: [handlersPlace], work: () => place(handlers, handlersPlace) },
+	{ name: "handlers-play", needs: [handlersPlace], makes: [path.join(handlers, "signature.txt")], work: playHandlers },
+	{ name: "handlers-bare", needs: [installed], makes: [path.join(out, "handlers-bare")], work: playHandlersBare },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */

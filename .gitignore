@@ -16,3 +16,5 @@ node_modules/
 /tests/consumer-macro/out/
 /tests/studio-macro/include/
 /tests/studio-macro/out/
+/tests/studio-handlers/include/
+/tests/studio-handlers/out/

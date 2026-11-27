@@ -1,5 +1,5 @@
 /*
-	Loosens one guard of index.d.ts at a time and checks that the tests notice.
+	Loosens one guard of index.d.ts, or of macros.d.ts, at a time and checks that the tests notice.
 
 	    node tools/mutate-types.mjs
 
@@ -7,7 +7,7 @@
 	every guard is taken out in turn, and the cases named beside it have to go quiet: a rejection that
 	still comes from somewhere else, or an assertion that still holds, means the guard is not tested.
 
-	The loosened text exists in memory only. index.d.ts is never written. So the mutations share nothing,
+	The loosened text exists in memory only. Neither file is ever written. So the mutations share nothing,
 	and a few threads check them at the same time; the report is in the order they are listed.
 
 	`find` has to occur exactly once. When it does not, index.d.ts moved on and the mutation is stale:
@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { checkTypes, declaration } from "./check-types.mjs";
+import { checkTypes, declaration, macrosDeclaration } from "./check-types.mjs";
 
 /*
 	How many mutations are checked at a time. Past this each costs about as much as it saves, and
@@ -31,6 +31,8 @@ const THREADS = 4;
 */
 /* The schema guards are tested by these alone. */
 const MACROS = ["macros_reject.ts"];
+/* The decorators' guards are in macros.d.ts (`macros: true`), and these alone test them. */
+const HANDLERS = ["handlers_reject.ts", "handlers_ok.ts"];
 
 const MUTATIONS = [
 	// G1
@@ -412,20 +414,43 @@ const MUTATIONS = [
 		replace: "listen<R>(handler: (ctx: any, value: V) => R & Sync<R>): void;",
 		breaks: ["api_ok.ts"],
 	},
+	// The handler decorators (PLAN-M2 D-6)
+	{ name: "@listen: an async method", macros: true, find: "=> R & NotAsync<R> }) => void;", replace: "=> R }) => void;", quiet: ["D3"], only: HANDLERS },
+	{ name: "@listen: any view", macros: true, find: "export declare function listen<W>(view: W & Listens<W>)", replace: "export declare function listen<W>(view: W)", quiet: ["D4", "D5", "D12", "D14"], only: HANDLERS },
+	{ name: "@handle: any view", macros: true, find: "export declare function handle<W>(view: W & Handles<W>)", replace: "export declare function handle<W>(view: W)", quiet: ["D13"], only: HANDLERS },
+	{
+		name: "@listen: parameters unchecked",
+		macros: true,
+		find: "type Listened<W> = W extends { listen(handler: (...args: infer A) => unknown): void } ? A : any[];",
+		replace: "type Listened<W> = any[];",
+		quiet: ["D1", "D2", "D8", "D10", "D15"],
+		only: HANDLERS,
+	},
+	{ name: "@handle: the answer unchecked", macros: true, find: "? [args: A, returns: R] :", replace: "? [args: A, returns: any] :", quiet: ["D6", "D11"], only: HANDLERS },
+	{
+		name: "@listen: the descriptor is TypedPropertyDescriptor",
+		macros: true,
+		find: "descriptor: { value: (self: any, ...args: A) => R & NotAsync<R> }",
+		replace: "descriptor: TypedPropertyDescriptor<(...args: A) => R & NotAsync<R>>",
+		quiet: ["D3", "D8", "D10"],
+		only: HANDLERS,
+	},
 ];
 
 const isReject = file => file.name.endsWith("_reject.ts");
 const short = name => name.split("/").at(-1);
 
-/* One mutation of `text`, the declaration: what is wrong with how the tests took it, and what it turned red. */
-function loosen(text, { find, replace, quiet = [], breaks = [], only }) {
+/* One mutation of a declaration file: what is wrong with how the tests took it, and what it turned red. */
+function loosen(texts, { find, replace, quiet = [], breaks = [], only, macros = false }) {
 	const own = [];
+	const text = macros ? texts.macros : texts.text;
 	const found = text.split(find).length - 1;
 	if (found !== 1) {
-		own.push(`finds its text ${found} times in index.d.ts and needs exactly one; point it at the guard's present spelling`);
+		own.push(`finds its text ${found} times in ${macros ? "macros.d.ts" : "index.d.ts"} and needs exactly one; point it at the guard's present spelling`);
 		return { own, seen: "not run" };
 	}
-	const result = checkTypes({ declarationText: text.replace(find, () => replace), rejectsOnly: breaks.length === 0, only });
+	const loosened = text.replace(find, () => replace);
+	const result = checkTypes({ declarationText: macros ? texts.text : loosened, macrosText: macros ? loosened : undefined, rejectsOnly: breaks.length === 0, only });
 	for (const one of [...result.declarationProblems, ...result.problems]) own.push(`does not compile as a mutation: ${one}`);
 
 	const silent = result.files.flatMap(file => file.cases.filter(one => one.silent).map(one => one.name));
@@ -452,14 +477,14 @@ function loosen(text, { find, replace, quiet = [], breaks = [], only }) {
 	among threads: each takes the next one when it is done with its last. What is printed is in the
 	order of MUTATIONS whichever thread was first.
 */
-function loosenAll(text) {
+function loosenAll(texts) {
 	const threads = Math.min(THREADS, os.availableParallelism(), MUTATIONS.length);
 	const results = new Array(MUTATIONS.length);
 	let next = 0;
 	return new Promise((resolve, reject) => {
 		let busy = threads;
 		for (let count = 0; count < threads; count++) {
-			const worker = new Worker(new URL(import.meta.url), { workerData: { text } });
+			const worker = new Worker(new URL(import.meta.url), { workerData: texts });
 			const give = () => {
 				if (next < MUTATIONS.length) return worker.postMessage(next++);
 				busy -= 1;
@@ -480,6 +505,7 @@ function loosenAll(text) {
 async function main() {
 	const started = performance.now();
 	const text = fs.readFileSync(declaration, "utf8").replaceAll("\r\n", "\n");
+	const macros = fs.readFileSync(macrosDeclaration, "utf8").replaceAll("\r\n", "\n");
 	const problems = [];
 
 	const baseline = checkTypes({ declarationText: text });
@@ -496,7 +522,7 @@ async function main() {
 		}
 	}
 
-	const results = await loosenAll(text);
+	const results = await loosenAll({ text, macros });
 	const width = Math.max(...MUTATIONS.map(one => one.name.length));
 	MUTATIONS.forEach(({ name }, index) => {
 		const result = results[index] ?? { own: ["was not run"], seen: "not run" };
@@ -520,5 +546,5 @@ if (isMainThread) {
 		process.exit(1);
 	});
 } else {
-	parentPort.on("message", index => parentPort.postMessage({ index, result: loosen(workerData.text, MUTATIONS[index]) }));
+	parentPort.on("message", index => parentPort.postMessage({ index, result: loosen(workerData, MUTATIONS[index]) }));
 }

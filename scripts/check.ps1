@@ -119,6 +119,20 @@ try {
 	Add-Step "studio-macro-play" @("node", "tools/consumer.mjs", "studio-macro-play") "studio-macro-place"
 	Add-Step "studio-macro-race" @("node", "tools/consumer.mjs", "studio-macro-race") "studio-macro-place"
 	Add-Step "studio-macro-bare" @("node", "tools/check-transformer.mjs", "studio-macro-bare") "pack"
+	# Handlers written under @listen and @handle (PLAN-M2): the Luau they compile to against the same classes by
+	# hand, what the build refuses and warns of, a game that plays, and the same game without the transformer.
+	Add-Step "transformer-handlers-bound" @("node", "tools/check-transformer.mjs", "handlers-bound") @("transformer-build", "pack")
+	Add-Step "transformer-handlers-unbound" @("node", "tools/check-transformer.mjs", "handlers-unbound") @("transformer-build", "pack")
+	Add-Step "transformer-handlers-heard" @("node", "tools/check-transformer.mjs", "handlers-heard") @("transformer-build", "pack")
+	Add-Step "transformer-handlers-compile" @("node", "tools/check-transformer.mjs", "handlers-compile") @("transformer-build", "pack")
+	Add-Step "transformer-handlers-place" @("node", "tools/check-transformer.mjs", "handlers-place") "transformer-handlers-compile"
+	Add-Step "transformer-handlers-play" @("node", "tools/check-transformer.mjs", "handlers-play") "transformer-handlers-place"
+	Add-Step "transformer-handlers-bare" @("node", "tools/check-transformer.mjs", "handlers-bare") "pack"
+	# The place for the Studio check of PLAN-M2 (M2-S1), played here in both orders before Studio opens it.
+	Add-Step "studio-handlers-compile" @("node", "tools/consumer.mjs", "studio-handlers-compile") @("pack", "consumer-macro-pack")
+	Add-Step "studio-handlers-place" @("node", "tools/consumer.mjs", "studio-handlers-place") "studio-handlers-compile"
+	Add-Step "studio-handlers-play" @("node", "tools/consumer.mjs", "studio-handlers-play") "studio-handlers-place"
+	Add-Step "studio-handlers-race" @("node", "tools/consumer.mjs", "studio-handlers-race") "studio-handlers-place"
 	# The sizes the transformer works out against the ones the three played games printed (PLAN-M1 N2).
 	Add-Step "transformer-sizes" @("node", "tools/check-transformer.mjs", "sizes") @("transformer-wire-play", "consumer-play", "consumer-macro-play")
 	Add-Step "names" @("node", "tools/exports.mjs")
@@ -230,7 +244,7 @@ try {
 		Write-Host ("{0} of {1} steps failed in {2:0.0}s, {3}: {4}" -f $failed.Count, $steps.Count, $clock.Elapsed.TotalSeconds, $pace, ($failed -join ", ")) -ForegroundColor Red
 	}
 
-	Write-Host "not run: roblox_runtime, and the Studio checks (tests/studio/studio.rbxl and tests/studio-macro/studio-macro.rbxl in Studio)" -ForegroundColor DarkGray
+	Write-Host "not run: roblox_runtime, and the Studio checks (tests/studio/studio.rbxl, tests/studio-macro/studio-macro.rbxl and tests/studio-handlers/studio-handlers.rbxl in Studio)" -ForegroundColor DarkGray
 
 	exit $failed.Count
 } finally {

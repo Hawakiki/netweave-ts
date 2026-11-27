@@ -16,8 +16,11 @@ import type { Built } from "./static";
 export const MACROS_MODULE = "@rbxts/netweave/macros";
 const RUNTIME_MODULE = "@rbxts/netweave";
 
+/* The decorators among them, which handlers.ts compiles (PLAN-M2): what attaches a method to a channel. */
+export const DECORATORS: readonly string[] = ["listen", "handle"];
+
 /* The macros this version compiles. tools/check-transformer.mjs holds it against macros.d.ts both ways. */
-export const MACROS: readonly string[] = ["schema"];
+export const MACROS: readonly string[] = ["schema", ...DECORATORS];
 
 /* What one file becomes: the calls replaced, the macros imports removed, and the import the calls use. */
 export interface FilePlan {
@@ -32,6 +35,8 @@ export interface Compiled {
 	readonly plans: Map<string, FilePlan>;
 	/* What each compiled call stands for, for whatever reads the schema where the call is (static.ts). */
 	readonly built: Map<ts.Node, Built>;
+	/* The calls of the decorators, which are not compiled here. */
+	readonly decorators: MacroUse[];
 }
 
 function isMacrosModule(ts: Ts, specifier: ts.Expression | undefined): specifier is ts.StringLiteral {
@@ -59,16 +64,18 @@ function namesIn(ts: Ts, file: ts.SourceFile): Set<string> {
 	return found;
 }
 
-interface Call {
+export interface MacroUse {
 	readonly node: ts.CallExpression;
 	readonly macro: string;
 }
+type Call = MacroUse;
 
 export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.SourceFile[], originals: readonly ts.Diagnostic[]): Compiled {
 	const checker = program.getTypeChecker();
 	const diagnostics: ts.Diagnostic[] = [];
 	const plans = new Map<string, FilePlan>();
 	const built = new Map<ts.Node, Built>();
+	const decorators: MacroUse[] = [];
 
 	const modules = new Set<ts.SourceFile>();
 	for (const file of files) {
@@ -79,7 +86,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 			if (declaration !== undefined && ts.isSourceFile(declaration)) modules.add(declaration);
 		}
 	}
-	if (modules.size === 0) return { diagnostics, plans, built };
+	if (modules.size === 0) return { diagnostics, plans, built, decorators };
 
 	const target = (symbol: ts.Symbol | undefined): ts.Symbol | undefined =>
 		symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
@@ -89,7 +96,10 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		target(symbol)?.declarations?.some(one => ts.isSourceFile(one) && modules.has(one)) === true;
 
 	const notValue = `${MACROS_MODULE} is not a value; call its macros, as in schema<T>()`;
-	const notCalled = (name: string) => `${name} from ${MACROS_MODULE} is a macro, and a macro can only be called: ${name}<T>()`;
+	const notCalled = (name: string) =>
+		DECORATORS.includes(name)
+			? `${name} from ${MACROS_MODULE} is a decorator, and a decorator can only be written above a method: @${name}(view)`
+			: `${name} from ${MACROS_MODULE} is a macro, and a macro can only be called: ${name}<T>()`;
 	const unknownMacro = (name: string) => `${name} from ${MACROS_MODULE} is not a macro this version of ${NAME} compiles`;
 	const loads = (what: string) => `${what} would load the stub of ${MACROS_MODULE} at run time; import the macros where they are called`;
 
@@ -150,23 +160,30 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		};
 		visit(file);
 		if (calls.length === 0) continue;
+		/* A decorator is compiled where its class is (handlers.ts); what is left of it here is its import, to take out. */
+		const schemas = calls.filter(call => !DECORATORS.includes(call.macro));
+		decorators.push(...calls.filter(call => DECORATORS.includes(call.macro)));
 
-		const found = vocabularyFor();
-		if (typeof found === "string") {
-			for (const call of calls) diagnostics.push(nodeDiagnostic(call.node, `${NAME} cannot compile ${call.macro}: ${found}`));
-			continue;
-		}
-
-		const binding = bindingFor(ts, checker, file, calls);
 		const compiled = new Map<ts.Node, ts.Expression>();
-		for (const call of calls) {
-			const done = compileCall(ts, checker, found, binding.name, call);
-			if (typeof done === "string") {
-				if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done));
+		let added: ts.ImportDeclaration | undefined;
+		if (schemas.length > 0) {
+			const found = vocabularyFor();
+			if (typeof found === "string") {
+				for (const call of schemas) diagnostics.push(nodeDiagnostic(call.node, `${NAME} cannot compile ${call.macro}: ${found}`));
 				continue;
 			}
-			compiled.set(call.node, done.typed);
-			built.set(call.node, { expression: done.expression, binding: binding.name });
+
+			const binding = bindingFor(ts, checker, file, schemas);
+			added = binding.added;
+			for (const call of schemas) {
+				const done = compileCall(ts, checker, found, binding.name, call);
+				if (typeof done === "string") {
+					if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done));
+					continue;
+				}
+				compiled.set(call.node, done.typed);
+				built.set(call.node, { expression: done.expression, binding: binding.name });
+			}
 		}
 
 		const imports = new Set<ts.Node>();
@@ -175,9 +192,9 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 				imports.add(statement);
 			}
 		}
-		plans.set(file.fileName, { calls: compiled, imports, added: binding.added });
+		plans.set(file.fileName, { calls: compiled, imports, added });
 	}
-	return { diagnostics, plans, built };
+	return { diagnostics, plans, built, decorators };
 }
 
 /*
