@@ -1,0 +1,36 @@
+{
+	"name": "m3-bench",
+	"emitLegacyScripts": false,
+	"tree": {
+		"$className": "DataModel",
+
+		"ReplicatedStorage": {
+			"M3": {
+				"$className": "Folder",
+
+				"bench": {
+					"$className": "Folder",
+					"Measure": { "$path": "Measure.luau" },
+					"Schemas": { "$path": "Schemas.luau" },
+					"Specialized": { "$path": "Specialized.luau" }
+				},
+
+				"packages": {
+					"$className": "Folder",
+
+					"netweave": {
+						"$className": "Folder",
+						"src": { "$path": "../packages/netweave/src" }
+					}
+				}
+			}
+		},
+
+		"ServerScriptService": {
+			"M3": {
+				"$className": "Folder",
+				"Run": { "$path": "studio/Run.server.luau" }
+			}
+		}
+	}
+}
