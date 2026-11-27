@@ -12,7 +12,8 @@
 	  N3d  it is listened to, and nothing sends it
 
 	A use is `net.server.<key>.<method>(...)` or `net.client.<key>.<method>(...)` on the `const` that
-	holds a namespace, however it is imported. Whatever else is done with the namespace, a view or a
+	holds a namespace, however it is imported, or that view under `@listen` or `@handle`, which is the
+	`listen` or `handle` the decorator stands for (PLAN-M2). Whatever else is done with the namespace, a view or a
 	channel cannot be followed: passed on, stored, destructured, re-exported, indexed by a computed key.
 	Then every channel it could reach counts as used in every way, so that nothing is reported that
 	the program may in fact use.
@@ -33,7 +34,8 @@ interface Use {
 	readonly runs: ReadonlySet<Side>;
 }
 
-export function checkUnused(reader: Reader, model: Model, places: Places, severity: Severity): ts.Diagnostic[] {
+/* `decorated` is the views `@listen` and `@handle` are given (PLAN-M2): each is a `listen` or a `handle` where it is written. */
+export function checkUnused(reader: Reader, model: Model, places: Places, severity: Severity, decorated: ReadonlySet<ts.Node> = new Set()): ts.Diagnostic[] {
 	const ts = reader.ts;
 
 	/* The declarations whose every channel and every use can be found: held in a `const`, with a literal table. */
@@ -84,7 +86,7 @@ export function checkUnused(reader: Reader, model: Model, places: Places, severi
 				if (known === undefined) return;
 				const method = channel.parent;
 				const called = ts.isPropertyAccessExpression(method) && method.expression === channel && ts.isCallExpression(method.parent) && method.parent.expression === method;
-				const name = called ? method.name.text : "";
+				const name = called ? method.name.text : decorated.has(channel) ? "listen" : "";
 				if (!SENDS.has(name) && !RECEIVES.has(name)) {
 					untold.add(known);
 					return;

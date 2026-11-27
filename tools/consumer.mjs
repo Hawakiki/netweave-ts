@@ -18,6 +18,9 @@
 	                                          the same for tests/studio-macro, the place for the Studio check
 	                                          of PLAN-M1 (M1-S1), built with the transformer; -race plays it
 	                                          in the order that loses the race of PLAN-M0 S3
+	    node tools/consumer.mjs studio-handlers-compile, studio-handlers-place, studio-handlers-play, studio-handlers-race
+	                                          the same for tests/studio-handlers, the place for the Studio check
+	                                          of PLAN-M2 (M2-S1): handlers written under @listen and @handle
 
 	Each stage reads what an earlier one wrote, so each begins by deleting what it and every stage that
 	reads it write, and deletes it again when it fails. A stage whose input is missing says which stage makes it.
@@ -81,6 +84,18 @@ const studioMacroPlace = path.join(studioMacro, "studio-macro.rbxl");
 const studioMacroSignature = path.join(studioMacroOut, "signature.txt");
 const studioMacroRaced = path.join(studioMacroOut, "signature-race.txt");
 const studioMacroConfig = at("tsconfig.studio-macro.json");
+
+/*
+	The Studio check of PLAN-M2 (M2-S1): the game of tests/studio-macro with everything that receives
+	written as a method under `@listen` or `@handle`. Played here first, in both orders.
+*/
+const studioHandlers = at("tests", "studio-handlers");
+const studioHandlersOut = path.join(studioHandlers, "out");
+const studioHandlersInclude = path.join(studioHandlers, "include");
+const studioHandlersPlace = path.join(studioHandlers, "studio-handlers.rbxl");
+const studioHandlersSignature = path.join(studioHandlersOut, "signature.txt");
+const studioHandlersRaced = path.join(studioHandlersOut, "signature-race.txt");
+const studioHandlersConfig = at("tsconfig.studio-handlers.json");
 
 /*
 	Where the macro consumer may write types.* instead of a type, and why: a value that a type cannot
@@ -449,6 +464,32 @@ function playStudioMacro(signature, ...more) {
 	return `${output.split(/\r?\n/).at(-1)}; ${verdict[0].slice(verdict[0].indexOf("[M1-S1]"))}`;
 }
 
+// the place for M2-S1 ----------------------------------------------------------------------------
+
+/* Built as a game builds it: the transformer by its installed name, and the option its decorators need in the game's own tsconfig. */
+function compileStudioHandlers() {
+	const sources = listFiles(path.join(studioHandlers, "src")).filter(file => file.endsWith(".ts"));
+	const decorated = sources.filter(file => /^\s*@(listen|handle)\(/m.test(fs.readFileSync(file, "utf8")));
+	const called = sources.filter(file => /\.(listen|handle)\(/.test(fs.readFileSync(file, "utf8")));
+	if (decorated.length === 0) fail("tests/studio-handlers has no method under @listen or @handle");
+	if (called.length > 0) fail(`${relative(called[0])} calls listen or handle itself, and this game has to leave every one to a decorator`);
+	const lua = compileWithTransformer(studioHandlersConfig, studioHandlers, studioHandlersInclude, studioHandlersOut, sources);
+	return `${sources.length} sources, ${lua.length} Luau files, no import of the stub; ${decorated.length} files with decorators, and no listen or handle written by hand`;
+}
+
+function buildStudioHandlersPlace() {
+	run("rojo", ["build", path.join(studioHandlers, "default.project.json"), "--output", studioHandlersPlace]);
+	return `${relative(studioHandlersPlace)}, ${fs.statSync(studioHandlersPlace).size} bytes; open it in Studio for M2-S1`;
+}
+
+/* The loopback's verdict, and the one line that is the verdict in Studio, which the server has to have printed here too. */
+function playStudioHandlers(signature, ...more) {
+	const output = run("lune", ["run", "tools/place", relative(studioHandlersPlace), relative(path.join(studioHandlers, "expected.json")), relative(signature), ...more, "--log"]);
+	const verdict = output.split(/\r?\n/).filter(line => line.includes("[M2-S1] RESULT"));
+	if (verdict.length !== 1 || !verdict[0].includes("[M2-S1] RESULT PASS: ")) fail(`the server has to print one line that says [M2-S1] RESULT PASS, and printed ${verdict.length === 0 ? "none" : verdict.join(" | ")}\n${output}`);
+	return `${output.split(/\r?\n/).at(-1)}; ${verdict[0].slice(verdict[0].indexOf("[M2-S1]"))}`;
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "pack", needs: [], makes: [tarball, installed], work: pack },
@@ -470,6 +511,10 @@ const STAGES = [
 	{ name: "studio-macro-place", needs: [studioMacroOut, studioMacroInclude], makes: [studioMacroPlace], work: buildStudioMacroPlace },
 	{ name: "studio-macro-play", needs: [studioMacroPlace], makes: [studioMacroSignature], work: () => playStudioMacro(studioMacroSignature) },
 	{ name: "studio-macro-race", needs: [studioMacroPlace], makes: [studioMacroRaced], work: () => `${playStudioMacro(studioMacroRaced, "--race")}, in the order that loses the race` },
+	{ name: "studio-handlers-compile", needs: [installed, transformerInstalled], makes: [studioHandlersOut, studioHandlersInclude], work: compileStudioHandlers },
+	{ name: "studio-handlers-place", needs: [studioHandlersOut, studioHandlersInclude], makes: [studioHandlersPlace], work: buildStudioHandlersPlace },
+	{ name: "studio-handlers-play", needs: [studioHandlersPlace], makes: [studioHandlersSignature], work: () => playStudioHandlers(studioHandlersSignature) },
+	{ name: "studio-handlers-race", needs: [studioHandlersPlace], makes: [studioHandlersRaced], work: () => `${playStudioHandlers(studioHandlersRaced, "--race")}, in the order that loses the race` },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */

@@ -29,6 +29,8 @@ const configFile = path.join(folder, "tsconfig.json");
 const HIDES = /@ts-(ignore|expect-error|nocheck)/g;
 
 export const declaration = path.join(root, "packages", "netweave", "index.d.ts");
+/* The decorators' guards are in this one (PLAN-M2 D-6). */
+export const macrosDeclaration = path.join(root, "packages", "netweave", "macros.d.ts");
 
 const key = file => path.resolve(file).toLowerCase();
 const relative = file => path.relative(root, file).replaceAll("\\", "/");
@@ -37,12 +39,15 @@ const message = one => ts.flattenDiagnosticMessageText(one.messageText, " ").rep
 /* Parsed once and shared by every program of one process: @rbxts/types is most of the work. */
 const parsed = new Map();
 
-function createProgram(config, declarationText) {
+function createProgram(config, declarationText, macrosText) {
 	const host = ts.createCompilerHost(config.options, true);
 	host.getSourceFile = (file, options) => {
 		const id = key(file);
 		if (declarationText !== undefined && id === key(declaration)) {
 			return ts.createSourceFile(file, declarationText, options, true);
+		}
+		if (macrosText !== undefined && id === key(macrosDeclaration)) {
+			return ts.createSourceFile(file, macrosText, options, true);
 		}
 		if (!parsed.has(id)) {
 			const text = ts.sys.readFile(file);
@@ -158,11 +163,11 @@ function unusedNames(program, sources) {
 }
 
 /*
-	Runs the whole check. `declarationText` stands in for index.d.ts without touching the disk, and
-	`rejectsOnly` leaves out the `_ok` files, and `only` every file but those it names; all three are for
-	tools/mutate-types.mjs.
+	Runs the whole check. `declarationText` stands in for index.d.ts without touching the disk and
+	`macrosText` for macros.d.ts, `rejectsOnly` leaves out the `_ok` files, and `only` every file but
+	those it names; all four are for tools/mutate-types.mjs.
 */
-export function checkTypes({ declarationText, rejectsOnly = false, only } = {}) {
+export function checkTypes({ declarationText, macrosText, rejectsOnly = false, only } = {}) {
 	const problems = [];
 	const declarationProblems = [];
 	const files = [];
@@ -194,7 +199,7 @@ export function checkTypes({ declarationText, rejectsOnly = false, only } = {}) 
 	if (rejectsOnly) config.fileNames = config.fileNames.filter(file => file.endsWith("_reject.ts"));
 	if (only) config.fileNames = config.fileNames.filter(file => only.some(name => file.endsWith(`/${name}`)));
 
-	const program = createProgram(config, declarationText);
+	const program = createProgram(config, declarationText, macrosText);
 	for (const one of [...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics()]) {
 		problems.push(`compiler options: ${message(one)}`);
 	}

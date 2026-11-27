@@ -1,0 +1,21 @@
+{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"downlevelIteration": true,
+		"module": "commonjs",
+		"moduleResolution": "Node",
+		"noLib": true,
+		"resolveJsonModule": true,
+		"forceConsistentCasingInFileNames": true,
+		"moduleDetection": "force",
+		"strict": true,
+		"experimentalDecorators": true,
+		"target": "ESNext",
+		"typeRoots": ["node_modules/@rbxts"],
+		"rootDir": "tests/studio-handlers/src",
+		"outDir": "tests/studio-handlers/out",
+		"baseUrl": "tests/studio-handlers/src",
+		"plugins": [{ "transform": "rbxts-transformer-netweave", "rojo": "tests/studio-handlers/default.project.json" }]
+	},
+	"include": ["tests/studio-handlers/src"]
+}

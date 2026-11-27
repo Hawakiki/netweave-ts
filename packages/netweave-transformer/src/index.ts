@@ -6,7 +6,8 @@
 
 	It compiles the macros of @rbxts/netweave/macros into the `types.*` code they stand for (D-5,
 	macros.ts), and has every script that loads netweave import the modules that configure and declare
-	before anything else (D-4, N1, declarations.ts). It changes nothing else. It stops the build with a
+	before anything else (D-4, N1, declarations.ts). It writes the `listen` or `handle` call that a method
+	under `@listen` or `@handle` stands for into its class (PLAN-M2, handlers.ts). It changes nothing else. It stops the build with a
 	diagnostic instead wherever going on would compile something other than what was written:
 
 	  - TypeScript or roblox-ts is not exactly the version this was written against (D-8).
@@ -15,6 +16,7 @@
 	  - A namespace is declared where both sides cannot load it in time, or twice (X1 to X3).
 	  - A configuration cannot be made to run before the declarations (N1).
 	  - An unreliable channel can be larger than an unreliable packet may be (N2, limits.ts).
+	  - A method under `@listen` or `@handle` cannot be attached where the decorator says (H0 to H4, handlers.ts).
 
 	And it warns, without stopping, of a channel the program does not use from both ends (N3, unused.ts).
 
@@ -30,6 +32,7 @@
 import type * as ts from "typescript";
 import { register, track } from "./declarations";
 import { describe, isError, NAME, textDiagnostic, type Severity, type Ts } from "./diagnostics";
+import { bind, checkBindings, compileHandlers, type Bound, type HandlerPlan } from "./handlers";
 import { checkLimits, measure, type Measured } from "./limits";
 import { compileMacros, type FilePlan } from "./macros";
 import { pathOf, placesOf, projectOf } from "./places";
@@ -64,13 +67,15 @@ type Context = ts.TransformationContext & { addDiagnostic(diagnostic: ts.Diagnos
 interface Outcome {
 	readonly diagnostics: readonly ts.Diagnostic[];
 	readonly plans: ReadonlyMap<string, FilePlan>;
+	/* By file name: the classes that take the calls their decorators stood for. */
+	readonly handlers: ReadonlyMap<string, HandlerPlan>;
 	/* By file name: the modules a script imports before anything it wrote. */
 	readonly imports: ReadonlyMap<string, readonly string[]>;
 	/* Told of each file the build compiles. */
 	readonly compiled: ((file: ts.SourceFile) => void) | undefined;
 }
 
-const NOTHING: Pick<Outcome, "plans" | "imports" | "compiled"> = { plans: new Map(), imports: new Map(), compiled: undefined };
+const NOTHING: Pick<Outcome, "plans" | "handlers" | "imports" | "compiled"> = { plans: new Map(), handlers: new Map(), imports: new Map(), compiled: undefined };
 
 /* What `run` decides, applied: its diagnostics reported, and each file changed as its plan says. */
 function applying(ts: Ts | undefined, run: () => Outcome): Factory {
@@ -101,6 +106,8 @@ function applying(ts: Ts | undefined, run: () => Outcome): Factory {
 				};
 				result = ts.visitEachChild(file, visit, context);
 			}
+			const bound = outcome.handlers.get(file.fileName);
+			if (bound !== undefined) result = bind(ts, context, result, bound);
 			const first = outcome.imports.get(file.fileName);
 			if (first === undefined || first.length === 0) return result;
 			/* `import "../shared/net"`: for what loading the module does, above every statement of the script. */
@@ -247,6 +254,7 @@ function wholeOf(
 	built: ReadonlyMap<ts.Node, Built>,
 	caller: string | undefined,
 	settings: Settings,
+	bound: readonly Bound[],
 ): Whole {
 	const reader = new Reader(ts, program.getTypeChecker(), files);
 	const model = readProgram(reader, program, files);
@@ -261,7 +269,8 @@ function wholeOf(
 	const measured = measure(reader, model, new Schemas(reader, built));
 	const tracking = track(projectOf(program), model, registered.imports);
 	const diagnostics = [...registered.diagnostics, ...checkLimits(program, reader, measured, registered.configuring), ...tracking.diagnostics];
-	if (settings.unused !== "off") diagnostics.push(...checkUnused(reader, model, places, settings.unused));
+	diagnostics.push(...checkBindings(program, reader, model, bound, settings.unused));
+	if (settings.unused !== "off") diagnostics.push(...checkUnused(reader, model, places, settings.unused, new Set(bound.map(one => one.view))));
 	return { diagnostics, imports: registered.imports, compiled: tracking.compiled };
 }
 
@@ -340,8 +349,9 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 			const files = sourcesOf(program);
 			const settings = settingsOf(config);
 			const macros = compileMacros(ts, program, files, original);
-			const whole = wholeOf(ts, program, files, macros.built, caller, settings);
-			const own = [...settings.problems, ...macros.diagnostics, ...whole.diagnostics];
+			const handlers = compileHandlers(ts, program, files, macros.decorators, original);
+			const whole = wholeOf(ts, program, files, macros.built, caller, settings, handlers.bound);
+			const own = [...settings.problems, ...macros.diagnostics, ...handlers.diagnostics, ...whole.diagnostics];
 			/*
 				When this stops the build, roblox-ts shows nothing of its own, so the program's diagnostics
 				of every category go with it, and no file changes. When it does not, roblox-ts reports them
@@ -350,7 +360,7 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 			*/
 			const stops = own.some(isError) || original.some(one => one.category === ts.DiagnosticCategory.Error);
 			if (stops) return { diagnostics: [...original, ...own], ...NOTHING };
-			return { diagnostics: own, plans: macros.plans, imports: whole.imports, compiled: whole.compiled };
+			return { diagnostics: own, plans: macros.plans, handlers: handlers.plans, imports: whole.imports, compiled: whole.compiled };
 		});
 	} catch (error) {
 		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`)]);
