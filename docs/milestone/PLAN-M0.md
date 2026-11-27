@@ -1,6 +1,6 @@
 # PLAN-M0 — 기반: Luau 런타임 사본과 공개 타입
 
-**Status:** Studio 확인(S2, S3) 대기. 나머지는 끝났다(2026-11-26, §10). 결정은 §9.
+**Status:** 끝났다. S2, S3 는 2026-11-27 Studio 에서 통과(§10). 결정은 §9.
 **Depends on:** netweave `develop` `d9f6185` (M5)
 **Blocks:** M1 (transformer), M2 (데코레이터), M3 (직렬화 코드 생성, 선택)
 
@@ -242,6 +242,8 @@ validate 10, policy 9, protocol 9, vocabulary 8, outbound 6, send 6, intent 4, n
 | R4 | `Rejection.bytes`·`Tally.bytes` 는 문서로는 payload 크기인데 실제로는 채널 id 부터다 | 실측: `t.u8` 거부 3건이 6바이트 |
 | R5 | 원본의 타입과 허용 테스트(`api_ok.luau`)는 `nw.all` 이 설정할 수 있는 `Policy` 를 돌려준다고 하는데, 부르면 항상 오류다 | 소비자 단언. 여기서는 타입을 좁혔다(D-6) |
 
+R2~R5 는 netweave 이슈로 올렸다(2026-11-27, §9): R2 Hawakiki/netweave#5, R3 #6, R4 #7, R5 #8. R2 는 Studio 에서도 같다(§10).
+
 **음성 대조.** 바꾼 것마다 exit 1 을 확인하고 되돌렸다.
 
 | 무엇을 바꿨나 | 빨개진 단계 |
@@ -280,7 +282,7 @@ deferred 신호, 손실·재정렬·throttle, 클라이언트 streaming, 플레�
 ### Phase 5 — 마무리
 - [x] `README.md`: 설치, 검사, 사본 갱신, Studio 확인 절차만
 - [x] Studio 확인용 place `tests/studio/`(빌드는 `tools/consumer.mjs studio-*`, 산출물 `tests/studio/studio.rbxl`)
-- [ ] Studio 확인(§7 S2, S3)을 사용자가 실행. S1 은 Phase 1 에서 끝났어야 한다
+- [x] Studio 확인(§7 S2, S3)을 사용자가 실행(2026-11-27 통과, §10). S1 은 Phase 1 에서 끝났다
 - [x] **Result** 절 작성(§10). S2, S3 결과는 확인한 뒤 더한다
 
 Studio place: 클라이언트 2명이 각각 command → event, query, replicate(첫 값과 변경)를 왕복한다(S2). 클라이언트 스크립트는
@@ -344,10 +346,11 @@ Studio (사용자가 실행, 닫기 전 필수):
 | D-1 원본 결함을 어디서 고치나 | netweave-typescript 에서만(`patches/`). 원본은 그대로 | 2026-11-26 |
 | 패키지 이름 | 답 없음. `@rbxts/netweave` 로 진행하고 배포 전에 다시 묻는다(이름 사용 가능 여부는 조회하지 않았다) | — |
 | Studio 확인 전에 M1 을 시작하나 | 시작한다. M0 는 S2, S3 대기로 둔다 | 2026-11-26 |
+| 고치지 않은 원본 결함 | netweave 저장소 이슈로 올린다(R2~R5 → #5~#8, M1 의 R6~R8 → #2~#4) | 2026-11-27 |
 
 ## 10. Result
 
-2026-11-26 기준. S2, S3 는 Studio 를 쓸 수 있을 때 확인하고 여기에 더한다.
+2026-11-26 기준. S2, S3 는 2026-11-27 에 Studio 에서 확인했다.
 
 | 항목 | 결과 |
 |---|---|
@@ -360,7 +363,8 @@ Studio (사용자가 실행, 닫기 전 필수):
 | 이름 대조 | 공개 값과 뷰 메서드 전부 양방향 일치, 제외 26개 |
 | Studio place 루프백 | 단언 24개 |
 | 타입 검사 시간 | 500채널 0.77초, 2000채널 2.34초 |
-| Studio | S1 통과(정정 있음, Phase 1). S2, S3 대기 |
+| Studio | S1 통과(정정 있음, Phase 1). S2, S3 통과(2026-11-27, Test → Clients and Servers, 플레이어 2명): `RESULT PASS`, server 6·클라이언트 9·9 통과, 서명 `1768025014` 가 루프백과 같다 |
+| R2 의 엔진 동작 | 루프백과 같다: 두 클라이언트 모두 ServerStorage 의 Part 를 담은 `lost` 와 같은 배치의 뒤 패킷 `behind` 가 오지 않고, 클라이언트 Output 에 `studio.lost refused at parse: instance count runs past the sidecar` |
 
 원본과 다른 점: 런타임은 R1 패치 하나. 타입은 원본보다 강하다(D-6: 오타 키, 변성, 불투명 채널, async, `nw.all` 이
-`Configured`). 원본 쪽 결함 R2~R5 는 고치지 않았다(Phase 4 표). 남은 일: S2, S3, R2 의 엔진 동작, 패키지 이름.
+`Configured`). 원본 쪽 결함 R2~R5 는 고치지 않고 netweave 이슈로 올렸다(#5~#8). 남은 일: 런타임 패키지 이름(배포 전).

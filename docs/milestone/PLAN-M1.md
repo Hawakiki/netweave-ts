@@ -1,7 +1,7 @@
 # PLAN-M1 — transformer: 타입으로 쓰는 스키마, 선언 자동 등록, 빌드 진단
 
-**Status:** 진행 중(Phase 3 까지 끝남, Phase 4 남음). 결정은 §9.
-**Depends on:** M0(`index.d.ts`, 검사 묶음, 루프백). M0 의 S2, S3 는 Studio 대기 중이며 S3 결과는 D-4 의 근거를 더한다.
+**Status:** Studio 확인(M1-S1) 대기. 나머지는 끝났다(2026-11-27, §10). 결정은 §9.
+**Depends on:** M0(`index.d.ts`, 검사 묶음, 루프백). M0 의 S2, S3 는 2026-11-27 에 Studio 에서 통과했다 [M0 §10].
 **Blocks:** M2 (데코레이터는 이 transformer 위에 얹는다)
 
 근거 표기: **[스파이크]** = `reports/spike/transformer/`(2026-11-23), **[M0]** = `PLAN-M0.md`, **[Phase 1]** = §6 Phase 1 결과.
@@ -42,6 +42,8 @@ transformer 없이 빌드하면 다른 코드가 조용히 나오지 않고, 실
 | T5 | 매크로 소비자: M0 소비자의 스키마를 타입으로 다시 쓴 판 | `tests/consumer-macro/` |
 | T6 | 루프백의 S3 경쟁 재현(스크립트 순서, 먼저 도착한 패킷) | `tools/place.luau --race` |
 | T7 | 검사 묶음 단계 | `scripts/check.ps1` |
+| T8 | (Phase 4) Studio 확인 M1-S1 의 place | `tests/studio-macro/` |
+| T9 | (Phase 4) 빌드 시간과 시작 비용 측정 | `tools/build-time.mjs` |
 
 ## 4. Non-goals
 
@@ -512,9 +514,158 @@ transformer 를 거치는 기존 단계가 늘어난 것은 합쳐 4~5초다(`bu
 P 를 실제로 돌려 보기, incremental 지원((c): tsbuildinfo 옆 상태 파일, §9), `index.d.ts` 의 `unreliableBytes` JSDoc 을 R6 에 맞출지.
 
 ### Phase 4 — 마무리
-- [ ] 검사 묶음, 빌드 시간 기록(500·2000채널, transformer 유무)
+- [x] 검사 묶음 병렬화, 빌드 시간 기록(500·2000채널, transformer 유무), 자동 등록의 시작 비용
+- [x] `rbxtsc -w` 로 P 를 실제로 돌려 보기
+- [x] Studio 확인용 place `tests/studio-macro/`(빌드는 `tools/consumer.mjs studio-macro-*`, 산출물 `tests/studio-macro/studio-macro.rbxl`)
 - [ ] Studio 확인 M1-S1(사용자): 매크로로 쓴 place 가 왕복한다
-- [ ] Result
+- [x] Result(§10). M1-S1 결과는 확인한 뒤 더한다
+
+결과(2026-11-27). 만든 것: `scripts/check.ps1` 의 스케줄러, `tools/check-transformer.mjs` 의 `watch`·`studio-macro-bare` 단계와 빌드별
+tsconfig, `tools/mutate-types.mjs` 의 worker thread, `tools/consumer.mjs` 의 `studio-macro-*` 단계, `tools/place.luau` 의 `--log`·`--times`,
+`tools/build-time.mjs`, `tests/studio-macro/`, `tsconfig.studio-macro.json`.
+
+**검사 묶음 병렬화.** 단계는 필요한 단계(`Add-Step` 의 셋째 인자)가 모두 끝나면 시작하고, 동시에 도는 수는 `-Jobs`(기본: 논리
+프로세서 수)까지다. 의미는 직렬 때와 같다: 같은 단계, 필요한 단계가 실패하면 실행하지 않고 실패(문구도 같다), 종료 코드는 실패한
+단계 수, 출력은 선언 순서(앞 단계가 모두 끝나는 대로 찍는다). `-Serial` 은 같은 단계를 job 없이 한 번에 하나씩 돌린다.
+
+단계들이 나눠 쓰던 상태와 한 일:
+
+| 상태 | 쓰던 단계 | 한 일 |
+|---|---|---|
+| 루트의 `tsconfig.transformer.json`(빌드마다 썼다 지움) | rbxtsc 를 부르는 transformer 단계 11개의 빌드 17개 | 빌드마다 `tsconfig.transformer.<빌드>.json`. 빌드 이름은 그 단계만 만드는 폴더 이름이다 |
+| `tests/transformer/out/versions/roblox-ts-<버전>`(roblox-ts 인 척하는 호출자) | `versions` 가 만들고 지우는 폴더를 `unused`·`partial` 도 씀 | 부르는 단계의 폴더 아래에 만든다 |
+| 그대로 둔 것(확인만) | `node_modules/@rbxts/netweave`(`pack`), `node_modules/rbxts-transformer-netweave`(`consumer-macro-pack`), transformer `out`(`transformer-build`) | 쓰는 단계가 하나이고 읽는 단계는 모두 그 단계를 필요로 한다. `npm pack` 의 임시 폴더와 `vendor` 의 임시 폴더는 `mkdtemp`, `types-mutate` 는 파일을 쓰지 않는다. `studio.rbxl` 은 두 단계가 읽기만 한다 |
+
+정한 것과 이유:
+
+| 항목 | 정한 것 | 이유 |
+|---|---|---|
+| 실행 방법 | `Start-ThreadJob` 에 직렬과 같은 scriptblock(`& $exe @rest 2>&1`), 순서와 동시 수는 스크립트가 센다 | 명령을 찾는 방법, 출력을 합치는 방법, 없는 실행 파일의 처리가 직렬과 같다. `-Serial` 은 그 scriptblock 을 그 자리에서 부른다 |
+| "not run" 의 시점 | 필요한 단계가 **모두** 끝난 뒤에 판단 | 실패한 단계를 전부 이름하는 직렬의 문구와 같게. 하나가 실패한 즉시 정하면 병렬에서만 이름이 빠진다 |
+| `Add-Step` 검사 | 없는 단계나 뒤에 선언한 단계를 필요로 하면, 같은 이름이 둘이면 시작 전에 오류 | 병렬에서는 끝나지 않는 대기가 된다. 직렬에서는 오타가 조용히 무시되었다 |
+| 쓰는 곳의 가드 | `check-transformer.mjs` 의 `buildFolder`·`callerIn` 은 실행 중인 단계의 `makes` 아래가 아니면 실패 | 나눠 쓰는 상태가 다시 생기면 경쟁이 아니라 문장으로 실패한다 |
+| 기본 동시 수 | 논리 프로세서 수(이 기계 16) | 8·12·16·24 가 1초 안쪽으로 같다(아래). 전체 시간은 가장 긴 갈래가 정한다 |
+| `types-mutate` | 변이 82개를 worker thread 4개가 나눠 검사. 출력은 전과 줄 단위로 같다 | 병렬로 바꾸자 전체 시간이 이 한 단계(혼자 25초, 다른 단계와 함께 37초)에 묶였다. 변이마다 프로그램이 따로라 나눠 쓰는 것이 없다. thread 2·4·6·8 개에서 15.9·11.4·10.6·11.2초 |
+| 마지막 줄 | `all 69 steps green in 27.7s, up to 16 at a time`(직렬은 `one at a time`), 실패 때도 시간 | 어느 방식으로 돈 결과인지 로그에 남는다 |
+
+시간(같은 기계, 산출물은 transformer out·설치본 둘·시험과 소비자의 out/include·place·tarball):
+
+| 무엇 | 시간 |
+|---|---|
+| 변경 전, 63단계 직렬(이 세션에서 다시 잼. Phase 3 의 기록은 105~107초) | 116.3초 |
+| 병렬만(63단계, `types-mutate` 는 그대로): `-Jobs` 8·12·16·24 | 37.0·37.7·38.1·38.6초 |
+| 병렬 + `types-mutate` thread(63단계): `-Jobs` 8·12·16, 직렬 | 29.1·27.5·28.8초, 직렬 89.2초 |
+| **지금, 69단계 병렬**: 산출물을 지운 상태, 이어서 두 번. 마지막 확인 두 번 | 28.6초, 27.7초, 27.1초. 31.2초, 31.5초 |
+| **지금, 69단계 직렬**(`-Serial`): 산출물을 지운 상태, 이어서. 마지막 확인 | 105.6초, 110.4초. 109.8초 |
+
+병렬에서 단계마다 찍히는 시간은 경합 때문에 혼자 돌 때의 2~3배다(`consumer-compile` 3.3 → 8.8초). 줄어드는 것은 전체 시간이다.
+직렬과 병렬의 `-Show` 출력은 시간을 빼면 955줄이 모두 같다(`scratchpad/m1p4/same.mjs`).
+
+음성 대조(`scratchpad/m1p4/neg.mjs`. 각각 바꾸고 묶음 전체를 돌린 뒤 되돌림. 끝난 뒤 `git status -s` 동일, `vendor --verify` 통과):
+
+| 바꾼 것 | 결과 |
+|---|---|
+| transformer 소스에 타입 오류(앞선 통과의 산출물이 모두 디스크에 있는 상태) | 병렬·직렬 모두 exit 29: `transformer-build` 와 그것을 읽는 28단계. 28단계는 "not run, because … failed" 로, 낡은 산출물로 통과한 단계 없음 |
+| 서로 다른 갈래 둘을 동시에: `wire` 픽스처에 타입 오류, `tests/studio/expected.json` 의 단언 수 하나 틀림 | 병렬·직렬 모두 exit 6, 같은 단계: `transformer-wire-compile`·`-place`·`-play`·`transformer-sizes` 와 `studio-play`·`transformer-race-play` |
+| 빌드들이 다시 하나의 `tsconfig.transformer.json` 을 쓰게 | 병렬 exit 20(`transformer-load` 가 다른 픽스처 `macros` 의 파일로 오류를 내는 등 서로의 설정으로 빌드), 직렬 exit 0. 나눠 쓰던 상태가 실제였고 병렬이 그것을 통과시키지 않는다 |
+| `unused` 가 가짜 roblox-ts 를 다시 `versions` 폴더에 | exit 1: `transformer-unused` 가 "writes to …/versions/roblox-ts-3.0.0, which it does not make" |
+| tsconfig 를 나눠 쓰던 두 단계를 각각 깨뜨림(`refused`·`declared` 의 표시 하나씩 지움) | exit 2, 그 두 단계만. 함께 돈 나머지 빌드는 통과 |
+| `Add-Step` 이 없는 단계 `pak` 을 필요로 함 | 시작 전에 exit 1: "the step consumer-compile needs pak, which is declared after it or not at all" |
+| 주입을 끔 | exit 7: `load`, `watch`, `wire-play`, `race-play`, `studio-macro-play`, `studio-macro-race`, `sizes` |
+| configure 모듈을 선언 모듈 뒤에 넣음 | exit 4: `wire-play`, `studio-macro-play`, `studio-macro-race`, `sizes` |
+| P 의 추적을 끔 | exit 2: `partial`, `watch` |
+| stub 이 오류를 내지 않음 | exit 4: `absent-play`, `studio-macro-bare`, luau-lsp 둘 |
+| `tests/studio-macro` 의 서버 스크립트가 설정 모듈을 직접 import | exit 4: `studio-macro-compile`("imports shared/settings, which this game has to leave to the build")과 뒤 3단계 |
+| `tests/studio-macro` 의 `slot: nw.u8<0, 9>` 를 `<0, 10>` 으로 | exit 2: `studio-macro-play`, `studio-macro-race`(범위 밖 값이 전송됨) |
+| `mutate-types`(thread 로 나눈 뒤): 조용해지지 않는 사례를 적음 / 낡은 변이 / thread 하나가 죽음 | 각각 exit 1: `leaves A1 refused, so A1 does not test this guard` / `finds its text 0 times` / `died on purpose` |
+
+**빌드 시간**(`node tools/build-time.mjs`). 방법: 채널 10개마다 선언 모듈 하나(payload 는 9필드 struct), 그 채널을 듣는 서버 모듈과
+보내는 클라이언트 모듈, 서버 스크립트, 클라이언트 스크립트, netweave 만 import 하는 클라이언트 스크립트로 된 게임을 만든다. 같은 게임을
+`t.*` 판과 매크로 판으로 쓰고 네 가지로 빌드한다. 시간은 `rbxtsc build` 프로세스 전체의 벽시계 시간이다. 크기마다 네 빌드를 번갈아
+5번 돌려 중앙값(가장 빠른 것~가장 느린 것)을 적는다. 기계: Ryzen 7 5800X3D(16 thread), Node 24.19, 다른 작업 없음.
+
+| 채널 | 선언 모듈 | 소스 | transformer 없음 | 아무것도 안 하는 transformer | transformer | 매크로 + transformer |
+|---|---|---|---|---|---|---|
+| 500 | 51 | 156 | 3.00초 (2.86~3.03) | 3.46초 (3.44~3.50), +15% | 4.67초 (4.33~4.71), +56% | 4.74초 (4.36~4.77), +58% |
+| 2000 | 201 | 612 | 6.92초 (6.08~6.96) | 7.83초 (7.79~8.01), +13% | 11.86초 (10.37~11.87), +71% | 11.99초 (10.44~12.03), +73% |
+
+읽는 법: transformer 가 하나라도 있으면 roblox-ts 가 모든 파일을 다시 찍어 새 프로그램으로 검사하는 비용이 +13~15% 다(우리 것이
+아니어도 든다). 그 위에 우리 transformer 가 500채널에서 약 1.2초, 2000채널에서 약 4.0초를 쓴다. 매크로 자체(스키마 600개·2010개를
+타입에서 생성)는 0.1초 안쪽이다. 2000채널 빌드를 한 번 프로파일하면(`node --cpu-prof`) transformer 아래 3.93초 중 2.53초가 D-7 을 위해
+원래 프로그램을 검사하는 `programDiagnostics`, 0.84초가 Rojo 위치 해석(`placesOf`), 0.33초가 심볼 조회이고 N2·N3 은 0.1초 안쪽이다.
+즉 빌드는 타입 검사를 두 번 한다(원래 프로그램을 우리가, 다시 찍은 프로그램을 roblox-ts 가). 줄이는 것은 미룬 일이다(§10).
+
+**자동 등록의 시작 비용**(§8). 같은 게임을 루프백으로 재생하고 스크립트마다 처음 양보하기 전까지의 실제 시간을 잰다
+(`tools/place.luau --times`, 3번의 중앙값, ms). 그 시간이 스크립트의 import 가 드는 시간이다. 루프백은 이 기계의 lune 이지 엔진이
+아니므로 절대값이 아니라 크기와 누가 내는지를 본다.
+
+| 채널(선언 모듈) | 스크립트 | transformer 없음 | transformer | transformer, netweave 만 import 하는 스크립트가 먼저 |
+|---|---|---|---|---|
+| 500 (51) | 서버 main | 79.5 | 77.0 | 76.6 |
+| 500 (51) | 클라이언트 main | 264.6 | 261.8 | 220.4 |
+| 500 (51) | 클라이언트 a(netweave 만) | 0.1 | 0.8 | 43.0 |
+| 2000 (201) | 서버 main | 259.2 | 257.1 | 257.4 |
+| 2000 (201) | 클라이언트 main | 1061.8 | 1055.8 | 915.0 |
+| 2000 (201) | 클라이언트 a(netweave 만) | 0.1 | 3.4 | 151.9 |
+
+읽는 법: 선언 모듈 51개(채널 501개)를 불러오는 데 약 43ms, 201개(2001개)에 약 150ms 다. 자동 등록은 이 비용을 **더하지 않고 옮긴다**:
+쪽마다 합은 같고(클라이언트 265 대 263ms, 1062 대 1067ms), 먼저 도는 스크립트가 낸다. 이미 불러온 모듈을 다시 import 하는 스크립트는
+51개에 0.8ms, 201개에 3.4ms 를 낸다(require 캐시). 선언 모듈을 전혀 쓰지 않는 쪽이 있는 게임이라면 그쪽은 위의 43·150ms 를 새로
+내게 된다(선언은 어차피 양쪽 모두에 있어야 하므로 그런 게임은 없다). 클라이언트 main 의 나머지 시간은 자기 모듈과 첫 전송이다.
+
+**`rbxtsc -w` 실제 확인**(`transformer-watch`). `plain` 픽스처의 사본을 실제 `rbxtsc -w` 로 띄우고 파일을 하나씩 저장한다:
+(1) 어느 파일도 import 하지 않는 선언 모듈을 더함 → roblox-ts 는 그 파일만 컴파일하고, 두 스크립트 각각에 경고
+(`… (now also ../shared/extra), and this build does not compile it again …`), 두 스크립트의 Luau 는 그대로. (2) 서버 스크립트를 다시
+저장 → 그 스크립트는 새 import 와 함께 컴파일되고 경고는 클라이언트 스크립트 하나. (3) 클라이언트 스크립트 저장 → 경고 없음.
+Phase 3 이 factory 를 직접 불러 만든 순서와 **같은 결과**다: 예측("글자가 바뀐 파일과 그 import 자만 다시 컴파일")이 이 경우에 맞았고
+불필요한 경고도 없었다. 기다리는 것은 시간이 아니라 rbxtsc 의 `Found N errors. Watching for file changes.` 줄이고, 한 번의 저장이
+컴파일 두 번이 되는 경우를 위해 300ms 조용해진 뒤의 마지막 컴파일을 본다. 혼자 약 5초, 병렬 묶음 안에서 약 15초, 단독 8번과 묶음
+안 18번 모두 통과해 검사 묶음에 넣었다(주입·추적을 끈 음성 대조에서는 의도대로 실패).
+
+**M1-S1 place**(`tests/studio-macro`). M0 의 Studio 게임(command → event, query, replicate, 스크립트 셋)을 스키마는 전부 `schema<T>()` 로,
+설정 모듈(`settings.ts`)과 선언 모듈 하나(`extra.ts`)는 **어느 파일도 import 하지 않게** 쓴 것이다. `rbxts-transformer-netweave` 를
+설치한 이름으로 부르는 `tsconfig.studio-macro.json` 으로 빌드한다. 단언 45개(서버 9, 클라이언트 18·18):
+
+| 무엇 | 단언 |
+|---|---|
+| N1: 설정 모듈이 선언 모듈보다 먼저 로드됨, 첫 선언 시점에 `queueCapacity` 가 설정값 512(기본 256) | 양쪽 각 2 |
+| D-4: 아무도 import 하지 않는 namespace `extra` 가 양쪽 프로토콜에 있음. netweave 만 import 하는 스크립트(`a.client.ts`)가 모든 namespace 를 가짐 | 서버 1, 클라이언트 2 |
+| 매크로 스키마 왕복: 범위·경계 있는 문자열·이름 union, optional(빠진 것과 서버가 채운 것), `Vector3`·목록·`Player`, 태그 union, `Map`, query, replicate(첫 값·변경) | 서버 1(두 command 가 타입대로 도착), 클라이언트 10 |
+| 타입이 준 범위 밖 값(`slot: 10`)은 보내지지 않음(`send` 가 raise) | 클라이언트 1 |
+| S3: 모든 스크립트가 돎, 서버와 같은 프로토콜 hash, 거부 없음 | 서버 1, 클라이언트 3 |
+| 플레이어 2명 접속, 두 클라이언트의 보고 도착, 클라이언트마다 "모든 검사 통과" | 서버 4 |
+
+루프백: 보통 순서(`studio-macro-play`)와 지는 순서(`studio-macro-race`, `--race`) 모두 통과하고, 서버가
+`[M1-S1] RESULT PASS: server 9 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed` 한 줄을 찍는다(단계가 그
+줄이 정확히 하나인지 본다). 같은 소스를 transformer 없이 빌드하면(`studio-macro-bare`) 서버·Alice·Bob 이 각각
+`ReplicatedStorage.TS.net:4`(macros import 줄)에서 stub 오류로 멈추고, netweave 만 import 하는 스크립트는 namespace 를 찾지 못하며,
+판정 줄은 나오지 않는다. Studio 에서 할 일은 README 의 Studio 절에 있다.
+
+정한 것과 이유(M1-S1, 측정):
+
+| 항목 | 정한 것 | 이유 |
+|---|---|---|
+| place 의 소스 | `tests/studio` 와 따로(`check.ts`·`seen.ts` 는 사본) | 단언이 다르다(N1·D-4·매크로). `rootDirs` 로 겹치면 Rojo 배치와 exclude 를 맞추는 일이 생긴다 |
+| 설정값 | `queueCapacity: 512`(올림) | 실제 서버의 동작을 바꾸지 않고 읽어 낼 수 있는 값. 낮추면(`wire` 의 7) 엔진의 타이밍에 따라 패킷이 버려질 수 있다 |
+| `extra` namespace | 이름 없이 선언(`nw.namespace("extra", …)` 를 변수에 두지 않음) | 아무도 쓸 수 없는 채널이라 N3 이 경고한다. 추적하지 않는 꼴로 써서 빌드 출력이 비어 있게 하고, 단계가 "rbxtsc 가 아무것도 찍지 않음"을 본다 |
+| 범위 밖 값 | `pcall` 로 `send` 의 오류를 확인 | 실측: 범위 밖 값의 `send` 는 거부 기록이 아니라 raise 다(`[netweave] 10 is outside the declared range 0..9`) |
+| transformer 없는 빌드 | `check-transformer.mjs` 의 한 단계가 빌드·place·재생을 모두 | `tests/studio-macro/studio-macro.rbxl`(사용자가 열 것)은 건드리지 않는다 |
+| `tools/place.luau` | `--log`(통과해도 게임이 찍은 줄을 보임), `--times`(스크립트마다 첫 양보까지의 실제 시간). 옵션은 순서 없이 여럿 | 판정 줄을 루프백에서 확인하려면 통과한 재생의 출력이 필요했다. 게임이 읽는 시계는 실행기의 것이라 시작 비용은 실행기가 재야 한다 |
+| 측정 도구의 자리 | `tools/build-time.mjs`(검사 묶음 밖) | 원본을 올리거나 transformer 를 고친 뒤 다시 잴 수 있게. 시간으로 통과·실패를 정하지 않는다 |
+| 아무것도 안 하는 transformer | 측정에 넣음 | roblox-ts 가 transformer 가 있을 때 하는 일(다시 찍고 다시 검사)과 우리 몫을 가른다 |
+
+발견한 원본 결함·문서 모순: 없음(R6~R8 은 Phase 3, 이슈 번호는 §10).
+
+남은 불확실성:
+
+- 병렬 실행은 기계가 바쁠 때 시간에 기대는 시험을 흔들 수 있다. 원본의 `serdes_runtime` 에 실제 시계를 쓰는 단언이 하나 있다(거부 비용이
+  정상 패킷의 20배 + 0.05초 미만). 이 세션의 병렬 실행 34번에서는 실패하지 않았다. 흔들리면 `-Serial` 로 가린다.
+- `Start-ThreadJob` 은 PowerShell 7 에 들어 있는 모듈이다(7.7.0 에서 확인). 중단(Ctrl+C)하면 돌던 단계의 프로세스를 멈추지만, 그
+  프로세스가 띄운 손자 프로세스는 잠시 남을 수 있다.
+- `transformer-watch` 는 실제 파일 감시(chokidar)에 기댄다. 기다림이 출력 줄 기준이라 느린 기계에서는 느려질 뿐이지만, 감시가 변경을
+  놓치는 환경(네트워크 드라이브 등)에서는 90초 뒤 실패한다.
+- 빌드 시간과 시작 비용은 이 기계의 값이다. 시작 비용은 lune 의 값이고 엔진에서는 재지 않았다.
+- M1-S1 은 루프백까지만 확인했다. 실제 엔진의 스크립트 시작 순서와 deferred 신호는 Studio 가 본다.
 
 ## 7. Acceptance criteria
 
@@ -559,3 +710,55 @@ P 를 실제로 돌려 보기, incremental 지원((c): tsbuildinfo 옆 상태 �
 | N3 안 쓰는 채널 | 경고. `"unused": "off" \| "warn" \| "error"`(기본 warn). N3a~N3c 에 더해 **N3d(듣기만 하고 보내는 곳 없음)도 넣는다**. 보내는 호출이 코드에 없는 경우(store 가 보내는 `replicate`)는 보낸 것으로 치고 그 경우를 시험한다. 따라갈 수 없는 사용은 쓰임으로 | 2026-11-27 |
 | 부분 컴파일 | (a) `incremental` 은 빌드 오류, watch 는 다시 컴파일되지 않을 스크립트를 경고. (c) tsbuildinfo 옆 상태 파일로 incremental 을 지원하는 것은 **뒤로 미룬 일** | 2026-11-27 |
 | 소비자의 일부러 어긴 규칙 | `tests/consumer-macro` 의 `net.ts` 에서만 transformer 가 읽지 못하는 꼴로 쓴다. 이의 없음 | 2026-11-27 |
+| 고치지 않은 원본 결함 | netweave 저장소 이슈로 올린다: R6 → Hawakiki/netweave#2, R7 → #3, R8 → #4 (M0 의 R2~R5 는 #5~#8) | 2026-11-27 |
+| 검사 묶음 병렬화 | 한다. 범위와 의미는 그대로, 직렬 옵션은 남긴다 | 2026-11-27 |
+
+## 10. Result
+
+2026-11-27 기준. M1-S1 은 Studio 에서 확인한 뒤 여기에 더한다.
+
+| 항목 | 결과 |
+|---|---|
+| 검사 | `pwsh scripts/check.ps1` 69단계. 병렬(기본) 27~32초(산출물을 지운 상태에서 28.6초, 이어서 27.7초·27.1초), 직렬(`-Serial`) 105.6초·110.4초. 두 방식의 출력은 시간을 빼면 같다. M1 시작 때 34단계 30.7초(직렬), 병렬화 전 63단계 116초 |
+| transformer | `rbxts-transformer-netweave`(TypeScript 5.5.3, roblox-ts 3.0.0 고정), 의존성 없음. 설정 키 `rojo`, `unused` |
+| 타입 테스트 | 거부 192건(M0 의 153 + 매크로 39), 허용 파일 진단 0. 가드 변이 82종 모두 알아챔(M0 50종) |
+| 매크로 | D-5 대응표 25행. 생성 Luau 97줄이 손으로 쓴 것과 같음. 매크로 소비자: 단언 260개(M0 소비자와 같음), 서명 29,426바이트·채널 42개·hash 1159572635 가 `hand.luau` 와 바이트 단위로 같음 |
+| 빌드 진단 시험 | X4 14건, X1~X3·N1 13건, N2 6건(진단 없음 8건), N3 경고 7건(진단 없음 16채널), 설정·버전 15가지, 부분 컴파일 6단계, 원래 진단 6건(매크로 인자 안 2건) |
+| 재생 | `wire` 단언 25개(설정·선언이 먼저 로드, 한도와 같은 200바이트 패킷), 경쟁 재현 24개(transformer 있으면 통과, 없으면 두 클라이언트가 봉인 뒤 선언으로 실패), transformer 없는 빌드는 세 쪽 모두 첫 import 줄에서 stub 오류 |
+| 크기 대조 | 빌드의 계산 = 런타임 `nw.signature()`: 세 게임 114채널, layout 145개, id 포함 |
+| `rbxtsc -w` | 실제 watch 세션에서 P 의 경고가 예측대로(둘 → 하나 → 없음). 검사 묶음의 `transformer-watch` |
+| 음성 대조 | Phase 1 13건, Phase 2 10건, Phase 3 26행(31가지), Phase 4 13행(15가지). 모두 해당 단계가 실패하고 되돌린 뒤 `git status` 동일 |
+| 빌드 시간 | 500채널: transformer 없이 3.00초 → 4.67초(+56%), 매크로까지 4.74초. 2000채널: 6.92초 → 11.86초(+71%), 매크로까지 11.99초. 아무것도 안 하는 transformer 만으로 +13~15%(roblox-ts 의 몫). 5회 중앙값, 가장 빠른 것과 느린 것의 차는 0.1~1.6초 |
+| 자동 등록의 시작 비용 | 선언 모듈 51개(채널 501개) 약 43ms, 201개(2001개) 약 150ms(lune 루프백). 더하지 않고 먼저 도는 스크립트로 옮긴다. 이미 불러온 모듈의 재 import 는 스크립트당 0.8ms·3.4ms |
+| Studio place 루프백 | M1-S1 `tests/studio-macro`: 단언 45개(서버 9, 클라이언트 18·18), 보통 순서와 지는 순서 모두 `[M1-S1] RESULT PASS`. transformer 없이 빌드하면 실패 |
+| Studio | **M1-S1 사용자 확인 대기**: `tests/studio-macro/studio-macro.rbxl`, 절차는 README. M0 의 S2·S3 는 2026-11-27 통과 [M0 §10] |
+
+기준(§7)별 증거:
+
+| # | 증거 |
+|---|---|
+| 1 | 69단계 exit 0. 병렬과 직렬, 산출물을 지운 상태와 이어서 두 번째 실행 모두 |
+| 2 | `consumer-macro-signature`: 29,426바이트가 `hand.luau` 와 같음. `consumer-macro-play`: server 157·Alice 65·Bob 38 = M0 소비자의 260 |
+| 3 | 허용: D-5 25행 각각 [타입] `macros_ok.ts` 와 [빌드] `transformer-generated`. 거부: [타입] `macros_reject.ts` 39건, [빌드] `transformer-refused` 13건(+ [타입] 1건) |
+| 4 | `transformer-refused`(X4), `-declared`(X1~X3, N1), `-limits`(N2), `-unused`(N3 경고): 표시한 줄마다 정확히 한 번, 표시 없는 줄의 진단은 실패 |
+| 5 | `transformer-originals` 의 `argerror`: `schema<{ a: NoSuchType }>()` TS2304, `schema<nw.u8<0, "nine">>()` TS2344 가 transformer 를 켠 빌드에서 원래 줄에 한 번씩 |
+| 6 | `transformer-absent-play`: server·Alice·Bob 이 `ReplicatedStorage.TS.schemas:3` 에서 D-3 의 문구로 멈춤. `studio-macro-bare` 도 같다 |
+| 7 | `transformer-race-play` 통과(24 단언), `transformer-race-bare` 실패("declared after the protocol was sealed"). `transformer-load`: netweave 를 불러오지 않는 스크립트와 모든 모듈이 바이트 동일. `studio-macro-race` 통과 |
+| 8 | `transformer-versions`: TypeScript 5.5.4·roblox-ts 3.0.1 등에서 필요한 버전을 말하는 진단. 실제 rbxtsc 가 멈추는 것은 Phase 1 음성 대조 |
+| 9 | `transformer-sizes`: 소비자 42채널·매크로 소비자 42채널·`wire` 30채널의 `framing/fixedSize/maxSize/instances` 와 id 가 모두 같음 |
+
+원본 쪽 결함(고치지 않음, 런타임 변경 없음): R6 `limits.unreliableBytes` 의 문서는 payload, 실제는 패킷 전체 → Hawakiki/netweave#2.
+R7 `t.map`/`t.set` 에 길이를 선언할 수 없어 상한이 늘 65535 항목 → #3. R8 counted 채널의 길이 varint 가 2바이트라 선언되는 큰 값이
+보낼 때 raise → #4. `index.d.ts` 의 `unreliableBytes` JSDoc 은 원본 문구(payload)를 따르고 있고, #2 의 결론에 맞춰 고친다.
+
+미룬 일:
+
+- **incremental 지원 (c)**: tsbuildinfo 옆 상태 파일로 부분 컴파일에서도 주입을 맞추기(§9). 지금은 `incremental` 이 빌드 오류, watch 는 경고다.
+- **빌드 시간 줄이기**: transformer 가 D-7 을 위해 원래 프로그램을 한 번 더 검사한다(2000채널에서 3.9초 중 2.5초). 줄일 방법은 찾지
+  않았다. 예: roblox-ts 가 다시 찍은 프로그램에서 낸 진단의 위치를 원래 줄로 옮길 수 있으면, 원래 프로그램은 우리 오류가 있을 때만
+  검사하면 된다. Rojo 위치 해석 0.8초도 있다.
+- 편집기 안의 transformer 진단(language service plugin), flamework 등 다른 transformer 와 함께 쓰기(§4).
+- TypeScript·roblox-ts 버전 올리기(D-8), npm publish 와 런타임 패키지 이름.
+- N2·N3 의 남은 불확실성(§6 Phase 3): 함수 안의 `nw.configure` 가 올린 한도, 래퍼 함수를 거친 사용, node_modules 패키지 안의 선언.
+- Studio 에서 `tests/transformer/out/race/race.rbxl`(M0 게임을 transformer 로 지은 것)을 따로 여는 일은 하지 않는다: M1-S1 place 가 같은
+  스크립트 구성(netweave 만 import 하는 스크립트)을 transformer 로 지어 실제 엔진에서 본다.

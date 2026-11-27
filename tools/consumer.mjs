@@ -14,6 +14,10 @@
 	    node tools/consumer.mjs macro-compile, macro-place, macro-play, macro-signature
 	                                          the same game with its schemas written as types (PLAN-M1 T5),
 	                                          against the same assertions and tests/consumer/hand.luau
+	    node tools/consumer.mjs studio-macro-compile, studio-macro-place, studio-macro-play, studio-macro-race
+	                                          the same for tests/studio-macro, the place for the Studio check
+	                                          of PLAN-M1 (M1-S1), built with the transformer; -race plays it
+	                                          in the order that loses the race of PLAN-M0 S3
 
 	Each stage reads what an earlier one wrote, so each begins by deleting what it and every stage that
 	reads it write, and deletes it again when it fails. A stage whose input is missing says which stage makes it.
@@ -65,6 +69,18 @@ const transformer = at("packages", "netweave-transformer");
 const transformerBuilt = path.join(transformer, "out");
 const transformerTarball = path.join(macro, "transformer.tgz");
 const transformerInstalled = at("node_modules", "rbxts-transformer-netweave");
+
+/*
+	The Studio check of PLAN-M1 (M1-S1): a game written with the macros, whose settings and one of whose
+	declarations no file imports, built as a game builds it. Played here first, in both orders.
+*/
+const studioMacro = at("tests", "studio-macro");
+const studioMacroOut = path.join(studioMacro, "out");
+const studioMacroInclude = path.join(studioMacro, "include");
+const studioMacroPlace = path.join(studioMacro, "studio-macro.rbxl");
+const studioMacroSignature = path.join(studioMacroOut, "signature.txt");
+const studioMacroRaced = path.join(studioMacroOut, "signature-race.txt");
+const studioMacroConfig = at("tsconfig.studio-macro.json");
 
 /*
 	Where the macro consumer may write types.* instead of a type, and why: a value that a type cannot
@@ -368,18 +384,24 @@ function checkMacroProject() {
 	if (excluded.join() !== replaced.join()) fail(`tsconfig.consumer-macro.json leaves out ${excluded.join(", ")}, and the replaced files are ${replaced.join(", ")}`);
 }
 
-function compileMacro() {
-	checkMacroProject();
+/* rbxtsc over a game whose tsconfig names the transformer: every source compiled, in silence, and no macro left. */
+function compileWithTransformer(config, game, includePath, folder, sources) {
 	const cli = at("node_modules", "roblox-ts", "out", "CLI", "cli.js");
-	const output = run(process.execPath, [cli, "build", "-p", macroConfig, "--type", "game", "--rojo", path.join(macro, "default.project.json"), "--includePath", macroInclude]);
+	const output = run(process.execPath, [cli, "build", "-p", config, "--type", "game", "--rojo", path.join(game, "default.project.json"), "--includePath", includePath]);
 	/* roblox-ts builds without a transformer it cannot load and only warns, which would test nothing. */
 	if (output !== "") fail(`rbxtsc printed\n${output}`);
-	const sources = macroSources();
-	const lua = listFiles(macroOut).filter(file => /\.luau?$/.test(file));
-	if (lua.length !== sources.length) fail(`${sources.length} sources became ${lua.length} Luau files`);
+	const lua = listFiles(folder).filter(file => /\.luau?$/.test(file));
+	if (sources.length === 0 || lua.length !== sources.length) fail(`${sources.length} sources became ${lua.length} Luau files`);
 	for (const file of lua) {
 		if (fs.readFileSync(file, "utf8").includes('"macros"')) fail(`${relative(file)} imports the stub of the macros, so the transformer did not run`);
 	}
+	return lua;
+}
+
+function compileMacro() {
+	checkMacroProject();
+	const sources = macroSources();
+	const lua = compileWithTransformer(macroConfig, macro, macroInclude, macroOut, sources);
 	const replaced = listFiles(macroSource).filter(file => file.endsWith(".ts")).length;
 	return `${sources.length} sources (${replaced} of them tests/consumer-macro's), ${lua.length} Luau files, no import of the stub`;
 }
@@ -396,6 +418,35 @@ function playMacro() {
 
 function compareMacroSignature() {
 	return run("lune", ["run", "tests/consumer/hand", relative(macroSignature)]);
+}
+
+// the place for M1-S1 ----------------------------------------------------------------------------
+
+/* The modules of tests/studio-macro that no file of it may import: loading them is the build's to do (PLAN-M1 D-4, N1). */
+const LEFT_TO_THE_BUILD = ["settings", "extra"];
+
+function compileStudioMacro() {
+	const sources = listFiles(path.join(studioMacro, "src")).filter(file => file.endsWith(".ts"));
+	for (const name of LEFT_TO_THE_BUILD) {
+		if (!sources.some(file => relative(file).endsWith(`/shared/${name}.ts`))) fail(`tests/studio-macro has no shared/${name}.ts`);
+		const importer = sources.find(file => new RegExp(`from "shared/${name}"|import "shared/${name}"`).test(fs.readFileSync(file, "utf8")));
+		if (importer) fail(`${relative(importer)} imports shared/${name}, which this game has to leave to the build`);
+	}
+	const lua = compileWithTransformer(studioMacroConfig, studioMacro, studioMacroInclude, studioMacroOut, sources);
+	return `${sources.length} sources, ${lua.length} Luau files, no import of the stub; no file imports shared/${LEFT_TO_THE_BUILD.join(" or shared/")}`;
+}
+
+function buildStudioMacroPlace() {
+	run("rojo", ["build", path.join(studioMacro, "default.project.json"), "--output", studioMacroPlace]);
+	return `${relative(studioMacroPlace)}, ${fs.statSync(studioMacroPlace).size} bytes; open it in Studio for M1-S1`;
+}
+
+/* The loopback's verdict, and the one line that is the verdict in Studio, which the server has to have printed here too. */
+function playStudioMacro(signature, ...more) {
+	const output = run("lune", ["run", "tools/place", relative(studioMacroPlace), relative(path.join(studioMacro, "expected.json")), relative(signature), ...more, "--log"]);
+	const verdict = output.split(/\r?\n/).filter(line => line.includes("[M1-S1] RESULT"));
+	if (verdict.length !== 1 || !verdict[0].includes("[M1-S1] RESULT PASS: ")) fail(`the server has to print one line that says [M1-S1] RESULT PASS, and printed ${verdict.length === 0 ? "none" : verdict.join(" | ")}\n${output}`);
+	return `${output.split(/\r?\n/).at(-1)}; ${verdict[0].slice(verdict[0].indexOf("[M1-S1]"))}`;
 }
 
 /* In order. `needs` is what has to be there, `makes` what it writes. */
@@ -415,6 +466,10 @@ const STAGES = [
 	{ name: "macro-place", needs: [macroOut, macroInclude], makes: [macroPlace], work: buildMacroPlace },
 	{ name: "macro-play", needs: [macroPlace], makes: [macroSignature], work: playMacro },
 	{ name: "macro-signature", needs: [macroSignature], makes: [], work: compareMacroSignature },
+	{ name: "studio-macro-compile", needs: [installed, transformerInstalled], makes: [studioMacroOut, studioMacroInclude], work: compileStudioMacro },
+	{ name: "studio-macro-place", needs: [studioMacroOut, studioMacroInclude], makes: [studioMacroPlace], work: buildStudioMacroPlace },
+	{ name: "studio-macro-play", needs: [studioMacroPlace], makes: [studioMacroSignature], work: () => playStudioMacro(studioMacroSignature) },
+	{ name: "studio-macro-race", needs: [studioMacroPlace], makes: [studioMacroRaced], work: () => `${playStudioMacro(studioMacroRaced, "--race")}, in the order that loses the race` },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */

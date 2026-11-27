@@ -11,6 +11,8 @@ node_modules/
 *.tgz
 /packages/netweave-transformer/out/
 /tests/transformer/out/
-/tsconfig.transformer.json
+/tsconfig.transformer.*.json
 /tests/consumer-macro/include/
 /tests/consumer-macro/out/
+/tests/studio-macro/include/
+/tests/studio-macro/out/

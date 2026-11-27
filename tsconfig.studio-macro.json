@@ -1,0 +1,20 @@
+{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"downlevelIteration": true,
+		"module": "commonjs",
+		"moduleResolution": "Node",
+		"noLib": true,
+		"resolveJsonModule": true,
+		"forceConsistentCasingInFileNames": true,
+		"moduleDetection": "force",
+		"strict": true,
+		"target": "ESNext",
+		"typeRoots": ["node_modules/@rbxts"],
+		"rootDir": "tests/studio-macro/src",
+		"outDir": "tests/studio-macro/out",
+		"baseUrl": "tests/studio-macro/src",
+		"plugins": [{ "transform": "rbxts-transformer-netweave", "rojo": "tests/studio-macro/default.project.json" }]
+	},
+	"include": ["tests/studio-macro/src"]
+}

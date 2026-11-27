@@ -23,10 +23,17 @@ luau-lsp 검사에는 Roblox 전역 타입 `globalTypes.d.luau` 가 필요하다
 pwsh scripts/check.ps1               # 전부
 pwsh scripts/check.ps1 -Only studio  # 이름에 studio 가 들어간 단계와 그 앞 단계
 pwsh scripts/check.ps1 -Show         # 통과한 단계의 출력도
+pwsh scripts/check.ps1 -Serial       # 한 번에 한 단계씩, 선언 순서로(단계 하나를 따로 볼 때)
+pwsh scripts/check.ps1 -Jobs 4       # 동시에 최대 4단계(기본: 논리 프로세서 수)
 ```
 
 종료 코드는 실패한 단계 수다. 앞 단계가 실패하면 그 산출물을 읽는 단계는 실행하지 않고 실패한다. 단계별 명령은
 `tools/*.mjs` 머리 주석에 있다.
+
+단계는 동시에 돌고, 순서를 정하는 것은 `Add-Step` 의 세 번째 인자(읽는 산출물을 만드는 단계)뿐이다. 출력은 선언 순서로
+나온다. 단계를 더할 때는 읽는 것을 모두 적고, 다른 단계와 같은 경로에 쓰지 않는다. `tools/check-transformer.mjs` 의 빌드는
+각자 `tests/transformer/out/<빌드>` 와 루트의 `tsconfig.transformer.<빌드>.json`(gitignore)을 쓰고, 자기 단계의 `makes` 밖에
+쓰면 실패한다.
 
 transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 루트의 tsc 로 `out/` 에 빌드한다. 따로 빌드할
 때는 `node tools/check-transformer.mjs build`. 시험 픽스처는 `tests/transformer/src/`, 기대 진단은 해당 줄 끝의
@@ -46,7 +53,13 @@ transformer 의 크기 계산(`src/sizes.ts`)은 원본 `codec/Ir.luau` 를 한 
 ```sh
 pwsh scripts/check.ps1 -Only transformer-race   # S3 경쟁 재현(T6): transformer 있으면 통과, 없으면 실패
 lune run tools/place <place.rbxl> <expected.json> <signature.txt> --race   # 지는 순서로 재생
+lune run tools/place <place.rbxl> <expected.json> <signature.txt> --log    # 통과해도 게임이 찍은 줄을 보임
+pwsh scripts/check.ps1 -Only transformer-watch  # 실제 rbxtsc -w: 선언 모듈을 더하고 경고를 확인
+node tools/build-time.mjs                       # 빌드 시간 기록(500·2000 채널, 검사 묶음 밖, 약 5분)
 ```
+
+`tools/build-time.mjs` 는 `pack` 과 `transformer-build` 의 산출물이 있어야 하고, 게임을 `tests/transformer/out/perf` 에 만든다.
+측정값은 `docs/milestone/PLAN-M1.md` §6 Phase 4 와 §10 에 적는다.
 
 ```sh
 pwsh scripts/check.ps1 -Only transformer      # transformer 빌드와 시험(pack 포함)
@@ -76,8 +89,18 @@ node tools/vendor.mjs --verify                                  # 사본 = 원�
 
 ## Studio 확인
 
-`pwsh scripts/check.ps1 -Only studio` 가 `tests/studio/studio.rbxl` 을 만들고 루프백으로 먼저 돌린다.
+`pwsh scripts/check.ps1 -Only studio` 가 두 place 를 만들고 루프백으로 먼저 돌린다.
+
+M0(S2, S3), transformer 없이 빌드한 place:
 
 1. Studio 에서 `tests/studio/studio.rbxl` 을 연다.
 2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
 3. Server 창 Output 의 `[STUDIO]` 줄을 확인한다. 마지막 줄이 `RESULT PASS` 면 통과다.
+
+M1(M1-S1), 스키마를 매크로로 쓰고 transformer 로 빌드한 place(`tests/studio-macro`). 설정 모듈과 선언 모듈 하나는 어느 파일도
+import 하지 않는다:
+
+1. Studio 에서 `tests/studio-macro/studio-macro.rbxl` 을 연다.
+2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
+3. Server 창 Output 의 `[M1-S1] RESULT PASS: server 9 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed`
+   한 줄이 나오면 통과다. `RESULT FAIL` 이면 그 아래 `[M1-S1] … FAILED` 줄이 이유다.

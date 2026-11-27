@@ -7,13 +7,22 @@
 	every guard is taken out in turn, and the cases named beside it have to go quiet: a rejection that
 	still comes from somewhere else, or an assertion that still holds, means the guard is not tested.
 
-	The loosened text exists in memory only. index.d.ts is never written.
+	The loosened text exists in memory only. index.d.ts is never written. So the mutations share nothing,
+	and a few threads check them at the same time; the report is in the order they are listed.
 
 	`find` has to occur exactly once. When it does not, index.d.ts moved on and the mutation is stale:
 	point it at the guard's new spelling rather than deleting it.
 */
 import fs from "node:fs";
+import os from "node:os";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { checkTypes, declaration } from "./check-types.mjs";
+
+/*
+	How many mutations are checked at a time. Past this each costs about as much as it saves, and
+	scripts/check.ps1 runs this beside every other step.
+*/
+const THREADS = 4;
 
 /*
 	`quiet`: cases of `_reject` files that must stop being refused. `breaks`: `_ok` files that must stop compiling.
@@ -405,63 +414,111 @@ const MUTATIONS = [
 	},
 ];
 
-const started = performance.now();
-const text = fs.readFileSync(declaration, "utf8").replaceAll("\r\n", "\n");
 const isReject = file => file.name.endsWith("_reject.ts");
 const short = name => name.split("/").at(-1);
-const problems = [];
 
-const baseline = checkTypes({ declarationText: text });
-const broken = [...baseline.problems, ...baseline.declarationProblems, ...baseline.files.flatMap(file => file.problems)];
-if (broken.length > 0) {
-	console.error(`mutate-types: the tests do not pass as they are, so a mutation would prove nothing; run tools/check-types.mjs (${broken[0]})`);
-	process.exit(1);
-}
-const named = baseline.files.flatMap(file => file.cases.map(one => one.name));
-for (const name of named) {
-	if (name === undefined || named.indexOf(name) !== named.lastIndexOf(name)) {
-		console.error(`mutate-types: rejection case ${name ?? "without a name"} has to be named exactly once, by a "// A12. " comment`);
-		process.exit(1);
-	}
-}
-
-const width = Math.max(...MUTATIONS.map(one => one.name.length));
-for (const { name, find, replace, quiet = [], breaks = [], only } of MUTATIONS) {
+/* One mutation of `text`, the declaration: what is wrong with how the tests took it, and what it turned red. */
+function loosen(text, { find, replace, quiet = [], breaks = [], only }) {
 	const own = [];
-	let seen = "not run";
 	const found = text.split(find).length - 1;
 	if (found !== 1) {
 		own.push(`finds its text ${found} times in index.d.ts and needs exactly one; point it at the guard's present spelling`);
-	} else {
-		const result = checkTypes({ declarationText: text.replace(find, () => replace), rejectsOnly: breaks.length === 0, only });
-		for (const one of [...result.declarationProblems, ...result.problems]) own.push(`does not compile as a mutation: ${one}`);
-
-		const silent = result.files.flatMap(file => file.cases.filter(one => one.silent).map(one => one.name));
-		for (const one of quiet) {
-			if (!silent.includes(one)) own.push(`leaves ${one} refused, so ${one} does not test this guard`);
-		}
-		for (const one of breaks) {
-			const file = result.files.find(file => short(file.name) === one);
-			if (!file || file.problems.length === 0) own.push(`leaves ${one} green, so nothing in it sees the collapse`);
-		}
-		seen = result.files
-			.filter(file => file.problems.length > 0)
-			.map(file => {
-				const lost = file.cases.filter(one => !one.met);
-				return isReject(file) ? `${short(file.name)} ${lost.length} (${lost.map(one => one.name).join(" ")})` : `${short(file.name)} ${file.problems.length}`;
-			})
-			.join(", ");
-		if (seen === "") own.push("turns nothing red; no test notices that this guard is gone");
+		return { own, seen: "not run" };
 	}
-	console.log(`${own.length === 0 ? "OK  " : "FAIL"}  ${name.padEnd(width)}  ${seen || "all green"}`);
-	for (const one of own) problems.push(`${name}: ${one}`);
+	const result = checkTypes({ declarationText: text.replace(find, () => replace), rejectsOnly: breaks.length === 0, only });
+	for (const one of [...result.declarationProblems, ...result.problems]) own.push(`does not compile as a mutation: ${one}`);
+
+	const silent = result.files.flatMap(file => file.cases.filter(one => one.silent).map(one => one.name));
+	for (const one of quiet) {
+		if (!silent.includes(one)) own.push(`leaves ${one} refused, so ${one} does not test this guard`);
+	}
+	for (const one of breaks) {
+		const file = result.files.find(file => short(file.name) === one);
+		if (!file || file.problems.length === 0) own.push(`leaves ${one} green, so nothing in it sees the collapse`);
+	}
+	const seen = result.files
+		.filter(file => file.problems.length > 0)
+		.map(file => {
+			const lost = file.cases.filter(one => !one.met);
+			return isReject(file) ? `${short(file.name)} ${lost.length} (${lost.map(one => one.name).join(" ")})` : `${short(file.name)} ${file.problems.length}`;
+		})
+		.join(", ");
+	if (seen === "") own.push("turns nothing red; no test notices that this guard is gone");
+	return { own, seen };
 }
 
-const seconds = ((performance.now() - started) / 1000).toFixed(1);
-for (const one of problems) console.log(`      ${one}`);
-console.log(
-	problems.length === 0
-		? `mutate-types: ${MUTATIONS.length} guards loosened one at a time, every one noticed, ${seconds}s`
-		: `mutate-types: ${problems.length} problems in ${MUTATIONS.length} mutations, ${seconds}s`,
-);
-process.exit(problems.length === 0 ? 0 : 1);
+/*
+	Every mutation is a program of its own and reads nothing another writes, so they are shared out
+	among threads: each takes the next one when it is done with its last. What is printed is in the
+	order of MUTATIONS whichever thread was first.
+*/
+function loosenAll(text) {
+	const threads = Math.min(THREADS, os.availableParallelism(), MUTATIONS.length);
+	const results = new Array(MUTATIONS.length);
+	let next = 0;
+	return new Promise((resolve, reject) => {
+		let busy = threads;
+		for (let count = 0; count < threads; count++) {
+			const worker = new Worker(new URL(import.meta.url), { workerData: { text } });
+			const give = () => {
+				if (next < MUTATIONS.length) return worker.postMessage(next++);
+				busy -= 1;
+				worker.terminate();
+				if (busy === 0) resolve(results);
+			};
+			worker.on("message", ({ index, result }) => {
+				results[index] = result;
+				give();
+			});
+			/* A thread that dies takes its mutation with it, and a mutation that was not judged is not a pass. */
+			worker.on("error", reject);
+			give();
+		}
+	});
+}
+
+async function main() {
+	const started = performance.now();
+	const text = fs.readFileSync(declaration, "utf8").replaceAll("\r\n", "\n");
+	const problems = [];
+
+	const baseline = checkTypes({ declarationText: text });
+	const broken = [...baseline.problems, ...baseline.declarationProblems, ...baseline.files.flatMap(file => file.problems)];
+	if (broken.length > 0) {
+		console.error(`mutate-types: the tests do not pass as they are, so a mutation would prove nothing; run tools/check-types.mjs (${broken[0]})`);
+		process.exit(1);
+	}
+	const named = baseline.files.flatMap(file => file.cases.map(one => one.name));
+	for (const name of named) {
+		if (name === undefined || named.indexOf(name) !== named.lastIndexOf(name)) {
+			console.error(`mutate-types: rejection case ${name ?? "without a name"} has to be named exactly once, by a "// A12. " comment`);
+			process.exit(1);
+		}
+	}
+
+	const results = await loosenAll(text);
+	const width = Math.max(...MUTATIONS.map(one => one.name.length));
+	MUTATIONS.forEach(({ name }, index) => {
+		const result = results[index] ?? { own: ["was not run"], seen: "not run" };
+		console.log(`${result.own.length === 0 ? "OK  " : "FAIL"}  ${name.padEnd(width)}  ${result.seen || "all green"}`);
+		for (const one of result.own) problems.push(`${name}: ${one}`);
+	});
+
+	const seconds = ((performance.now() - started) / 1000).toFixed(1);
+	for (const one of problems) console.log(`      ${one}`);
+	console.log(
+		problems.length === 0
+			? `mutate-types: ${MUTATIONS.length} guards loosened one at a time, every one noticed, ${seconds}s`
+			: `mutate-types: ${problems.length} problems in ${MUTATIONS.length} mutations, ${seconds}s`,
+	);
+	process.exit(problems.length === 0 ? 0 : 1);
+}
+
+if (isMainThread) {
+	main().catch(error => {
+		console.error(`mutate-types: ${error.stack}`);
+		process.exit(1);
+	});
+} else {
+	parentPort.on("message", index => parentPort.postMessage({ index, result: loosen(workerData.text, MUTATIONS[index]) }));
+}

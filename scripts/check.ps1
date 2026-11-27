@@ -6,11 +6,20 @@
 	    pwsh scripts/check.ps1              everything
 	    pwsh scripts/check.ps1 -Only fuzz   only steps whose name contains "fuzz"
 	    pwsh scripts/check.ps1 -Show        print every step's full output, not only failures
+	    pwsh scripts/check.ps1 -Serial      one step at a time, in the order they are declared
+	    pwsh scripts/check.ps1 -Jobs 4      at most four steps at a time (default: one per processor)
 
 	Every step runs even after one fails, so one run reports the whole picture; the exit code is the
 	number of failed steps. The exception is a step that reads what a failed one was to write: it fails
 	without running, so it cannot pass over what an older run left. The same steps run when -Only names
 	one that needs them. The shape is netweave's own scripts/check.ps1.
+
+	Steps run at the same time, and what orders them is what they declare to need, nothing else. So a
+	step that reads what another writes has to say so, and two steps must not write the same file: a
+	build has its own folder and its own tsconfig (tools/check-transformer.mjs). A step starts once
+	everything it needs is over, and the results are printed in the order the steps are declared, each
+	as soon as every step before it is over. -Serial is the same steps, the same rules and the same
+	output with nothing running beside a step, for when one of them has to be watched alone.
 
 	The vendored copy is netweave plus packages/netweave/patches, and the vendor step proves it. Only the
 	new solver analyses it, through what requires it, because under the old one it cannot pass (PLAN-M0
@@ -19,7 +28,10 @@
 [CmdletBinding()]
 param(
 	[string] $Only = "",
-	[switch] $Show
+	[switch] $Show,
+	[switch] $Serial,
+	[ValidateRange(1, 256)]
+	[int] $Jobs = [Environment]::ProcessorCount
 )
 
 $ErrorActionPreference = "Continue"
@@ -29,8 +41,14 @@ Push-Location $root
 try {
 	$steps = [System.Collections.Generic.List[object]]::new()
 
-	# $needs: the steps whose output this one reads. It does not run when one of them failed.
+	# $needs: the steps whose output this one reads. It starts when they are over, and does not run
+	# when one of them failed. They are all it waits for, so one it reads and does not name is a race.
 	function Add-Step([string] $name, [string[]] $command, [string[]] $needs = @()) {
+		$known = @($steps | ForEach-Object { $_.Name })
+		if ($known -contains $name) { throw "the step $name is declared twice" }
+		# A name that is no step would never be over. One at a time, it was only never failed.
+		$unknown = @($needs | Where-Object { $known -notcontains $_ })
+		if ($unknown.Count -gt 0) { throw "the step $name needs $($unknown -join " and "), which is declared after it or not at all" }
 		$steps.Add([pscustomobject]@{ Name = $name; Command = $command; Needs = $needs })
 	}
 
@@ -73,6 +91,7 @@ try {
 	Add-Step "transformer-limits" @("node", "tools/check-transformer.mjs", "limits") @("transformer-build", "pack")
 	Add-Step "transformer-unused" @("node", "tools/check-transformer.mjs", "unused") @("transformer-build", "pack")
 	Add-Step "transformer-partial" @("node", "tools/check-transformer.mjs", "partial") @("transformer-build", "pack")
+	Add-Step "transformer-watch" @("node", "tools/check-transformer.mjs", "watch") @("transformer-build", "pack")
 	Add-Step "transformer-macros" @("node", "tools/check-transformer.mjs", "macros") @("transformer-build", "pack")
 	Add-Step "transformer-absent-compile" @("node", "tools/check-transformer.mjs", "absent-compile") "pack"
 	Add-Step "transformer-absent-place" @("node", "tools/check-transformer.mjs", "absent-place") "transformer-absent-compile"
@@ -93,6 +112,13 @@ try {
 	Add-Step "consumer-macro-place" @("node", "tools/consumer.mjs", "macro-place") "consumer-macro-compile"
 	Add-Step "consumer-macro-play" @("node", "tools/consumer.mjs", "macro-play") "consumer-macro-place"
 	Add-Step "consumer-macro-signature" @("node", "tools/consumer.mjs", "macro-signature") "consumer-macro-play"
+	# The place for the Studio check of PLAN-M1 (M1-S1), played here in both orders before Studio opens it,
+	# and the same sources built without the transformer, which have to fail.
+	Add-Step "studio-macro-compile" @("node", "tools/consumer.mjs", "studio-macro-compile") @("pack", "consumer-macro-pack")
+	Add-Step "studio-macro-place" @("node", "tools/consumer.mjs", "studio-macro-place") "studio-macro-compile"
+	Add-Step "studio-macro-play" @("node", "tools/consumer.mjs", "studio-macro-play") "studio-macro-place"
+	Add-Step "studio-macro-race" @("node", "tools/consumer.mjs", "studio-macro-race") "studio-macro-place"
+	Add-Step "studio-macro-bare" @("node", "tools/check-transformer.mjs", "studio-macro-bare") "pack"
 	# The sizes the transformer works out against the ones the three played games printed (PLAN-M1 N2).
 	Add-Step "transformer-sizes" @("node", "tools/check-transformer.mjs", "sizes") @("transformer-wire-play", "consumer-play", "consumer-macro-play")
 	Add-Step "names" @("node", "tools/exports.mjs")
@@ -114,55 +140,101 @@ try {
 		$steps = @($steps | Where-Object { $wanted -contains $_.Name })
 	}
 
-	$failed = [System.Collections.Generic.List[string]]::new()
-	$width = ($steps | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
-	$clock = [System.Diagnostics.Stopwatch]::StartNew()
-
-	foreach ($step in $steps) {
-		$started = $clock.Elapsed
-		$exe, $rest = $step.Command
+	# One step, wherever it runs: what it printed, its exit code, and how long it took.
+	$work = {
+		param([string] $root, [string[]] $command)
+		Set-Location -LiteralPath $root
+		$clock = [System.Diagnostics.Stopwatch]::StartNew()
+		$exe, $rest = $command
 		# One argument comes back as a bare string, and splatting a string passes its characters.
 		$rest = @($rest)
 		# A missing executable is a terminating error under `pwsh -File`, and $LASTEXITCODE would keep
 		# the previous step's value. Start from a sentinel so "did not run" cannot read as "passed".
 		$global:LASTEXITCODE = -1
-		$blocked = @($step.Needs | Where-Object { $failed -contains $_ })
-		if ($blocked.Count -gt 0) {
-			$output = @("not run, because $($blocked -join " and ") failed")
+		try {
+			$output = & $exe @rest 2>&1 | ForEach-Object { "$_" }
+			$code = $LASTEXITCODE
+		} catch {
+			$output = @("$_")
 			$code = -1
-		} else {
-			try {
-				$output = & $exe @rest 2>&1 | ForEach-Object { "$_" }
-				$code = $LASTEXITCODE
-			} catch {
-				$output = @("$_")
-				$code = -1
+		}
+		[pscustomobject]@{ Output = @($output); Code = $code; Seconds = $clock.Elapsed.TotalSeconds }
+	}
+
+	$limit = if ($Serial) { 1 } else { $Jobs }
+	$failed = [System.Collections.Generic.List[string]]::new()
+	$width = ($steps | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
+	$clock = [System.Diagnostics.Stopwatch]::StartNew()
+	# By name: the result of each step that is over, and the job of each that is running.
+	$results = @{}
+	$running = @{}
+	$printed = 0
+
+	while ($printed -lt $steps.Count) {
+		foreach ($name in @($running.Keys)) {
+			$job = $running[$name]
+			if ($job.State -eq "NotStarted" -or $job.State -eq "Running") { continue }
+			$running.Remove($name)
+			$told = @(Receive-Job -Job $job -Wait -AutoRemoveJob -ErrorAction SilentlyContinue -ErrorVariable broken)
+			$result = $told | Where-Object { $_ -is [pscustomobject] -and $null -ne $_.PSObject.Properties["Code"] } | Select-Object -Last 1
+			# A step catches what its command throws, so this is the job itself failing. It is not a pass.
+			if ($null -eq $result) {
+				$said = @("the job of this step ended $($job.State) and returned no result") + @($broken | ForEach-Object { "$_" })
+				$result = [pscustomobject]@{ Output = $said; Code = -1; Seconds = 0 }
+			}
+			$results[$name] = $result
+		}
+
+		# In the order they are declared, so with one at a time that is the order they run in.
+		foreach ($step in $steps) {
+			if ($results.ContainsKey($step.Name) -or $running.ContainsKey($step.Name)) { continue }
+			# Every step it needs has to be over, also once one of them failed: what it says names them all.
+			if (@($step.Needs | Where-Object { -not $results.ContainsKey($_) }).Count -gt 0) { continue }
+			$blocked = @($step.Needs | Where-Object { $results[$_].Code -ne 0 })
+			if ($blocked.Count -gt 0) {
+				$results[$step.Name] = [pscustomobject]@{ Output = @("not run, because $($blocked -join " and ") failed"); Code = -1; Seconds = 0 }
+			} elseif ($Serial) {
+				$results[$step.Name] = & $work $root $step.Command
+			} elseif ($running.Count -lt $limit) {
+				# The count above is the throttle. The job's own would queue a step behind ones it does not need.
+				$running[$step.Name] = Start-ThreadJob -ScriptBlock $work -ArgumentList $root, $step.Command -ThrottleLimit 256
 			}
 		}
-		$seconds = ($clock.Elapsed - $started).TotalSeconds.ToString("0.0")
-		$label = $step.Name.PadRight($width)
 
-		if ($code -eq 0) {
-			Write-Host ("OK    {0}  {1,6}s" -f $label, $seconds) -ForegroundColor Green
-			if ($Show) { $output | ForEach-Object { Write-Host "      $_" } }
-		} else {
-			$failed.Add($step.Name)
-			Write-Host ("FAIL  {0}  {1,6}s  (exit {2})" -f $label, $seconds, $code) -ForegroundColor Red
-			$output | ForEach-Object { Write-Host "      $_" }
+		while ($printed -lt $steps.Count -and $results.ContainsKey($steps[$printed].Name)) {
+			$step = $steps[$printed]
+			$result = $results[$step.Name]
+			$printed += 1
+			$seconds = $result.Seconds.ToString("0.0")
+			$label = $step.Name.PadRight($width)
+
+			if ($result.Code -eq 0) {
+				Write-Host ("OK    {0}  {1,6}s" -f $label, $seconds) -ForegroundColor Green
+				if ($Show) { $result.Output | ForEach-Object { Write-Host "      $_" } }
+			} else {
+				$failed.Add($step.Name)
+				Write-Host ("FAIL  {0}  {1,6}s  (exit {2})" -f $label, $seconds, $result.Code) -ForegroundColor Red
+				$result.Output | ForEach-Object { Write-Host "      $_" }
+			}
 		}
+
+		if ($printed -lt $steps.Count -and $running.Count -gt 0) { $null = Wait-Job -Job @($running.Values) -Any }
 	}
 
 	Write-Host ""
 
+	$pace = if ($limit -eq 1) { "one at a time" } else { "up to $limit at a time" }
 	if ($failed.Count -eq 0) {
-		Write-Host ("all {0} steps green in {1:0.0}s" -f $steps.Count, $clock.Elapsed.TotalSeconds) -ForegroundColor Green
+		Write-Host ("all {0} steps green in {1:0.0}s, {2}" -f $steps.Count, $clock.Elapsed.TotalSeconds, $pace) -ForegroundColor Green
 	} else {
-		Write-Host ("{0} of {1} steps failed: {2}" -f $failed.Count, $steps.Count, ($failed -join ", ")) -ForegroundColor Red
+		Write-Host ("{0} of {1} steps failed in {2:0.0}s, {3}: {4}" -f $failed.Count, $steps.Count, $clock.Elapsed.TotalSeconds, $pace, ($failed -join ", ")) -ForegroundColor Red
 	}
 
-	Write-Host "not run: roblox_runtime, and the Studio checks (tests/studio/studio.rbxl in Studio)" -ForegroundColor DarkGray
+	Write-Host "not run: roblox_runtime, and the Studio checks (tests/studio/studio.rbxl and tests/studio-macro/studio-macro.rbxl in Studio)" -ForegroundColor DarkGray
 
 	exit $failed.Count
 } finally {
+	# Only when this is interrupted is there a job left: its step is stopped rather than left running.
+	Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue
 	Pop-Location
 }

@@ -40,18 +40,26 @@
 	    node tools/check-transformer.mjs race-play           which wins the race of PLAN-M0 S3 in the one order
 	                                                         that loses it (tools/place.luau --race),
 	    node tools/check-transformer.mjs race-bare           and tests/studio/studio.rbxl, built without, loses
+	    node tools/check-transformer.mjs studio-macro-bare
+	                                                     (M1-S1) tests/studio-macro, the place for the Studio
+	                                                     check, built without the transformer: it does not play
+	    node tools/check-transformer.mjs watch           (P) `rbxtsc -w` itself: a module that declares is added,
+	                                                     and each script is warned of until it is compiled again
 
 	A fixture says on the line itself what a build of it reports there: `// expect: TS2322`, or
 	`// expect: netweave <words of the message>` for an error of the transformer and `// warn: netweave
 	<words>` for a warning. A build has to report each of those exactly once, and nothing else.
 
 	roblox-ts takes node_modules from the folder of its tsconfig.json (PLAN-M0 D-11), so each build
-	writes tsconfig.transformer.json to the root and deletes it afterwards. Everything else a build
-	writes goes under tests/transformer/out/<build>. The stages follow tools/consumer.mjs: each begins by
-	deleting what it and every stage that reads it write, deletes it again when it fails, and so cannot
-	pass over what an older run left behind.
+	writes tsconfig.transformer.<build>.json to the root and deletes it afterwards. Everything else a
+	build writes goes under tests/transformer/out/<build>. The stages follow tools/consumer.mjs: each
+	begins by deleting what it and every stage that reads it write, deletes it again when it fails, and
+	so cannot pass over what an older run left behind.
+
+	scripts/check.ps1 runs stages at the same time, so no two of them write the same path: a build is
+	named for its folder, which one stage makes, and its tsconfig carries that name.
 */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -68,7 +76,8 @@ const built = path.join(transformer, "out");
 const tests = at("tests", "transformer");
 const fixtures = path.join(tests, "src");
 const out = path.join(tests, "out");
-const tsconfig = at("tsconfig.transformer.json");
+/* The tsconfig of one build: in the root, where roblox-ts looks for node_modules, and that build's alone. */
+const tsconfigOf = name => at(`tsconfig.transformer.${name}.json`);
 const installed = at("node_modules", "@rbxts", "netweave");
 const cli = at("node_modules", "roblox-ts", "out", "CLI", "cli.js");
 
@@ -98,6 +107,7 @@ const wirePlace = path.join(wire, "wire.rbxl");
 const wireSignature = path.join(wire, "signature.txt");
 const race = path.join(out, "race");
 const racePlace = path.join(race, "race.rbxl");
+const studioMacro = at("tests", "studio-macro");
 
 function fail(message) {
 	throw new Error(message);
@@ -140,9 +150,21 @@ function rojoProject(folder) {
 	};
 }
 
+/*
+	The stage that is running. Other stages run beside it, each deleting what it makes before it starts and
+	when it fails, so what a stage writes has to be under what it makes itself and nowhere else.
+*/
+let running;
+
+function own(folder) {
+	const mine = running.makes.some(made => folder === made || folder.startsWith(made + path.sep));
+	if (!mine) fail(`${running.name} writes to ${relative(folder)}, which it does not make: a stage that runs beside it may delete or read that`);
+	return folder;
+}
+
 /* The folder of a build, with the Rojo project that places what it compiles. */
 function buildFolder(name) {
-	const folder = path.join(out, name);
+	const folder = own(path.join(out, name));
 	const project = path.join(folder, "default.project.json");
 	fs.mkdirSync(folder, { recursive: true });
 	fs.writeFileSync(project, JSON.stringify(rojoProject(folder), null, "\t"));
@@ -173,6 +195,7 @@ const pluginsFor = (project, settings = {}) => [{ transform: "./packages/netweav
 function rbxtsc(fixture, name, withIt, extra = [], source = path.join(fixtures, fixture)) {
 	const { folder, project, game } = buildFolder(name);
 	const config = optionsFor(source, game);
+	const tsconfig = tsconfigOf(name);
 	config.compilerOptions.plugins = withIt === false ? [] : pluginsFor(project, withIt === true ? {} : withIt);
 	fs.writeFileSync(tsconfig, JSON.stringify(config, null, "\t"));
 	try {
@@ -275,9 +298,12 @@ function loadTransformer() {
 	return loaded;
 }
 
-/* A stand-in for roblox-ts's createTransformerList.js: a file in a package that says it is roblox-ts `version`. */
-function callerIn(version) {
-	const folder = path.join(out, "versions", `roblox-ts-${version}`);
+/*
+	A stand-in for roblox-ts's createTransformerList.js: a file in a package that says it is roblox-ts
+	`version`. Under `build`, a folder of the stage that calls it.
+*/
+function callerIn(build, version) {
+	const folder = own(path.join(out, build, `roblox-ts-${version}`));
 	fs.mkdirSync(path.join(folder, "out"), { recursive: true });
 	fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name: "roblox-ts", version }));
 	const file = path.join(folder, "out", "call.js");
@@ -399,9 +425,9 @@ function versions() {
 	const program = ts.createProgram(sourcesOf("plain"), options);
 	const files = program.getSourceFiles().filter(file => !file.isDeclarationFile);
 
-	const at300 = callerIn("3.0.0");
-	const at301 = callerIn("3.0.1");
-	const at310 = callerIn("3.1.0");
+	const at300 = callerIn("versions", "3.0.0");
+	const at301 = callerIn("versions", "3.0.1");
+	const at310 = callerIn("versions", "3.1.0");
 	const version = value => Object.create(ts, { version: { value } });
 	const needs = "rbxts-transformer-netweave needs TypeScript 5.5.3 and roblox-ts 3.0.0 exactly, and this build runs";
 	const plain = { transform: "rbxts-transformer-netweave", rojo: relative(project) };
@@ -572,7 +598,7 @@ function unused() {
 	const expected = expectWarnings(withIt, "unused");
 
 	const factory = loadTransformer().default;
-	const call = callerIn("3.0.0");
+	const call = callerIn("unused", "3.0.0");
 	const options = compilerOptions(path.join(fixtures, "unused"), withIt.game);
 	const program = ts.createProgram(sourcesOf("unused"), options);
 	const reported = setting => ts.transform([], [call(factory, program, { transform: "x", rojo: relative(withIt.project), unused: setting }, { ts })], options).diagnostics ?? [];
@@ -595,7 +621,7 @@ function unused() {
 */
 function partial() {
 	const factory = loadTransformer().default;
-	const call = callerIn("3.0.0");
+	const call = callerIn("partial", "3.0.0");
 	const { project, game } = buildFolder("partial");
 	const base = path.join(fixtures, "plain");
 	const entry = { transform: "rbxts-transformer-netweave", rojo: relative(project) };
@@ -859,6 +885,138 @@ function playRaceBare() {
 	return `tests/studio/studio.rbxl, built without it, loses: on each client "${sealed}"`;
 }
 
+/*
+	(M1-S1) tests/studio-macro, the place for the Studio check of PLAN-M1, built without the transformer.
+	tools/consumer.mjs plays the same sources built with it, and this is what that pass is worth: here
+	every script that reaches a schema stops at the import of the macros, the script that imports only
+	netweave finds no namespace, and the server never prints its verdict.
+*/
+function playStudioMacroBare() {
+	const bare = rbxtsc("studio-macro", "studio-macro-bare", false, [], path.join(studioMacro, "src"));
+	if (bare.status !== 0 || bare.output !== "") fail(`rbxtsc exited with ${bare.status} on tests/studio-macro/src and printed\n${bare.output}`);
+	const target = path.join(bare.folder, "bare.rbxl");
+	place(bare.folder, target);
+	const done = play(target, path.join(studioMacro, "expected.json"), path.join(bare.folder, "signature.txt"), "--log");
+	if (done.status === 0) fail(`tests/studio-macro, built without the transformer, played through\n${done.output}`);
+
+	const net = fs.readFileSync(path.join(bare.game, "shared", "net.luau"), "utf8").split(/\r?\n/);
+	const line = net.findIndex(text => text.includes('"macros"')) + 1;
+	if (line === 0) fail(`net.luau does not import the macros, so this place does not need the transformer:\n${net.join("\n")}`);
+	const stub = `a thread raised: runtime error: ReplicatedStorage.TS.net:${line}: ${STUB}`;
+	const problems = [];
+	const lines = done.output.split(/\r?\n/);
+	for (const side of ["server", "Alice", "Bob"]) {
+		if (!lines.includes(`FAILED ${side}: ${stub}`)) problems.push(`${side} did not raise the stub's error at ReplicatedStorage.TS.net:${line}`);
+	}
+	for (const side of ["Alice", "Bob"]) {
+		if (!lines.some(text => text.startsWith(`FAILED ${side}: d4: a script that imports only netweave has every namespace`))) {
+			problems.push(`${side}'s script that imports only netweave did not find the namespaces missing`);
+		}
+	}
+	if (done.output.includes("[M1-S1] RESULT")) problems.push("the server printed a verdict, so it ran past the import");
+	if (problems.length > 0) fail(`${problems.join("\n")}\n${done.output}`);
+	return `tests/studio-macro, built without it, does not play: server, Alice and Bob each stopped at ReplicatedStorage.TS.net:${line} with the stub's error, and no verdict was printed`;
+}
+
+// Watch mode ----------------------------------------------------------------------------------------
+
+/* What `rbxtsc -w` prints when a compilation begins and when it is over. */
+const WATCH_BEGINS = ["Starting compilation in watch mode...", "File change detected. Starting incremental compilation..."];
+const WATCHED = /Found \d+ errors?\. Watching for file changes\./g;
+const WATCH_SECONDS = 90;
+/* How long nothing has to be printed for a compilation to be the last one of a save, in milliseconds. */
+const WATCH_QUIET = 300;
+
+/*
+	(P) `rbxtsc -w` itself, where `partial` calls the factory the way watch mode is understood to. A
+	copy of the `plain` fixture is watched, and three files are saved one at a time:
+
+	  1. a module that declares is added, which no file imports. roblox-ts compiles that file alone, so
+	     both scripts keep the imports they had: each is warned of, and its Luau is what it was.
+	  2. one script is saved again. It is compiled with the new import, and the other is still warned of.
+	  3. the other script is saved. Nothing is left to warn of.
+
+	A compilation is over when rbxtsc says so, and each wait is for that line and not for a length of
+	time, so a slow machine makes this slower and not wrong.
+*/
+async function watch() {
+	const { folder, project, game } = buildFolder("watch");
+	const source = path.join(folder, "src");
+	fs.cpSync(path.join(fixtures, "plain"), source, { recursive: true });
+	const config = optionsFor(source, game);
+	config.compilerOptions.plugins = pluginsFor(project);
+	const tsconfig = tsconfigOf("watch");
+	fs.writeFileSync(tsconfig, JSON.stringify(config, null, "\t"));
+
+	const child = spawn(process.execPath, [cli, "build", "-w", "-p", tsconfig, "--type", "game", "--rojo", project, "--includePath", path.join(folder, "include")], { cwd: root });
+	let printed = "";
+	let exited;
+	for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => (printed += chunk.toString().replace(/\x1b\[[0-9;]*m|\x1bc/g, "")));
+	const gone = new Promise(resolve => child.on("exit", status => resolve((exited = status ?? "killed"))));
+
+	/*
+		What the last compilation since `from` printed, once rbxtsc has finished every one it began and
+		has been quiet for a while: one save can be two changes to the watcher, and so two compilations.
+	*/
+	const compilation = async from => {
+		const deadline = Date.now() + WATCH_SECONDS * 1000;
+		let length = -1;
+		let quiet = 0;
+		for (;;) {
+			const since = printed.slice(from);
+			if (printed.length !== length) [length, quiet] = [printed.length, Date.now()];
+			const begun = WATCH_BEGINS.map(words => since.split(words).length - 1).reduce((sum, count) => sum + count);
+			const over = since.match(WATCHED)?.length ?? 0;
+			if (over > 0 && over === begun && Date.now() - quiet >= WATCH_QUIET) return since.slice(Math.max(...WATCH_BEGINS.map(words => since.lastIndexOf(words))));
+			if (exited !== undefined) fail(`rbxtsc -w exited with ${exited}\n${printed}`);
+			if (Date.now() > deadline) fail(`rbxtsc -w did not finish a compilation in ${WATCH_SECONDS} seconds\n${printed}`);
+			await new Promise(resolve => setTimeout(resolve, 25));
+		}
+	};
+	const save = async (name, text) => {
+		const from = printed.length;
+		fs.writeFileSync(path.join(source, name), text);
+		return compilation(from);
+	};
+	const luau = name => fs.readFileSync(path.join(game, name.replace(/\.ts$/, ".luau")), "utf8");
+	const extra = 'TS.import(script, game:GetService("ReplicatedStorage"), "TS", "extra")';
+	const scripts = ["client/main.client.ts", "server/main.server.ts"];
+	const stale = name => ({ file: relative(path.join(source, name)), line: 1, code: "netweave", category: "warning", words: "now also ../shared/extra" });
+	const problems = [];
+	const expect = (step, output, warned, imports) => {
+		try {
+			compare(diagnosticsOf(output), warned.map(stale), { output });
+		} catch (error) {
+			problems.push(`${step}: ${error.message}`);
+		}
+		for (const name of scripts) {
+			const has = luau(name).includes(extra);
+			if (has !== imports.includes(name)) problems.push(`${step}: ${name} ${has ? "imports" : "does not import"} shared/extra first`);
+		}
+	};
+
+	try {
+		const first = await compilation(0);
+		if (diagnosticsOf(first).length > 0) fail(`the first compilation of the plain fixture printed\n${first}`);
+		for (const name of scripts) if (!luau(name).includes(DECLARES)) fail(`${name} does not import the declaration after the first compilation`);
+
+		/* Held in no name, so that nothing is said of a channel nobody uses (N3), which is not what this is about. */
+		const declared = 'import nw, { types as t } from "@rbxts/netweave";\nnw.namespace("extra", { only: nw.signal({ data: t.u8, rate: 1 }) });\n';
+		expect("a module that declares is added", await save("shared/extra.ts", declared), scripts, []);
+		if (!fs.existsSync(path.join(game, "shared", "extra.luau"))) problems.push("a module that declares is added: rbxtsc did not compile it");
+
+		const saved = name => `${fs.readFileSync(path.join(source, name), "utf8")}\n/* saved again */\n`;
+		expect("one script is saved again", await save(scripts[1], saved(scripts[1])), [scripts[0]], [scripts[1]]);
+		expect("the other script is saved", await save(scripts[0], saved(scripts[0])), [], scripts);
+	} finally {
+		child.kill();
+		await gone;
+		fs.rmSync(tsconfig, { force: true });
+	}
+	if (problems.length > 0) fail(`${problems.join("\n")}\n${printed}`);
+	return "rbxtsc -w: a module that declares was added, and each script was warned of until it was saved and compiled with the new import";
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "build", needs: [], makes: [built], work: build },
@@ -889,6 +1047,8 @@ const STAGES = [
 	{ name: "race-place", needs: [path.join(race, "game")], makes: [racePlace], work: () => place(race, racePlace) },
 	{ name: "race-play", needs: [racePlace], makes: [], work: playRace },
 	{ name: "race-bare", needs: [studioPlace], makes: [path.join(out, "race-bare")], work: playRaceBare },
+	{ name: "studio-macro-bare", needs: [installed], makes: [path.join(out, "studio-macro-bare")], work: playStudioMacroBare },
+	{ name: "watch", needs: [built, installed], makes: [path.join(out, "watch")], work: watch },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */
@@ -904,18 +1064,20 @@ function readersOf(index) {
 	return found;
 }
 
-function main() {
+async function main() {
 	const index = STAGES.findIndex(stage => stage.name === process.argv[2]);
 	if (index === -1 || process.argv.length > 3) {
 		console.error(`check-transformer: takes one of ${STAGES.map(stage => stage.name).join(", ")}`);
 		process.exit(1);
 	}
 	const stage = STAGES[index];
+	running = stage;
 	const clear = () => {
 		for (const { makes } of readersOf(index)) {
 			for (const file of makes) fs.rmSync(file, { recursive: true, force: true });
 		}
-		fs.rmSync(tsconfig, { force: true });
+		/* What a build of this stage left in the root if it was killed. Its own only: another stage's may be in use. */
+		for (const file of stage.makes) fs.rmSync(tsconfigOf(path.basename(file)), { force: true });
 	};
 	try {
 		clear();
@@ -924,7 +1086,7 @@ function main() {
 			const maker = ELSEWHERE.get(file) ?? `check-transformer.mjs ${STAGES.find(other => other.makes.some(made => file === made || file.startsWith(made + path.sep))).name}`;
 			fail(`${relative(file)} is missing; run \`node tools/${maker}\` first, and if it ran, it failed`);
 		}
-		console.log(`${stage.name}: ${stage.work()}`);
+		console.log(`${stage.name}: ${await stage.work()}`);
 	} catch (error) {
 		clear();
 		console.error(`check-transformer ${stage.name}: ${error.message}`);

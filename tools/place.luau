@@ -3,7 +3,7 @@
 --[[
 	Plays a place file under lune: one server and two clients, joined by their remotes.
 
-	    lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race]
+	    lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times]
 
 	Each side is a DataModel of its own with its own modules, so nothing is shared between them but what
 	crosses a remote: a copy of the buffer, and the other side's instance for each instance. Everything
@@ -31,6 +31,11 @@
 	a script that loads netweave and none of the declarations has the numbering sealed under the
 	scripts that start after it. Without --race the scripts start in the order the place file holds
 	them, all of them before anything is delivered, and no script can lose.
+
+	--log prints what the game printed when it passes too, which is otherwise only shown beside a
+	failure. --times prints, for each script, how long it ran before it first yielded, on this
+	machine's clock and not the game's: the time its imports took, which is where a build puts the
+	modules that declare (PLAN-M1 D-4).
 ]]
 
 local fs = require("@lune/fs")
@@ -69,7 +74,8 @@ type World = {
 	signals: { [string]: Signal },
 	players: { any },
 	me: any,
-	scripts: { { name: string, thread: thread } },
+	--[[ `seconds`: how long the script ran before it first yielded, on the real clock. ]]
+	scripts: { { name: string, thread: thread, seconds: number } },
 	log: { string },
 	seen: { [string]: boolean },
 	groups: { [string]: number },
@@ -675,8 +681,11 @@ local function start(world: World, container: any, class: string)
 	end
 	for _, script in scripts do
 		local thread = coroutine.create(chunkOf(world, script))
-		table.insert(world.scripts, { name = script:GetFullName(), thread = thread })
+		local entry = { name = script:GetFullName(), thread = thread, seconds = 0 }
+		table.insert(world.scripts, entry)
+		local began = os.clock()
 		resume(world, thread)
+		entry.seconds = os.clock() - began
 		if racing then
 			--[[ Where the engine runs what was put off: the script has yielded or ended. ]]
 			runDeferred()
@@ -826,28 +835,45 @@ local function report()
 end
 
 local placePath, expectedPath, signaturePath = process.args[1], process.args[2], process.args[3]
-if
-	not placePath
-	or not expectedPath
-	or not signaturePath
-	or (process.args[4] and process.args[4] ~= "--race")
-then
-	print("usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race]")
+local chosen = { ["--race"] = false, ["--log"] = false, ["--times"] = false }
+local usable = placePath ~= nil and expectedPath ~= nil and signaturePath ~= nil
+for index = 4, #process.args do
+	local option = process.args[index]
+	usable = usable and chosen[option] ~= nil
+	chosen[option] = true
+end
+if not usable then
+	print(
+		"usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times]"
+	)
 	process.exit(1)
 end
-racing = process.args[4] == "--race"
+racing = chosen["--race"]
 
 local frames = play(fs.readFile(placePath))
 local total = judge(serde.decode("json", fs.readFile(expectedPath)))
 report()
 
-if #failures > 0 then
+if chosen["--times"] then
+	for _, world in worlds do
+		for _, script in world.scripts do
+			print(
+				`{world.name}: {script.name} ran {string.format("%.1f", script.seconds * 1000)} ms before it first yielded`
+			)
+		end
+	end
+end
+
+if #failures > 0 or chosen["--log"] then
 	for _, world in worlds do
 		for _, line in world.log do
 			local first = string.split(line, "\n")[1]
 			print(`  [{world.name}] {first}`)
 		end
 	end
+end
+
+if #failures > 0 then
 	for _, failure in failures do
 		print(`FAILED {failure}`)
 	end
