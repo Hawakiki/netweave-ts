@@ -1,6 +1,6 @@
 # PLAN-M1 — transformer: 타입으로 쓰는 스키마, 선언 자동 등록, 빌드 진단
 
-**Status:** Studio 확인(M1-S1) 대기. 나머지는 끝났다(2026-11-27, §10). 결정은 §9.
+**Status:** 끝났다. M1-S1 은 2026-11-27 Studio 에서 통과(§10). 결정은 §9.
 **Depends on:** M0(`index.d.ts`, 검사 묶음, 루프백). M0 의 S2, S3 는 2026-11-27 에 Studio 에서 통과했다 [M0 §10].
 **Blocks:** M2 (데코레이터는 이 transformer 위에 얹는다)
 
@@ -517,8 +517,8 @@ P 를 실제로 돌려 보기, incremental 지원((c): tsbuildinfo 옆 상태 �
 - [x] 검사 묶음 병렬화, 빌드 시간 기록(500·2000채널, transformer 유무), 자동 등록의 시작 비용
 - [x] `rbxtsc -w` 로 P 를 실제로 돌려 보기
 - [x] Studio 확인용 place `tests/studio-macro/`(빌드는 `tools/consumer.mjs studio-macro-*`, 산출물 `tests/studio-macro/studio-macro.rbxl`)
-- [ ] Studio 확인 M1-S1(사용자): 매크로로 쓴 place 가 왕복한다
-- [x] Result(§10). M1-S1 결과는 확인한 뒤 더한다
+- [x] Studio 확인 M1-S1(사용자): 매크로로 쓴 place 가 왕복한다(2026-11-27 통과, §10)
+- [x] Result(§10)
 
 결과(2026-11-27). 만든 것: `scripts/check.ps1` 의 스케줄러, `tools/check-transformer.mjs` 의 `watch`·`studio-macro-bare` 단계와 빌드별
 tsconfig, `tools/mutate-types.mjs` 의 worker thread, `tools/consumer.mjs` 의 `studio-macro-*` 단계, `tools/place.luau` 의 `--log`·`--times`,
@@ -715,7 +715,7 @@ Phase 3 이 factory 를 직접 불러 만든 순서와 **같은 결과**다: 예
 
 ## 10. Result
 
-2026-11-27 기준. M1-S1 은 Studio 에서 확인한 뒤 여기에 더한다.
+2026-11-27 기준. M1-S1 은 같은 날 Studio 에서 확인했다.
 
 | 항목 | 결과 |
 |---|---|
@@ -731,7 +731,7 @@ Phase 3 이 factory 를 직접 불러 만든 순서와 **같은 결과**다: 예
 | 빌드 시간 | 500채널: transformer 없이 3.00초 → 4.67초(+56%), 매크로까지 4.74초. 2000채널: 6.92초 → 11.86초(+71%), 매크로까지 11.99초. 아무것도 안 하는 transformer 만으로 +13~15%(roblox-ts 의 몫). 5회 중앙값, 가장 빠른 것과 느린 것의 차는 0.1~1.6초 |
 | 자동 등록의 시작 비용 | 선언 모듈 51개(채널 501개) 약 43ms, 201개(2001개) 약 150ms(lune 루프백). 더하지 않고 먼저 도는 스크립트로 옮긴다. 이미 불러온 모듈의 재 import 는 스크립트당 0.8ms·3.4ms |
 | Studio place 루프백 | M1-S1 `tests/studio-macro`: 단언 45개(서버 9, 클라이언트 18·18), 보통 순서와 지는 순서 모두 `[M1-S1] RESULT PASS`. transformer 없이 빌드하면 실패 |
-| Studio | **M1-S1 사용자 확인 대기**: `tests/studio-macro/studio-macro.rbxl`, 절차는 README. M0 의 S2·S3 는 2026-11-27 통과 [M0 §10] |
+| Studio | M1-S1 통과(2026-11-27, Test → Clients and Servers, 플레이어 2명): `[M1-S1] RESULT PASS`, 서버 9·클라이언트 18·18 통과, 서명 `2907845032` 가 루프백과 같다. M0 의 S2·S3 도 2026-11-27 통과 [M0 §10] |
 
 기준(§7)별 증거:
 
