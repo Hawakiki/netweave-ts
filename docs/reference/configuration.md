@@ -61,6 +61,49 @@ TypeScript is not installed by itself: roblox-ts 3.0.0 brings 5.5.3. The command
 npm install --save-dev --save-exact roblox-ts@3.0.0 @rbxts/compiler-types@3.0.0-types.0 @rbxts/types@1.0.963
 ```
 
+## Settings at run time: `nw.configure`
+
+`nw.configure({ rules, limits, contextGuard })` sets what the console prints and how much netweave
+holds. Anything left out keeps its value. Call it at the top level of a module of its own; the
+build loads that module before the modules that declare
+([Step 5 of the tutorial](../tutorial/step5-refusals.md)).
+
+A rule is `"off"`, `"warn"` or `"error"`. It changes what the console prints and never what is
+refused. There is one for each stage a packet can be refused at, and `rateUnbounded`.
+
+<!-- docs:rules -->
+| Rule | Default | What it reports |
+|---|---|---|
+| `parse` | `"warn"` | bytes that did not decode against the channel's schema |
+| `budget` | `"warn"` | a sender over the channel's declared rate |
+| `authorize` | `"off"` | a policy refused the payload |
+| `handler` | `"error"` | the game's own handler threw |
+| `queue` | `"warn"` | a channel with no listener overflowed its queue |
+| `protocol` | `"error"` | a peer joined on a different set of channel definitions |
+| `send` | `"warn"` | an outgoing payload was refused before it left |
+| `query` | `"warn"` | a call came back without an answer |
+| `direction` | `"error"` | a peer sent on a channel it is the receiver of |
+| `replicate` | `"warn"` | a replicated channel is holding more baselines than its limit allows |
+| `rateUnbounded` | `"warn"` | a rate large enough that it cannot bind |
+
+A limit is a number inside its range.
+
+<!-- docs:limits -->
+| Limit | Default | Range | What it bounds |
+|---|---|---|---|
+| `queueCapacity` | 256 | 1 to 65536 | Packets held for a channel whose listener has not attached yet. |
+| `pendingPerBatch` | 256 | 1 to 65536 | Decoded packets held while a batch is read. Server only. |
+| `unreliableBytes` | 908 | 1 to 908 | The largest unreliable packet that will be sent. It can be lowered and not raised. |
+| `repeatsPerDiagnostic` | 3 | 1 to 1000 | How many times the console prints one channel and stage before it goes quiet. |
+| `callsInFlight` | 16 | 1 to 4096 | Unanswered queries one player may hold at once. |
+| `baselinesPerClient` | 256 | 1 to 65536 | Channel and subject pairs one client's replication may hold. |
+| `resyncTicks` | 30 | 1 to 3600 | Ticks a peer waits between resyncs that are acted on. |
+
+`contextGuard` is a boolean: the Studio-only check that a `ctx` has not outlived its packet.
+
+`nw.config.snapshot()` returns what is in force, and `nw.config.describe()` every rule with its
+setting, its default and what it reports.
+
 ## What the build adds to a game
 
 - Each `schema<T>()` becomes a call of `types.*`.

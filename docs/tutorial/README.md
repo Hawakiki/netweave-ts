@@ -1,32 +1,34 @@
 # Tutorial
 
-netweave for roblox-ts, from an empty folder to a game that sends a command and hears the answer.
-The steps follow the Luau tutorial of netweave, title for title, so that the two can be read side
-by side. The code is written for roblox-ts.
+netweave for roblox-ts, in nine steps, from an empty folder to a game that uses every class of
+channel. The steps follow the Luau tutorial of netweave, title for title, so that the two can be
+read side by side. The code is written for roblox-ts.
 
 1. [Install, and set up the build](step1-install.md)
 2. [Declare a namespace](step2-declare.md)
 3. [Write a policy](step3-policies.md)
 4. [Send, listen, publish](step4-send-and-listen.md)
+5. [Read the refusals](step5-refusals.md)
+6. [Replicate a store](step6-replicate.md)
+7. [The other classes: intent, signal, query, state](step7-the-other-classes.md)
+8. [Types, bytes, and what the decoder refuses](step8-types-and-bytes.md)
+9. [Naming the types in your own code](step9-naming-the-types.md)
 
-In preparation:
+After the steps: [a worked example, trading](example-trade.md), for two players, and
+[the mistakes](mistakes.md) of the Luau list with where each stands in roblox-ts.
 
-5. Read the refusals
-6. Replicate a store
-7. The other classes: intent, signal, query, state
-8. Types, bytes, and what the decoder refuses
-9. Naming the types in your own code
-
-and, after the steps, a worked example (trading) and a list of mistakes.
+Each step adds files to the same project and leaves the earlier ones as they are, except where it
+says to replace one. The top of a page is what to do; `Details` at the end is for looking things up.
 
 ## How these pages are kept right
 
-The project the four steps arrive at is [`examples/tutorial`](../../examples/tutorial). The
-repository's checks follow the steps as they are written here, in an empty folder: they run the
-commands, write the files, build after each step, and play the finished game with one server and
-two clients. A step whose code is not the example's, a command that no longer works, and a line of
-output the game does not print each fail a check. Where a page says that something does not
-compile, the line and the message are compiled too.
+The project the nine steps arrive at is [`examples/tutorial`](../../examples/tutorial), and the
+worked example is [`examples/trade`](../../examples/trade). The repository's checks follow the
+pages as they are written here, in empty folders: they run the commands, write the files, build
+each step, and play each step's game with a server and one client, and the worked example with
+two. A step whose code is not the example's, a command that no longer works, and a line of output
+the game does not print each fail a check. Where a page says that something does not compile, the
+line and the message are compiled too.
 
 The checks do not run Roblox. The game is played outside Studio, by a runner that stands in for the
 engine, so what a page says about Studio itself is checked by hand.

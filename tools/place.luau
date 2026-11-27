@@ -3,7 +3,7 @@
 --[[
 	Plays a place file under lune: one server and two clients, joined by their remotes.
 
-	    lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times] [--plain]
+	    lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times] [--plain] [--solo]
 
 	Each side is a DataModel of its own with its own modules, so nothing is shared between them but what
 	crosses a remote: a copy of the buffer, and the other side's instance for each instance. Everything
@@ -38,8 +38,11 @@
 	modules that declare (PLAN-M1 D-4).
 
 	--plain plays a game that asserts nothing and prints no signature, such as the tutorial's example
-	(tools/check-docs.mjs): its scripts end at once, so it is played for a set time, and what it printed is
-	for the caller to judge, with --log. expected.json then says 0 for every side.
+	(tools/check-docs.mjs): its scripts wait for nothing they expect, so it is played for a set time after
+	the last of them ends, and what it printed is for the caller to judge, with --log. expected.json then
+	says 0 for every side.
+
+	--solo plays one client, as pressing Play in Studio does, and expected.json then names no second one.
 ]]
 
 local fs = require("@lune/fs")
@@ -60,7 +63,7 @@ local STUDS_APART = 1000
 local UNRELIABLE_LIMIT = 1000
 --[[ How long the server runs before a client joins, under --race: long enough for a tick to send. ]]
 local RACE_FRAMES = 3
---[[ How long a game is played under --plain, where no script waits for what it expects. ]]
+--[[ How long a game is played on under --plain once its scripts have ended: none of them waits for what it expects. ]]
 local PLAIN_FRAMES = 120
 
 type Signal = {
@@ -456,6 +459,14 @@ local function implement()
 		end
 		return nil
 	end)
+	roblox.implementMethod("Players", "GetPlayerByUserId", function(self, userId: number)
+		for _, player in worldOf(self).players do
+			if player.UserId == userId then
+				return player
+			end
+		end
+		return nil
+	end)
 	for _, event in { "PlayerAdded", "PlayerRemoving" } do
 		roblox.implementProperty("Players", event, function(self)
 			return connectable(worldOf(self), event)
@@ -649,9 +660,11 @@ local function character(name: string, index: number): any
 end
 
 local function addPlayers(world: World)
-	for _, name in CLIENTS do
+	for index, name in CLIENTS do
 		local player: any = roblox.Instance.new("Player")
 		player.Name = name
+		--[[ Negative, as the players of a local test in Studio are: an id declared unsigned does not get by here. ]]
+		player.UserId = -index
 		player.Parent = world.game:GetService("Players")
 		player.Character = world.game:GetService("Workspace"):FindFirstChild(name)
 		table.insert(world.players, player)
@@ -770,7 +783,13 @@ local function play(source: string)
 		return nil
 	end
 
-	while (running() or (plain and frames < PLAIN_FRAMES)) and frames < LIMIT_SECONDS / FRAME do
+	local quiet = 0
+	while frames < LIMIT_SECONDS / FRAME do
+		local busy = running() ~= nil
+		quiet = if busy then 0 else quiet + 1
+		if not busy and (not plain or quiet > PLAIN_FRAMES) then
+			break
+		end
 		frame()
 	end
 	local unfinished = running()
@@ -844,7 +863,8 @@ local function report()
 end
 
 local placePath, expectedPath, signaturePath = process.args[1], process.args[2], process.args[3]
-local chosen = { ["--race"] = false, ["--log"] = false, ["--times"] = false, ["--plain"] = false }
+local chosen =
+	{ ["--race"] = false, ["--log"] = false, ["--times"] = false, ["--plain"] = false, ["--solo"] = false }
 local usable = placePath ~= nil and expectedPath ~= nil and signaturePath ~= nil
 for index = 4, #process.args do
 	local option = process.args[index]
@@ -853,12 +873,15 @@ for index = 4, #process.args do
 end
 if not usable then
 	print(
-		"usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times] [--plain]"
+		"usage: lune run tools/place <place.rbxl> <expected.json> <signature.txt> [--race] [--log] [--times] [--plain] [--solo]"
 	)
 	process.exit(1)
 end
 racing = chosen["--race"]
 plain = chosen["--plain"]
+if chosen["--solo"] then
+	table.remove(CLIENTS)
+end
 
 local frames = play(fs.readFile(placePath))
 local total = judge(serde.decode("json", fs.readFile(expectedPath)))

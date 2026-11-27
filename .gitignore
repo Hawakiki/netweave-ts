@@ -18,6 +18,6 @@ node_modules/
 /tests/studio-macro/out/
 /tests/studio-handlers/include/
 /tests/studio-handlers/out/
-/examples/tutorial/include/
-/examples/tutorial/out/
-/examples/tutorial/package-lock.json
+/examples/*/include/
+/examples/*/out/
+/examples/*/package-lock.json

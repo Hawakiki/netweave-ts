@@ -5,36 +5,49 @@
 	    node tools/check-docs.mjs snippets    every code block of the pages is marked, and is what its mark says
 	    node tools/check-docs.mjs types       tests/docs/types: what the pages say compiles, and what they say does not
 	    node tools/check-docs.mjs reference   the reference pages against the transformer and the declarations, both ways
-	    node tools/check-docs.mjs tutorial    the tutorial, followed in an empty folder: installed, built, played
+	    node tools/check-docs.mjs tutorial    the tutorial, its worked example and its mistakes, followed in empty folders:
+	                                          installed, built, played
 
 	The pages are docs/tutorial, docs/reference, docs/from-luau.md and the README of each package. A fenced
 	block in one of them has a mark on the line above it, an HTML comment that says where its text comes
 	from, and a block without one fails:
 
 	    <!-- docs:file src/shared/net.ts -->      a whole file of the tutorial's project, as it is at that step
-	    <!-- docs:run -->                         commands, one a line, which `tutorial` runs in that order
-	    <!-- docs:prints -->                      everything the commands above it print, as a terminal shows it
-	    <!-- docs:play server -->                 what the finished game prints on the server, or `client`
+	    <!-- docs:change tsconfig.json -->        a mistake made in a file a step gave, as a ```diff block
+	    <!-- docs:run -->                         commands, one a line, which `tutorial` runs in that order;
+	                                              `docs:run fails` when the last of them has to fail
+	    <!-- docs:prints -->                      everything the commands above it print, as a terminal shows it;
+	                                              `docs:prints among` for lines that are part of a longer output
+	    <!-- docs:play server -->                 what the game prints on the server that it did not print a step
+	                                              earlier, or `client`; `first` and `second` for a game of two players
 	    <!-- docs:excerpt <file> -->              consecutive lines of a file of this repository
 	    <!-- docs:stub -->                        what the stub of the macros raises (packages/netweave/macros.luau)
 	    <!-- docs:messages -->, <!-- docs:parts -->
 	                                              diagnostics of the transformer, one a line, and parts of them
 	    <!-- docs:shape <why> -->                 not code: a folder tree, a form. The reason is the mark
 
-	and a table can be marked the same way: docs:vocabulary, docs:names, docs:pins, docs:plugin-keys.
+	and a table can be marked the same way: docs:vocabulary, docs:names, docs:pins, docs:plugin-keys,
+	docs:rules, docs:limits and docs:sizes.
 	`snippets` also fails on a link to a file that is not there, and on a review remark left in a page,
 	`<!-- 지적: ... -->`.
 
 	The example comes first. examples/tutorial is the project the tutorial arrives at, and the last
 	docs:file of each path has to be that file byte for byte, so the pages cannot show code that is not
-	the example's. `tutorial` then does what the pages say and nothing they do not: it runs their
-	commands and writes their files, in page order, in a folder outside this repository, where nothing
-	the pages forgot to install can be found by accident. The two packages are not published, so their
-	names in an `npm install` line stand for the tarballs the `pack` steps made; everything else comes
-	from where the page says. What the game then prints in the loopback is what the pages say it prints.
+	the example's. examples/trade is the same for the worked example. `tutorial` then does what the pages
+	say and nothing they do not: it runs their commands and writes their files, in page order, in folders
+	outside this repository, where nothing the pages forgot to install can be found by accident. The two
+	packages are not published, so their names in an `npm install` line stand for the tarballs the `pack`
+	steps made; everything else comes from where the page says. What each game then prints in the loopback
+	is what its page says it prints.
+
+	Step 1 installs, once. Each later step is followed in a folder of its own, which starts with the
+	files the steps before it gave and shares what Step 1 installed, so the steps are built and played
+	side by side and the whole takes about as long as the slowest of them. The worked example starts
+	where Step 1 ends, and each mistake in the finished game of the tutorial.
 */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,6 +66,13 @@ const macrosDeclaration = at("packages", "netweave", "macros.d.ts");
 const stub = at("packages", "netweave", "macros.luau");
 const generated = at("tests", "transformer", "src", "generated", "shared");
 const builtPlace = path.join(example, "tutorial.rbxl");
+/* The worked example: a project of its own, which its page gives in full and which starts where Step 1 ends. */
+const tradeExample = at("examples", "trade");
+const tradePage = path.join(tutorial, "example-trade.md");
+const tradePlace = path.join(tradeExample, "trade.rbxl");
+/* The mistakes: each section of the page that gives a file makes one, in the finished game of the tutorial. */
+const mistakesPage = path.join(tutorial, "mistakes.md");
+const runtimeConfig = at("packages", "netweave", "src", "api", "Config.luau");
 
 /* What stands in for a part of a message that changes: ‹the name of the channel›. */
 const HOLE = /‹[^‹›]*›/g;
@@ -120,7 +140,9 @@ function partsOf(file) {
 		return found ? { kind: found[1], argument: (found[2] ?? "").trim(), line: above } : undefined;
 	};
 	const used = new Set();
+	let section = 0;
 	for (let index = 0; index < lines.length; index++) {
+		if (/^#{2,3} /.test(lines[index])) section += 1;
 		const fence = lines[index].match(/^(\s*)(`{3,})(.*)$/);
 		if (fence) {
 			const [, indent, ticks, language] = fence;
@@ -133,7 +155,7 @@ function partsOf(file) {
 				fail(`${name}:${index + 1} is a code block with no mark above it, so nothing says where its text comes from; see the head of tools/check-docs.mjs`);
 			} else {
 				used.add(mark.line);
-				parts.push({ file, name, line: index + 1, kind: mark.kind, argument: mark.argument, language: language.trim(), lines: body });
+				parts.push({ file, name, line: index + 1, section, kind: mark.kind, argument: mark.argument, language: language.trim(), lines: body });
 			}
 			index = end;
 			continue;
@@ -144,7 +166,7 @@ function partsOf(file) {
 			let end = index;
 			while (end < lines.length && /^\s*\|/.test(lines[end])) end += 1;
 			used.add(mark.line);
-			parts.push({ file, name, line: index + 1, kind: mark.kind, argument: mark.argument, language: "table", lines: lines.slice(index, end) });
+			parts.push({ file, name, line: index + 1, section, kind: mark.kind, argument: mark.argument, language: "table", lines: lines.slice(index, end) });
 			index = end - 1;
 		}
 	}
@@ -182,12 +204,12 @@ function isExcerpt(wanted, text) {
 
 // snippets -------------------------------------------------------------------------------------------
 
-const KINDS = new Set(["file", "run", "prints", "play", "excerpt", "stub", "messages", "parts", "shape", "vocabulary", "names", "pins", "plugin-keys"]);
-/* The marks that are instructions to follow, and so belong to the steps of the tutorial alone. */
-const FOLLOWED = new Set(["file", "run", "prints", "play"]);
+const KINDS = new Set(["file", "run", "prints", "play", "excerpt", "stub", "messages", "parts", "shape", "vocabulary", "names", "pins", "plugin-keys", "sizes", "rules", "limits", "change"]);
+/* The marks that are instructions to follow: they belong to the steps of the tutorial, the worked example and the mistakes. */
+const FOLLOWED = new Set(["file", "change", "run", "prints", "play"]);
 
-/* The files of examples/tutorial that the tutorial has to give in full. */
-function exampleFiles() {
+/* The files of an example that its pages have to give in full. */
+function exampleFiles(example) {
 	const made = ["out", "include", "node_modules"].map(name => path.join(example, name) + path.sep);
 	return listFiles(example)
 		.filter(file => !made.some(folder => file.startsWith(folder)) && !file.endsWith(".rbxl") && !file.endsWith(".rbxl.lock"))
@@ -219,7 +241,10 @@ function pins() {
 function snippets() {
 	const all = pages().flatMap(partsOf);
 	const stepFiles = new Set(steps());
+	const followedPages = new Set([...stepFiles, tradePage, mistakesPage]);
+	/* By example: the last block that gives each of its files. A mistake's files are no example's. */
 	const latest = new Map();
+	const traded = new Map();
 	let commands = 0;
 
 	for (const part of all) {
@@ -228,14 +253,23 @@ function snippets() {
 			fail(`${where} is marked docs:${part.kind}, which is not a mark`);
 			continue;
 		}
-		if (FOLLOWED.has(part.kind) && !stepFiles.has(part.file)) {
-			fail(`${where} is marked docs:${part.kind}, which only a step of the tutorial is followed for; mark it docs:excerpt of the step`);
+		if (FOLLOWED.has(part.kind) && !followedPages.has(part.file)) {
+			fail(`${where} is marked docs:${part.kind}, which only a step of the tutorial, its worked example and its mistakes are followed for; mark it docs:excerpt of one of them`);
 		}
 		if (part.kind === "file") {
 			if (part.argument === "" || part.argument.includes("..") || path.isAbsolute(part.argument)) fail(`${where} has to name a file inside the project`);
-			latest.set(part.argument, part);
+			if (stepFiles.has(part.file)) latest.set(part.argument, part);
+			if (part.file === tradePage) traded.set(part.argument, part);
 		}
+		if (part.kind === "change") {
+			if (part.argument === "" || part.argument.includes("..") || path.isAbsolute(part.argument)) fail(`${where} has to name a file inside the project`);
+			if (part.language !== "diff") fail(`${where} is a change to a file, so its block is \`\`\`diff: a line to take out starts with -, one to put in with +, and one that stays with a space`);
+			if (!part.lines.some(line => /^[+-]/.test(line))) fail(`${where} changes nothing`);
+			if (part.file !== mistakesPage) fail(`${where} is marked docs:change, which is for a mistake made in a file a step gave; a step gives a file whole, with docs:file`);
+		}
+		if (part.kind === "prints" && part.argument !== "" && part.argument !== "among") fail(`${where} is marked docs:prints ${part.argument}; it is docs:prints, or docs:prints among for lines that are part of what is printed`);
 		if (part.kind === "run") {
+			if (part.argument !== "" && part.argument !== "fails") fail(`${where} is marked docs:run ${part.argument}; it is docs:run, or docs:run fails for commands whose last one has to fail`);
 			if (part.language !== "sh") fail(`${where} is commands, so its block is \`\`\`sh`);
 			for (const line of part.lines.filter(line => line.trim() !== "")) {
 				commands += 1;
@@ -247,7 +281,11 @@ function snippets() {
 				}
 			}
 		}
-		if (part.kind === "play" && part.argument !== "server" && part.argument !== "client") fail(`${where} has to say docs:play server or docs:play client`);
+		if (part.kind === "play") {
+			/* The tutorial's game is played by one player, and the worked example by two. */
+			const sides = part.file === tradePage ? ["server", "first", "second"] : ["server", "client"];
+			if (!sides.includes(part.argument)) fail(`${where} has to say docs:play ${sides.join(", docs:play ")}`);
+		}
 		if (part.kind === "shape" && part.argument === "") fail(`${where} is marked docs:shape and has to say why it is not checked`);
 		if (part.kind === "excerpt") {
 			const target = at(...part.argument.split("/"));
@@ -262,17 +300,27 @@ function snippets() {
 	}
 
 	/* The example comes first: what a step gives last for a path is the example's file. */
-	const wanted = exampleFiles().filter(name => !WRITTEN_BY_TOOLS.has(name));
-	for (const name of wanted) {
-		const part = latest.get(name);
-		if (part === undefined) {
-			fail(`examples/tutorial/${name} is in the example and no step of the tutorial gives it with docs:file`);
-		} else if (`${part.lines.join("\n")}\n` !== read(path.join(example, name))) {
-			fail(`${part.name}:${part.line} is the last the tutorial gives of ${name}, and it is not examples/tutorial/${name}; one of the two changed`);
+	const held = (kept, given, wanted, who) => {
+		for (const name of wanted) {
+			const part = given.get(name);
+			if (part === undefined) {
+				fail(`${relative(kept)}/${name} is in the example and ${who} does not give it with docs:file`);
+			} else if (`${part.lines.join("\n")}\n` !== read(path.join(kept, name))) {
+				fail(`${part.name}:${part.line} is the last ${who} gives of ${name}, and it is not ${relative(kept)}/${name}; one of the two changed`);
+			}
 		}
-	}
-	for (const [name, part] of latest) {
-		if (!wanted.includes(name)) fail(`${part.name}:${part.line} gives ${name}, which examples/tutorial does not have`);
+		for (const [name, part] of given) {
+			if (!wanted.includes(name)) fail(`${part.name}:${part.line} gives ${name}, which ${relative(kept)} does not have`);
+		}
+	};
+	const settings = exampleFiles(example).filter(name => !WRITTEN_BY_TOOLS.has(name) && !name.startsWith("src/"));
+	held(example, latest, exampleFiles(example).filter(name => !WRITTEN_BY_TOOLS.has(name)), "the tutorial");
+	/* The worked example is set up as Step 1 says, so its page gives its sources and its settings are the tutorial's. */
+	held(tradeExample, traded, exampleFiles(tradeExample).filter(name => name.startsWith("src/")), "the worked example");
+	for (const name of [...settings, "rokit.toml"]) {
+		if (!fs.existsSync(path.join(tradeExample, name)) || read(path.join(tradeExample, name)) !== read(path.join(example, name))) {
+			fail(`examples/trade/${name} is not examples/tutorial/${name}, and the worked example is set up as Step 1 of the tutorial says`);
+		}
 	}
 	if (commands === 0) fail("the tutorial runs no command, so following it would install nothing");
 
@@ -635,9 +683,38 @@ function referenceSettings(all) {
 	return `${pinned.size} pinned versions, ${keys.length} keys of the plugins entry, the stub's message in ${stubs.length} places`;
 }
 
+/*
+	What `nw.configure` takes, read off the runtime: every rule with its default and what it reports,
+	every limit with its default and its range. A table marked docs:rules or docs:limits is those rows.
+*/
+function referenceRuntime(all) {
+	const source = read(runtimeConfig);
+	const block = name => source.match(new RegExp(`^local ${name}: [^\\n]*= \\{\\n([\\s\\S]*?)\\n\\}\\n`, "m"))?.[1] ?? stop(`${name} could not be read off ${relative(runtimeConfig)}`);
+	const withoutComments = text => text.replace(/--\[\[[\s\S]*?\]\]/g, "");
+	const rules = new Map([...withoutComments(block("RULES")).matchAll(/(\w+) = \{\s*default = "(\w+)",\s*floor = "\w+",\s*wire = \w+,\s*summary = "([^"]+)",?\s*\}/g)].map(([, name, standard, summary]) => [name, `"${standard}" | ${summary}`]));
+	const limits = new Map([...withoutComments(block("LIMITS")).matchAll(/(\w+) = \{ default = (\d+), min = (\d+), max = (\d+) \}/g)].map(([, name, standard, min, max]) => [name, `${standard} | ${min} to ${max}`]));
+	if (rules.size === 0 || limits.size === 0) stop(`the rules and limits could not be read off ${relative(runtimeConfig)}`);
+
+	const both = (kind, real, cellsOf) => {
+		const tables = all.filter(part => part.kind === kind);
+		if (tables.length === 0) fail(`no table is marked docs:${kind}`);
+		for (const part of tables) {
+			const written = new Map(rowsOf(part).map(cells => [cells[0].replaceAll("`", ""), cellsOf(cells).map(cell => cell.replaceAll("`", "")).join(" | ")]));
+			for (const [name, row] of real) {
+				if (!written.has(name)) fail(`${part.name}:${part.line} leaves out ${name}, which nw.configure takes`);
+				else if (written.get(name) !== row) fail(`${part.name}:${part.line} says of ${name}: ${written.get(name)}; the runtime has: ${row}`);
+			}
+			for (const name of written.keys()) if (!real.has(name)) fail(`${part.name}:${part.line} has ${name}, which nw.configure does not take`);
+		}
+	};
+	both("rules", rules, cells => [cells[1] ?? "", cells[2] ?? ""]);
+	both("limits", limits, cells => [cells[1] ?? "", cells[2] ?? ""]);
+	return `${rules.size} rules and ${limits.size} limits of nw.configure`;
+}
+
 function reference() {
 	const all = pages().flatMap(partsOf);
-	return [referenceMessages(all), referenceVocabulary(all), referenceSettings(all)].join("; ");
+	return [referenceMessages(all), referenceVocabulary(all), referenceSettings(all), referenceRuntime(all)].join("; ");
 }
 
 // tutorial -------------------------------------------------------------------------------------------
@@ -664,69 +741,275 @@ function diagnosticsIn(output) {
 	return shownOf(output).filter(line => /^(\S+:\d+:\d+ - )?(error|warning) TS/.test(line.trim()));
 }
 
-function tutorialRun() {
-	for (const [name, { tarball, stage }] of LOCAL) {
-		if (!fs.existsSync(tarball)) stop(`${relative(tarball)}, which stands for ${name}, is missing; run \`node tools/${stage}\` first, and if it ran, it failed`);
-	}
-	fs.rmSync(builtPlace, { force: true });
-	const parts = steps().flatMap(partsOf);
-	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "netweave-docs-"));
-	const env = { ...process.env, npm_config_prefer_offline: "true", npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false" };
-	let ran = 0;
-	let wrote = 0;
+/* One command, and what it printed on either stream in the order it came. It never rejects. */
+function run(command, args, options) {
+	return new Promise(resolve => {
+		let output = "";
+		const child = args === undefined ? spawn(command, { ...options, shell: true }) : spawn(command, args, options);
+		child.stdout.on("data", data => (output += data));
+		child.stderr.on("data", data => (output += data));
+		child.on("error", error => resolve({ status: -1, output: `${output}${error.message}` }));
+		child.on("close", status => resolve({ status, output }));
+	});
+}
+
+/*
+	Does what the marked blocks of a page say, in their order, in `folder`: writes its files, runs its
+	commands, and holds what they print against what the page shows. The last command of a block marked
+	`docs:run fails` has to fail, and every other has to succeed.
+*/
+async function follow(folder, parts, env, counts) {
 	let last;
 	/* A build that prints a diagnostic the page does not show next is a page that left it out. */
 	const unshown = () => {
 		const got = last === undefined || last.shown ? [] : diagnosticsIn(last.output);
 		if (got.length > 0) stop(`the commands at ${last.where} print\n  ${got.join("\n  ")}\nand the page does not say so; put it under them, marked docs:prints`);
 	};
-	try {
-		for (const part of parts) {
-			const where = `${part.name}:${part.line}`;
-			if (part.kind !== "prints") unshown();
-			if (part.kind === "run") {
-				const outputs = [];
-				for (const written of part.lines.filter(line => line.trim() !== "")) {
-					/* The one thing done that the page does not say: an unpublished package is installed from its tarball. */
-					const command = /^npm (install|i)\b/.test(written)
-						? written.split(/\s+/).map(word => (LOCAL.has(word) ? `"${LOCAL.get(word).tarball}"` : word)).join(" ")
-						: written;
-					const done = spawnSync(command, { cwd: folder, shell: true, encoding: "utf8", env });
-					if (done.error) stop(`${where}: \`${written}\` did not start: ${done.error.message}`);
-					const output = `${done.stdout}${done.stderr}`;
-					if (done.status !== 0) stop(`${where}: \`${written}\` exited with ${done.status}\n${output.replace(ANSI, "").trimEnd()}`);
-					outputs.push(output);
-					ran += 1;
-				}
-				last = { where, output: outputs.join("\n") };
-			} else if (part.kind === "file") {
-				const target = path.join(folder, ...part.argument.split("/"));
-				fs.mkdirSync(path.dirname(target), { recursive: true });
-				fs.writeFileSync(target, `${part.lines.join("\n")}\n`);
-				wrote += 1;
-				last = undefined;
-			} else if (part.kind === "prints") {
-				if (last === undefined) stop(`${where} says what commands print, and no commands come before it`);
-				const got = shownOf(last.output);
-				const want = shownOf(part.lines.join("\n"));
-				if (got.join("\n") !== want.join("\n")) {
-					stop(`${where} says the commands at ${last.where} print\n  ${want.join("\n  ") || "(nothing)"}\nand they print\n  ${got.join("\n  ") || "(nothing)"}`);
-				}
-				last.shown = true;
+	for (const part of parts) {
+		const where = `${part.name}:${part.line}`;
+		if (part.kind !== "prints") unshown();
+		if (part.kind === "run") {
+			const commands = part.lines.filter(line => line.trim() !== "");
+			const outputs = [];
+			for (const [index, written] of commands.entries()) {
+				/* The one thing done that the page does not say: an unpublished package is installed from its tarball. */
+				const command = /^npm (install|i)\b/.test(written)
+					? written.split(/\s+/).map(word => (LOCAL.has(word) ? `"${LOCAL.get(word).tarball}"` : word)).join(" ")
+					: written;
+				const done = await run(command, undefined, { cwd: folder, env });
+				const output = done.output.replace(ANSI, "").trimEnd();
+				const hasToFail = part.argument === "fails" && index === commands.length - 1;
+				if (hasToFail && done.status === 0) stop(`${where}: \`${written}\` is shown as failing, and it succeeded\n${output}`);
+				if (!hasToFail && done.status !== 0) stop(`${where}: \`${written}\` exited with ${done.status}\n${output}`);
+				outputs.push(done.output);
+				counts.ran += 1;
 			}
+			last = { where, output: outputs.join("\n"), shown: false };
+		} else if (part.kind === "file") {
+			const target = path.join(folder, ...part.argument.split("/"));
+			fs.mkdirSync(path.dirname(target), { recursive: true });
+			fs.writeFileSync(target, `${part.lines.join("\n")}\n`);
+			counts.wrote += 1;
+			last = undefined;
+		} else if (part.kind === "change") {
+			/* A mistake made in a file an earlier step gave: the lines the block takes out and puts in, where they are. */
+			const target = path.join(folder, ...part.argument.split("/"));
+			if (!fs.existsSync(target)) stop(`${where} changes ${part.argument}, which no step has given`);
+			const marked = part.lines.map(line => (line === "" ? " " : line));
+			const wrong = marked.find(line => !/^[ +-]/.test(line));
+			if (wrong !== undefined) stop(`${where} has the line "${wrong}", which starts with none of -, + and a space`);
+			const old = marked.filter(line => !line.startsWith("+")).map(line => line.slice(1));
+			const fresh = marked.filter(line => !line.startsWith("-")).map(line => line.slice(1));
+			const lines = read(target).split("\n");
+			const places = lines.map((_, index) => index).filter(index => old.every((line, offset) => lines[index + offset] === line));
+			if (places.length !== 1) stop(`${where} changes lines that are in ${part.argument} ${places.length} times, and they have to be there once`);
+			lines.splice(places[0], old.length, ...fresh);
+			fs.writeFileSync(target, lines.join("\n"));
+			counts.wrote += 1;
+			last = undefined;
+		} else if (part.kind === "prints") {
+			if (last === undefined) stop(`${where} says what commands print, and no commands come before it`);
+			const got = shownOf(last.output);
+			const want = shownOf(part.lines.join("\n"));
+			if (part.argument === "among") {
+				/* A long output, of which the page shows the lines that matter: they are in it, together and in that order. */
+				const found = got.some((_, index) => want.every((line, offset) => got[index + offset] === line));
+				if (want.length === 0 || !found) stop(`${where} says the commands at ${last.where} print, among other lines,\n  ${want.join("\n  ") || "(nothing)"}\nand they print\n  ${got.join("\n  ") || "(nothing)"}`);
+			} else if (got.join("\n") !== want.join("\n")) {
+				stop(`${where} says the commands at ${last.where} print\n  ${want.join("\n  ") || "(nothing)"}\nand they print\n  ${got.join("\n  ") || "(nothing)"}`);
+			}
+			last.shown = true;
 		}
-		unshown();
+	}
+	unshown();
+}
+
+/*
+	Plays the one place a folder holds, in the loopback, and gives what each side printed. One client
+	is what pressing Play in Studio gives; two is its "Clients and Servers" test.
+*/
+async function playIn(folder, solo, what) {
+	const places = fs.readdirSync(folder).filter(name => name.endsWith(".rbxl"));
+	if (places.length !== 1) stop(`${what} has to build one place, and built ${places.length}`);
+	const place = path.join(folder, places[0]);
+	const expected = at("tests", "docs", solo ? "solo.json" : "expected.json");
+	const options = ["--plain", "--log", ...(solo ? ["--solo"] : [])];
+	const done = await run("lune", ["run", "tools/place", place, expected, path.join(folder, "signature.txt"), ...options], { cwd: root });
+	const output = done.output.trimEnd();
+	if (done.status !== 0) stop(`the game ${what} builds does not play\n${output}`);
+	const printed = new Map();
+	/* The runner marks what went through `warn`. Studio shows it as a line like any other, in another colour. */
+	for (const [, side, line] of output.matchAll(/^ {2}\[(\w+)\] (?:warn: )?(.*)$/gm)) printed.set(side, [...(printed.get(side) ?? []), line.trimEnd()]);
+	const clients = [...printed.keys()].filter(side => side !== "server").sort();
+	const sides = solo ? { server: printed.get("server") ?? [], client: printed.get(clients[0]) ?? [] } : { server: printed.get("server") ?? [], first: printed.get("Alice") ?? [], second: printed.get("Bob") ?? [] };
+	return { place, sides, names: solo ? { "‹your name›": "Alice" } : { "‹the first player›": "Alice", "‹the second player›": "Bob" } };
+}
+
+/* The lines of `now` that `before` does not account for, each line of `before` accounting for one. */
+function added(now, before) {
+	const left = new Map();
+	for (const line of before) left.set(line, (left.get(line) ?? 0) + 1);
+	return now.filter(line => {
+		const count = left.get(line) ?? 0;
+		if (count > 0) left.set(line, count - 1);
+		return count === 0;
+	});
+}
+
+/*
+	Holds what a page says the game prints against what it printed, side by side. A page shows the
+	lines its own step adds, so `before` is what the game printed after the step before it. The lines
+	are compared as a set with counts and not in order: a game is several scripts, and which of two
+	scripts prints first is the engine's to choose.
+*/
+function comparePlay(parts, played, before, what) {
+	for (const [side, lines] of Object.entries(played.sides)) {
+		const said = parts
+			.filter(part => part.kind === "play" && part.argument === side)
+			.flatMap(part => part.lines.map(line => line.trimEnd()).filter(line => line !== ""))
+			.map(line =>
+				line.replace(HOLE, hole => {
+					if (played.names[hole] === undefined) stop(`${what} writes ${hole} in what the game prints; the names it can stand for are ${Object.keys(played.names).join(" and ")}`);
+					return played.names[hole];
+				}),
+			);
+		const got = added(lines, before?.[side] ?? []);
+		if ([...said].sort().join("\n") !== [...got].sort().join("\n")) {
+			stop(`${what} says that the game now prints, on the ${side},\n  ${said.join("\n  ") || "(nothing)"}\nand what it prints that it did not before is\n  ${got.join("\n  ") || "(nothing)"}`);
+		}
+	}
+	for (const part of parts) {
+		if (part.kind === "play" && played.sides[part.argument] === undefined) stop(`${part.name}:${part.line} is docs:play ${part.argument}, and this game is played with ${Object.keys(played.sides).join(", ")}`);
+	}
+}
+
+/* The sizes the transformer works out for the channels of the tutorial's example, by channel and part. */
+function exampleSizes() {
+	const built = at("packages", "netweave-transformer", "out", "index.js");
+	if (!fs.existsSync(built)) stop(`${relative(built)} is missing; run \`node tools/check-transformer.mjs build\` first, and if it ran, it failed`);
+	const configFile = path.join(typesFolder, "tsconfig.json");
+	const config = ts.getParsedCommandLineOfConfigFile(configFile, { noEmit: true }, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: one => stop(ts.flattenDiagnosticMessageText(one.messageText, " ")) });
+	const files = listFiles(path.join(example, "src")).filter(file => file.endsWith(".ts"));
+	const program = ts.createProgram(files, config.options);
+	const found = new Map();
+	for (const one of createRequire(import.meta.url)(built).channelSizes(ts, program)) {
+		for (const [part, layout] of [["", one.data], [" returns", one.returns], [" subject", one.subject]]) {
+			if (layout === undefined) continue;
+			found.set(`${one.name}${part}`, layout.framing === "static" ? String(layout.fixedSize) : `up to ${layout.maxSize}`);
+		}
+	}
+	if (found.size === 0) stop("the transformer worked out no size for the tutorial's example");
+	return found;
+}
+
+/* A table marked docs:sizes says what each channel of the example costs, and the build agrees, both ways. */
+function compareSizes(all) {
+	const tables = all.filter(part => part.kind === "sizes");
+	if (tables.length === 0) stop("no table is marked docs:sizes");
+	const real = exampleSizes();
+	const written = new Map();
+	for (const part of tables) {
+		rowsOf(part).forEach((cells, index) => {
+			const name = cells[0].replaceAll("`", "");
+			const bytes = (cells.at(-1) ?? "").replaceAll("`", "");
+			written.set(name, bytes);
+			const where = `${part.name}:${part.line + 2 + index}`;
+			if (!real.has(name)) stop(`${where} gives the size of ${name}, and the example declares no such channel`);
+			if (real.get(name) !== bytes) stop(`${where} says ${name} is ${bytes} bytes, and the build works it out as ${real.get(name)}`);
+		});
+	}
+	for (const name of real.keys()) if (!written.has(name)) stop(`the example declares ${name}, and no table marked docs:sizes gives its size`);
+	return real.size;
+}
+
+async function tutorialRun() {
+	for (const [name, { tarball, stage }] of LOCAL) {
+		if (!fs.existsSync(tarball)) stop(`${relative(tarball)}, which stands for ${name}, is missing; run \`node tools/${stage}\` first, and if it ran, it failed`);
+	}
+	fs.rmSync(builtPlace, { force: true });
+	fs.rmSync(tradePlace, { force: true });
+	const sized = compareSizes(pages().flatMap(partsOf));
+
+	const followed = file => partsOf(file).filter(part => FOLLOWED.has(part.kind));
+	const pagesOfSteps = steps().map(file => ({ file, parts: followed(file) }));
+	const top = fs.mkdtempSync(path.join(os.tmpdir(), "netweave-docs-"));
+	const env = { ...process.env, npm_config_prefer_offline: "true", npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false" };
+	const counts = { ran: 0, wrote: 0 };
+	try {
+		/* Step 1 installs, once. Every later step is followed in a folder of its own that shares what was installed. */
+		const base = path.join(top, "step1");
+		fs.mkdirSync(base);
+		await follow(base, pagesOfSteps[0].parts, env, counts);
+		if (!fs.existsSync(path.join(base, "node_modules"))) stop("following Step 1 installed nothing");
+
+		/* The files a reader has when each step begins: what the steps before it gave, the last of each path. */
+		const given = new Map();
+		const before = pagesOfSteps.map(step => {
+			const had = new Map(given);
+			for (const part of step.parts) if (part.kind === "file") given.set(part.argument, `${part.lines.join("\n")}\n`);
+			return had;
+		});
+		const prepare = (name, files) => {
+			const folder = path.join(top, name);
+			fs.mkdirSync(folder);
+			for (const made of WRITTEN_BY_TOOLS) fs.copyFileSync(path.join(base, made), path.join(folder, made));
+			fs.symlinkSync(path.join(base, "node_modules"), path.join(folder, "node_modules"), "junction");
+			for (const [file, text] of files) {
+				const target = path.join(folder, ...file.split("/"));
+				fs.mkdirSync(path.dirname(target), { recursive: true });
+				fs.writeFileSync(target, text);
+			}
+			return folder;
+		};
+
+		const later = pagesOfSteps.slice(1).map((step, index) => ({ what: relative(step.file), parts: step.parts, folder: prepare(`step${index + 2}`, before[index + 1]), solo: true }));
+		/* The worked example starts where Step 1 ends: the same settings, and no file of the tutorial's game. */
+		const settings = new Map([...before[1]].filter(([file]) => !file.startsWith("src/")));
+		const trade = { what: relative(tradePage), parts: followed(tradePage), folder: prepare("trade", settings), solo: false };
+		/* A mistake is made in the finished game of the tutorial: each section of the page that gives a file is one. */
+		const bySection = new Map();
+		for (const part of followed(mistakesPage)) bySection.set(part.section, [...(bySection.get(part.section) ?? []), part]);
+		const cases = [...bySection.values()].map((parts, index) => ({ what: `${parts[0].name}:${parts[0].line}`, parts, folder: prepare(`mistake${index + 1}`, given), solo: true }));
+
+		const walks = [...later, trade, ...cases];
+		const done = await Promise.allSettled(
+			walks.map(async walk => {
+				await follow(walk.folder, walk.parts, env, counts);
+				if (walk.parts.some(part => part.kind === "play")) walk.played = await playIn(walk.folder, walk.solo, walk.what);
+			}),
+		);
+		const broken = done.filter(one => one.status === "rejected").map(one => one.reason.message);
+		if (broken.length > 0) stop(broken.join("\n"));
+
+		// What each game prints ------------------------------------------------------------------------
+		let earlier;
+		for (const walk of later) {
+			if (walk.played === undefined) continue;
+			comparePlay(walk.parts, walk.played, earlier, walk.what);
+			earlier = walk.played.sides;
+		}
+		if (earlier === undefined) stop("no step of the tutorial says what the game prints, with docs:play");
+		if (trade.played === undefined) stop(`${trade.what} has to say what its game prints, with docs:play`);
+		comparePlay(trade.parts, trade.played, undefined, trade.what);
+		for (const walk of cases) if (walk.played !== undefined) comparePlay(walk.parts, walk.played, earlier, walk.what);
 
 		// What the reader has now is the example ---------------------------------------------------------
-		const made = name => path.join(folder, ...name.split("/"));
-		for (const name of exampleFiles().filter(one => !WRITTEN_BY_TOOLS.has(one))) {
-			if (!fs.existsSync(made(name))) stop(`following the tutorial did not make ${name}, which examples/tutorial has`);
-			if (read(made(name)) !== read(path.join(example, name))) stop(`following the tutorial leaves ${name} different from examples/tutorial/${name}`);
-		}
-		const sources = listFiles(path.join(folder, "src")).map(file => path.relative(folder, file).replaceAll("\\", "/"));
-		for (const name of sources) if (!fs.existsSync(path.join(example, name))) stop(`following the tutorial makes ${name}, which examples/tutorial does not have`);
+		const same = (folder, kept, what, names) => {
+			for (const name of names) {
+				const made = path.join(folder, ...name.split("/"));
+				if (!fs.existsSync(made)) stop(`following ${what} did not make ${name}, which ${relative(kept)} has`);
+				if (read(made) !== read(path.join(kept, name))) stop(`following ${what} leaves ${name} different from ${relative(kept)}/${name}`);
+			}
+			for (const file of listFiles(path.join(folder, "src"))) {
+				const name = path.relative(folder, file).replaceAll("\\", "/");
+				if (!fs.existsSync(path.join(kept, name))) stop(`following ${what} makes ${name}, which ${relative(kept)} does not have`);
+			}
+		};
+		const last = later.at(-1);
+		same(last.folder, example, "the tutorial", exampleFiles(example).filter(name => !WRITTEN_BY_TOOLS.has(name)));
+		same(trade.folder, tradeExample, trade.what, exampleFiles(tradeExample).filter(name => name.startsWith("src/")));
 
-		const [got, want] = [JSON.parse(read(made("package.json"))), JSON.parse(read(path.join(example, "package.json")))];
+		const [got, want] = [JSON.parse(read(path.join(base, "package.json"))), JSON.parse(read(path.join(example, "package.json")))];
 		for (const field of ["dependencies", "devDependencies"]) {
 			const [have, wanted] = [got[field] ?? {}, want[field] ?? {}];
 			if (Object.keys(have).sort().join() !== Object.keys(wanted).sort().join()) {
@@ -743,37 +1026,15 @@ function tutorialRun() {
 			}
 		}
 		const tools = text => (text.match(/^\w[\w-]*\s*=\s*"[^"]+"/gm) ?? []).sort().join("\n");
-		if (tools(read(made("rokit.toml"))) !== tools(read(path.join(example, "rokit.toml")))) stop("following the tutorial leaves a rokit.toml whose tools are not those of examples/tutorial/rokit.toml");
+		if (tools(read(path.join(base, "rokit.toml"))) !== tools(read(path.join(example, "rokit.toml")))) stop("following the tutorial leaves a rokit.toml whose tools are not those of examples/tutorial/rokit.toml");
 
-		// And it plays ---------------------------------------------------------------------------------
-		const places = listFiles(folder).filter(file => file.endsWith(".rbxl") && !file.includes(`${path.sep}node_modules${path.sep}`));
-		if (places.length !== 1) stop(`following the tutorial has to build one place, and built ${places.length}`);
-		const played = spawnSync("lune", ["run", "tools/place", places[0], at("tests", "docs", "expected.json"), path.join(folder, "signature.txt"), "--plain", "--log"], { cwd: root, encoding: "utf8" });
-		if (played.error) stop(`lune did not start: ${played.error.message}`);
-		const output = `${played.stdout}${played.stderr}`.trimEnd();
-		if (played.status !== 0) stop(`the game the tutorial builds does not play\n${output}`);
-		const printed = new Map();
-		for (const [, side, line] of output.matchAll(/^ {2}\[(\w+)\] (.*)$/gm)) printed.set(side, [...(printed.get(side) ?? []), line.trimEnd()]);
-
-		const said = side => parts.filter(part => part.kind === "play" && part.argument === side).flatMap(part => part.lines.map(line => line.trimEnd()).filter(line => line !== ""));
-		const clients = [...printed.keys()].filter(side => side !== "server");
-		if (clients.length !== 2) stop(`the loopback has two clients, and ${clients.length} printed something`);
-		if (said("server").length === 0 || said("client").length === 0) stop("the tutorial has to say what the game prints, with docs:play server and docs:play client");
-		/* Each client prints what the page says, in that order. The server hears two of them, in no set order. */
-		for (const client of clients) {
-			if (printed.get(client).join("\n") !== said("client").join("\n")) {
-				stop(`the tutorial says a client prints\n  ${said("client").join("\n  ")}\nand ${client} prints\n  ${printed.get(client).join("\n  ")}`);
-			}
-		}
-		const expected = said("server").flatMap(line => (line.search(HOLE) === -1 ? [line] : clients.map(client => line.replace(HOLE, client))));
-		if ([...expected].sort().join("\n") !== [...(printed.get("server") ?? [])].sort().join("\n")) {
-			stop(`the tutorial says the server prints, for the players ${clients.join(" and ")},\n  ${expected.join("\n  ")}\nand it prints\n  ${(printed.get("server") ?? []).join("\n  ")}`);
-		}
-
-		fs.copyFileSync(places[0], builtPlace);
-		return `${parts.length} marked blocks of ${steps().length} steps followed in an empty folder: ${ran} commands, ${wrote} files, the project is examples/tutorial, and it plays as the pages say; the place is ${relative(builtPlace)}`;
+		if (last.played === undefined) stop("the last step of the tutorial has to build the place and say what the game prints");
+		fs.copyFileSync(last.played.place, builtPlace);
+		fs.copyFileSync(trade.played.place, tradePlace);
+		const blocks = pagesOfSteps[0].parts.length + walks.reduce((sum, walk) => sum + walk.parts.length, 0);
+		return `${blocks} marked blocks followed in empty folders (${pagesOfSteps.length} steps, the worked example, ${cases.length} mistakes): ${counts.ran} commands, ${counts.wrote} files; the projects are examples/tutorial and examples/trade, and they play as the pages say; ${sized} sizes are the build's; the places are ${relative(builtPlace)} and ${relative(tradePlace)}`;
 	} finally {
-		fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+		fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 	}
 }
 
@@ -781,7 +1042,7 @@ function tutorialRun() {
 
 const STAGES = { snippets, types, reference, tutorial: tutorialRun };
 
-function main() {
+async function main() {
 	const stage = STAGES[process.argv[2]];
 	if (stage === undefined || process.argv.length > 3) {
 		console.error(`check-docs: takes one of ${Object.keys(STAGES).join(", ")}`);
@@ -789,7 +1050,7 @@ function main() {
 	}
 	let summary;
 	try {
-		summary = stage();
+		summary = await stage();
 	} catch (error) {
 		problems.push(error.message);
 	}

@@ -97,8 +97,7 @@ equipped primary 101
 ```
 
 Slot 1 was handled and answered. Slot 7 was denied by `ownsSlot`, so the server printed nothing for
-it and the client was told nothing; reading refusals on the server is Step 5. Slot 12 never left
-the client.
+it and the client was told nothing; Step 5 makes the server say so. Slot 12 never left the client.
 
 ## Details
 
@@ -148,41 +147,7 @@ What a method takes depends on the class of its channel:
 | `state`, `event` | `client` | `(value: T) => void` |
 | `replicate` | `client` | `(subject: U, value: DeepReadonly<T> \| undefined) => void` |
 
-A query and a signal, as an example:
-
-<!-- docs:excerpt tests/docs/types/step4_ok.ts -->
-```ts
-export const shop = nw.namespace("shop", {
-	// A query: the client asks and waits, and the server answers. `timeout` is how many seconds the client waits.
-	price: nw.query({ args: schema<Order>(), returns: schema<Quote>(), rate: 5, timeout: 5, authorize: anyone }),
-
-	// A signal has no policy, so what arrives on it is not trusted.
-	wave: nw.signal({ data: schema<Wave>(), rate: 2 }),
-});
-
-export class Shop {
-	// @handle is for a query. What the method returns is the answer.
-	@handle(shop.server.price)
-	private price(_ctx: nw.Ctx, order: nw.Trusted<Order>): Quote {
-		return { total: 10 * order.count };
-	}
-
-	// A signal's value is Untrusted: it can be read, and a parameter that wants Trusted refuses it.
-	@listen(shop.server.wave)
-	private wave(ctx: nw.Ctx, wave: nw.Untrusted<Wave>) {
-		print(`${ctx.player.Name} says ${wave.emote}`);
-	}
-}
-```
-
-The client asks with `invoke`:
-
-<!-- docs:excerpt tests/docs/types/step4_ok.ts -->
-```ts
-// `invoke` waits for the answer. One of the two is undefined: the answer, or why there is none.
-const [quote, failure] = shop.client.price.invoke({ item: "sword", count: 2 });
-print(quote !== undefined ? `costs ${quote.total}` : `no answer: ${failure}`);
-```
+[Step 7](step7-the-other-classes.md) writes one of each.
 
 ### A trusted value that did not arrive on a channel
 
@@ -220,10 +185,6 @@ combat.server.loadout.broadcast({ primary: 101 }); // error: Property 'broadcast
 // A payload that is not the channel's.
 combat.client.equip.send({ slot: "one" }); // error: Type 'string' is not assignable to type 'number'
 
-// What a signal carries is not what a function that changes state takes.
-function grant(_wave: nw.Trusted<Wave>) {}
-shop.server.wave.listen((_ctx, wave) => grant(wave)); // error: is not assignable to parameter of type 'Wave & TrustedMark'
-
 // A handler that is async.
 combat.server.equip.listen(async () => {}); // error: A handler must not be async.
 
@@ -232,15 +193,12 @@ export class Wrong {
 	@listen(combat.client.equip) // error: @listen goes on a view that listens
 	private sends(_chosen: Equip) {}
 
-	// A signal's value, claimed as trusted.
-	@listen(shop.server.wave) // error: Type 'Wave & UntrustedMark' is not assignable to type 'Wave & TrustedMark'
-	private trusts(_ctx: nw.Ctx, _wave: nw.Trusted<Wave>) {}
+	// A method whose parameter is not what the channel carries.
+	@listen(combat.server.equip) // error: is not assignable to type
+	private takes(_ctx: nw.Ctx, _chosen: nw.Trusted<{ slot: string }>) {}
 }
 ```
 
 `broadcast` exists only where the audience is everyone, and `loadout` declared `owner`.
 
-Steps 5 to 9 are in preparation. Until then the Luau tutorial of netweave covers the same ground,
-and [Coming from Luau](../from-luau.md) says how its code reads in roblox-ts.
-
-**Back to:** [the tutorial's contents](README.md)
+**Next:** [Step 5: Read the refusals](step5-refusals.md)

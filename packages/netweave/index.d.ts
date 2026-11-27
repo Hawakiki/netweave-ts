@@ -1095,7 +1095,7 @@ declare namespace nw {
 	/** What {@link observe} takes. */
 	type Observer = (rejection: Rejection) => void;
 
-	/** Receives every refusal, in place of the console. Returns a function that detaches it. */
+	/** Receives every refusal, beside what the console prints. Returns a function that detaches it. */
 	function observe(observer: Observer): () => void;
 
 	/** Refusals at one channel and stage, and their payload bytes added up. */

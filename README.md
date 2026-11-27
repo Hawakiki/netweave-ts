@@ -80,26 +80,32 @@ pwsh scripts/check.ps1 -Only consumer-macro   # 매크로 소비자(tests/consum
 
 ## 사용자 문서
 
-사용자 문서(영어)는 `docs/tutorial/`, `docs/reference/`, `docs/from-luau.md`, 두 패키지의 `README.md` 다. 예제 프로젝트
-`examples/tutorial` 이 먼저이고 문서는 그것을 보여 준다. `docs-*` 네 단계(`tools/check-docs.mjs`)가 맞춘다:
+사용자 문서(영어)는 `docs/tutorial/`(1~9단계, 거래 예제, 실수 모음), `docs/reference/`, `docs/from-luau.md`, 두 패키지의
+`README.md` 다. 예제 프로젝트 `examples/tutorial`(9단계의 결과)과 `examples/trade`(거래 예제)가 먼저이고 문서는 그것을 보여
+준다. `docs-*` 네 단계(`tools/check-docs.mjs`)가 맞춘다:
 
 ```sh
 pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transformer-build, consumer-macro-pack)
 ```
 
 - 문서의 코드 블록은 바로 윗줄에 출처 표시(`<!-- docs:file … -->`, `docs:run`, `docs:excerpt <파일>` 등)가 있어야 한다.
-  표시의 종류는 `tools/check-docs.mjs` 머리 주석에 있다. `docs-snippets` 가 블록과 출처를 대조한다. 같은 단계가 없는 파일로
+  표시의 종류는 `tools/check-docs.mjs` 머리 주석에 있다. `docs-snippets` 가 블록과 출처를 대조한다. 이 단계는 없는 파일로
   가는 링크와, 검토 때 단 `<!-- 지적: ... -->` 주석이 남아 있는 것도 막는다.
 - "컴파일되지 않는다"고 보여 주는 줄은 `tests/docs/types/*_reject.ts` 에 `// error: <문구 일부>` 로 쓰고 발췌한다(`docs-types`).
 - `docs-reference`: 빌드 진단 목록 = transformer 소스의 문구(양방향), 어휘 표 = `index.d.ts`·`macros.d.ts` 의 이름(양방향)이고
-  각 행은 `tests/transformer/src/generated/shared` 의 쌍, 고정 버전과 plugin 키, stub 문구.
-- `docs-tutorial`: 저장소 밖 임시 폴더에서 1~4단계를 적힌 순서대로 따라 한다(명령 실행, 파일 쓰기, 단계마다 빌드, rojo,
-  루프백). 두 패키지는 `pack` 이 만든 tarball 로, 나머지는 문서에 적힌 대로 npm·rokit 으로 설치하므로 npm 캐시나 네트워크가
-  필요하다. 결과 프로젝트가 `examples/tutorial` 과 같아야 하고, 지은 place 를 `examples/tutorial/tutorial.rbxl` 에 둔다.
+  각 행은 `tests/transformer/src/generated/shared` 의 쌍, 고정 버전과 plugin 키, stub 문구, `nw.configure` 의 rules·limits 표 =
+  사본의 `src/api/Config.luau`.
+- `docs-tutorial`: 저장소 밖 임시 폴더에서 페이지를 적힌 대로 따라 한다. 1단계(설치)를 한 번 하고, 2~9단계·거래 예제·실수 모음의
+  사례는 각자 폴더에서 동시에 빌드하고 루프백으로 돌린다(앞 단계까지의 파일로 시작하고 `node_modules` 는 junction 으로 나눠 쓴다).
+  실수 모음의 사례는 소제목 하나가 한 폴더이고, 앞 단계의 파일을 `docs:change`(diff 블록)로 고쳐 만들 수 있다.
+  빌드 출력은 터미널 꼴 그대로 대조하고(`docs:prints among` 은 긴 출력 가운데 그 줄들이 있는지만), 실행 출력은 "앞 단계에 없던 줄"을 순서 없이 대조한다. 튜토리얼은 플레이어 1명
+  (`tools/place.luau --plain --solo`), 거래 예제는 2명이다. 8단계의 채널 크기 표는 transformer 의 계산과 맞춘다. 두 패키지는
+  `pack` 이 만든 tarball 로, 나머지는 문서에 적힌 대로 npm·rokit 으로 설치하므로 npm 캐시나 네트워크가 필요하다. 지은 place 는
+  `examples/tutorial/tutorial.rbxl`, `examples/trade/trade.rbxl` 에 둔다.
 
 transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-diagnostics.md` 도, 어휘·매크로를 더하면
-`docs/reference/types.md` 도 고쳐야 통과한다.
-
+`docs/reference/types.md` 도 고쳐야 통과한다. 튜토리얼의 한 단계는 새 파일을 더하고 앞 단계의 파일은 건드리지 않는다
+(바꿔 쓰는 곳은 3단계의 `policies.ts`, 8단계의 `chat.ts` 둘).
 ## 원본 사본
 
 `packages/netweave/{src,tests,LICENSE}` 는 netweave 한 커밋에 `packages/netweave/patches/` 를 이름 순으로 적용한

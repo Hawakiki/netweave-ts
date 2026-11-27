@@ -74,9 +74,16 @@ not declared; they are the library's own seams. The types `Descriptor` and `Enco
 `...Payload` types are not declared either: a schema is opaque here, and TypeScript infers a
 payload without them.
 
-## Reading the Luau tutorial
+## Reading the two tutorials side by side
 
-The tutorial of these packages stops at Step 4 for now. From Step 5 on, the Luau tutorial of
-netweave describes the same library, and reads in roblox-ts with the first table above. Three
-things in it do not apply: installing by copying `src`, turning the type solver on, and requiring
-the declarations before anything yields.
+[The tutorial](tutorial/README.md) of these packages has the same nine steps as the Luau tutorial
+of netweave, under the same titles, then the same worked example and the same list of mistakes.
+Three things in the Luau one do not apply here: installing by copying `src`, turning the type
+solver on, and requiring the declarations before anything yields.
+
+Two things the Luau pages say were measured differently in this repository, and the pages here
+follow the measurement:
+
+- A policy's refusal is not printed on the console by default. The rule `authorize` is `"off"`
+  until `nw.configure` sets it ([Step 5](tutorial/step5-refusals.md)).
+- An observer attached with `nw.observe` does not replace the console's output. Both print.
