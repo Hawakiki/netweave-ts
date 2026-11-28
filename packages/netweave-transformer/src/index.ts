@@ -34,6 +34,7 @@ import type * as ts from "typescript";
 import { register, track } from "./declarations";
 import { describe, isError, NAME, textDiagnostic, type Severity, type Ts } from "./diagnostics";
 import { bind, checkBindings, compileHandlers, type Bound, type HandlerPlan } from "./handlers";
+import { hintsOf } from "./hints";
 import { checkLimits, measure, type Measured } from "./limits";
 import { compileMacros, type FilePlan } from "./macros";
 import { pathOf, placesOf, projectOf } from "./places";
@@ -488,10 +489,15 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 				When this stops the build, roblox-ts shows nothing of its own, so the program's diagnostics
 				of every category go with it, and no file changes. When it does not, roblox-ts reports them
 				itself, and adding them here would show each twice; what is left of this transformer's own
-				is its warnings.
+				is its warnings. A diagnostic of the program's that netweave can say more of is followed by
+				that line (hints.ts), which is worked out here and only here, so a build that goes through
+				pays nothing for it.
 			*/
 			const stops = own.some(isError) || original.some(one => one.category === ts.DiagnosticCategory.Error);
-			if (stops) return { diagnostics: [...original, ...own], ...NOTHING };
+			if (stops) {
+				const hints = hintsOf(ts, program, original, macros.decorators);
+				return { diagnostics: [...original.flatMap(one => [one, ...(hints.has(one) ? [hints.get(one)!] : [])]), ...own], ...NOTHING };
+			}
 			return { diagnostics: own, plans: macros.plans, handlers: handlers.plans, imports: whole.imports, compiled: whole.compiled };
 		});
 		if (changed === undefined) return made;

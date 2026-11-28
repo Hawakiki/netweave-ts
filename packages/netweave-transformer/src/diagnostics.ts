@@ -39,6 +39,14 @@ export function nodeDiagnostic(node: ts.Node, messageText: string, severity: Sev
 	};
 }
 
+/* DiagnosticCategory.Message: rbxtsc prints it as `message TS netweave: ...` and counts it as nothing. */
+const MESSAGE = 3 as ts.DiagnosticCategory.Message;
+
+/* A line about `of`, placed where `of` is. */
+export function noteDiagnostic(of: ts.Diagnostic, messageText: string): ts.Diagnostic {
+	return { category: MESSAGE, code: CODE, messageText, file: of.file, start: of.start, length: of.length };
+}
+
 export function describe(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }

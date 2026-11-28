@@ -133,7 +133,7 @@ export const notAnObserver: nw.Observer = (_rejection: number) => {}; // netweav
 // Keys -----------------------------------------------------------------------------------------
 
 // A28. A misspelt key, which the runtime ignores while the author believes a ceiling is set.
-export const typoKey = nw.command({ data: X, rate: 20, authorize: allow, maxbytes: 4 }); // netweave:reject Forbidden<"maxbytes is not a key of nw.command">
+export const typoKey = nw.command({ data: X, rate: 20, authorize: allow, maxbytes: 4 }); // netweave:reject Forbidden<"nw.command has no `maxbytes`. Did you mean `maxBytes`? It takes data, rate, burst, maxBytes, authorize —
 
 // A29. A key of another class keeps that class's reason.
 export const wrongClassKey = nw.command({ data: X, rate: 20, authorize: allow, store: hpStore }); // netweave:reject Forbidden<"Only replicate reads from a store and names a subject.">
@@ -148,7 +148,7 @@ export const typoBurst = nw.intent({ data: X, rate: 60, burst: "60" }); // netwe
 export const typoUnreliable = nw.event({ data: X, audience: nw.audience.everyone, unreliable: "yes" }); // netweave:reject Type 'string' is not assignable to type 'boolean | undefined'
 
 // A33. A misspelt key on an outbound class.
-export const typoOnEvent = nw.event({ data: X, audience: nw.audience.everyone, ratelimit: 5 }); // netweave:reject Forbidden<"ratelimit is not a key of nw.event">
+export const typoOnEvent = nw.event({ data: X, audience: nw.audience.everyone, ratelimit: 5 }); // netweave:reject Forbidden<"nw.event has no `ratelimit`. It takes data, audience, unreliable —
 
 // A channel is opaque, so switching a guarantee off takes a cast. The original's fields are read-only.
 const guarded = nw.namespace("guarded", { fire: nw.command({ data: X, rate: 10, authorize: allow }) });

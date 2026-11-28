@@ -89,6 +89,8 @@ try {
 	Add-Step "transformer-versions" @("node", "tools/check-transformer.mjs", "versions") @("transformer-build", "pack")
 	Add-Step "transformer-generated" @("node", "tools/check-transformer.mjs", "generated") @("transformer-build", "pack")
 	Add-Step "transformer-refused" @("node", "tools/check-transformer.mjs", "refused") @("transformer-build", "pack")
+	# The line the build adds after an error of TypeScript's: a misspelt key, a mishandled handler (hints.ts).
+	Add-Step "transformer-hints" @("node", "tools/check-transformer.mjs", "hints") @("transformer-build", "pack")
 	# What takes the whole program to say (PLAN-M1 Phase 3): declarations, limits, channels nothing uses.
 	Add-Step "transformer-declared" @("node", "tools/check-transformer.mjs", "declared") @("transformer-build", "pack")
 	Add-Step "transformer-limits" @("node", "tools/check-transformer.mjs", "limits") @("transformer-build", "pack")

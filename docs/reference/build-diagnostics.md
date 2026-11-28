@@ -28,7 +28,9 @@ The path is from the folder `rbxtsc` ran in. One that is about the whole build h
   does not get as far as printing them itself.
 - A warning is printed and the build goes on.
 - One place gets one diagnostic. Where TypeScript already reports an error inside a macro call or
-  on a decorator, the transformer adds nothing to it.
+  on a decorator, the transformer reports no error of its own there. When it knows what that error
+  means to netweave, it prints one `message` line after it ([A line after an error of
+  TypeScript's](#a-line-after-an-error-of-typescripts)).
 - The editor shows none of these. They are found by building. What can be said as a type error is
   a type error instead, and the editor shows those.
 
@@ -499,3 +501,69 @@ Errors.
 Warning by default, with the unused channels: `"unused"` in the plugins entry makes it an error or
 turns it off. The handlers of the class never attach, because nothing does `new`. The build says
 nothing when the class is passed somewhere as a value, since what receives it may construct it.
+
+## A line after an error of TypeScript's
+
+When the build stops, some errors of TypeScript's are followed by one line of the transformer's,
+in the `message` category, at the same place. The error is TypeScript's and stays as it is. The line
+says what to write instead. It is not an error of its own, and a build that goes through never
+works it out.
+
+<!-- docs:shape the form of what rbxtsc prints, with a made-up place -->
+```text
+src/shared/net.ts:9:33 - error TS2322: Type 'number' is not assignable to type 'Forbidden<"nw.command has no `rates`. It takes data, rate, burst, maxBytes, authorize — check the spelling, because a key that is ignored looks exactly like one that worked.">'.
+
+9  fire: nw.command({ data: schema<Shot>(), rates: 10, authorize: anyone }),
+                                            ~~~~~
+
+src/shared/net.ts:9:33 - message TS netweave: nw.command has no `rates`. Did you mean `rate`?
+
+9  fire: nw.command({ data: schema<Shot>(), rates: 10, authorize: anyone }),
+                                            ~~~~~
+```
+
+### A key a channel or nw.configure does not have
+
+<!-- docs:messages -->
+```text
+‹class› has no `‹key›`. Did you mean `‹key›`?
+‹class› has no `‹key›`. It takes ‹keys›.
+nw.configure has no ‹setting, rule or limit› `‹key›`. Did you mean `‹key›`?
+nw.configure has no ‹setting, rule or limit› `‹key›`. Known ‹setting, rule or limit›s: ‹keys›.
+```
+
+After the error for a key the declaration does not take. The error itself already lists the keys,
+and names the right one when the two differ only in case (`timeOut` for `timeout`). This line names
+the closest key by spelling (`rates` for `rate`, `queueCapacitiy` for `queueCapacity`), or lists the
+keys when none is close: at most a third of the letters may differ, and at least one.
+
+### A method the decorator refuses
+
+<!-- docs:messages -->
+```text
+‹decorator› goes on a method of the class, not on the class: move it above the method that handles ‹view›.
+‹decorator› goes on a method, and `‹property›` is a property that holds a function: write it as a method, ‹property›(‹parameters›) { ... }.
+`‹method›` is async, and what it returns is the answer itself, not a Promise of one: remove `async`, and answer before the method returns.
+`‹method›` is async, and a handler must not be: ctx is recycled the moment it returns. Remove `async`, copy the fields you need and task.spawn the rest.
+‹view› is a client's view, and a client is handed no ctx: remove `‹parameter›`, so the method is ‹method›(‹parameters›).
+‹view› hands the method ‹count› values and no more: remove ‹parameters›.
+‹view› is a signal's view, whose payload is nw.Untrusted<T>: take `‹parameter›` as ‹type›, or declare the channel with nw.command and a policy, whose handler receives nw.Trusted<T>.
+‹view› hands `‹parameter›` undefined when its subject goes away: take it as ‹type› | undefined.
+```
+
+After TypeScript's "Unable to resolve signature of … decorator" on `@listen` or `@handle`, when
+the method and the view show which mistake it is:
+
+| Written | The line |
+| --- | --- |
+| `@listen` above a class | goes on a method of the class |
+| `@listen` above a property that holds an arrow function | write it as a method |
+| `async` on a method under `@handle` | what it returns is the answer itself |
+| `async` on a method under `@listen` | a handler must not be async |
+| `ctx` first on a method that listens to a client's view | a client is handed no ctx |
+| A parameter after the value | the view hands the method that many values |
+| `nw.Trusted<T>` for the payload of a signal | take it as `nw.Untrusted<T>`, or declare a command |
+| A replicated value without `undefined` | take it as `T \| undefined` |
+
+Any other refusal, such as a payload or an answer of another type, gets no line: TypeScript's
+error names the two types.

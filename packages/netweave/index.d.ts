@@ -53,10 +53,40 @@ type DeepReadonly<T> = T extends Primitive | Datatype | undefined
 	Refuses keys outside `K`, even through a variable, where TypeScript's own excess-property check does
 	not look. `S` is inferred backwards through a homomorphic mapped type rather than intersected in:
 	intersecting turns `maxBytes: "4"` into "not assignable to never", and this keeps "to number".
+
+	The message is the original's (Channel.luau `permit`): the key, the keys the class takes in `Takes`,
+	which is a tuple so that their order is the one written and not a union's, and the key of `Takes`
+	the written one is but for case, when there is one. A key of `K` that is not in `Takes` is one the
+	spec forbids with its own message.
 */
-type OnlyKeys<S, K, Where extends string> = {
-	readonly [P in keyof S]: P extends K ? unknown : Forbidden<`${P & string} is not a key of ${Where}`>;
+type OnlyKeys<S, K, Where extends string, Takes extends readonly string[]> = {
+	readonly [P in keyof S]: P extends K
+		? unknown
+		: Forbidden<`${Where} has no \`${P & string}\`.${CaseHint<P & string, Takes>} It takes ${Joined<Takes>} — check the spelling, because a key that is ignored looks exactly like one that worked.`>;
 };
+
+/* The same for nw.configure, in the words of the original's (Config.luau `refuse`): `Known` is sorted as those are. */
+type KnownKeys<S, Known extends readonly string[], Field extends string> = {
+	readonly [P in keyof S]: P extends Known[number]
+		? unknown
+		: Forbidden<`nw.configure: no such ${Field} \`${P & string}\`.${CaseHint<P & string, Known>} Known ${Field}s: ${Joined<Known>}`>;
+};
+
+/* `a, b, c`. */
+type Joined<L extends readonly string[]> = L extends readonly [infer H extends string, ...infer R extends readonly string[]]
+	? R extends readonly []
+		? H
+		: `${H}, ${Joined<R>}`
+	: "";
+
+/* The first of `L` that is `P` but for case, or never: `timeout` for `timeOut`, `maxBytes` for `maxbytes`. */
+type SameButCase<P extends string, L extends readonly string[]> = L extends readonly [infer H extends string, ...infer R extends readonly string[]]
+	? Lowercase<H> extends Lowercase<P>
+		? H
+		: SameButCase<P, R>
+	: never;
+
+type CaseHint<P extends string, L extends readonly string[]> = [SameButCase<P, L>] extends [never] ? "" : ` Did you mean \`${SameButCase<P, L>}\`?`;
 
 type NonEmpty<R, M extends string> = [keyof R] extends [never] ? Forbidden<M> : R;
 
@@ -187,6 +217,22 @@ type LooseKeys = keyof LooseSpec<AnyType>;
 type QueryKeys = keyof QuerySpec<AnyType, AnyType>;
 type PublishKeys = keyof PublishSpec<AnyType, nw.Scope>;
 type ReplicateKeys = keyof ReplicateSpec<AnyType, AnyType, nw.Scope>;
+
+/*
+	The keys each class takes, which its refusal of any other lists, in the order of the original's
+	`permit`. Written by hand, because a union has no order to print, and so held against the spec in
+	tests/types/extra_ok.ts: every key of it that is not forbidden, and no other.
+*/
+type CommandTakes = ["data", "rate", "burst", "maxBytes", "authorize"];
+type LooseTakes = ["data", "rate", "burst", "maxBytes", "unreliable"];
+type QueryTakes = ["args", "returns", "rate", "burst", "maxBytes", "timeout", "authorize"];
+type PublishTakes = ["data", "audience", "unreliable"];
+type ReplicateTakes = ["subject", "data", "audience", "store"];
+
+/* What nw.configure knows, sorted as the original sorts them, and held against `nw.Settings`, `nw.Rules` and `nw.Limits` there too. */
+type SettingNames = ["contextGuard", "limits", "rules"];
+type RuleNames = ["authorize", "budget", "direction", "handler", "parse", "protocol", "query", "queue", "rateUnbounded", "replicate", "send"];
+type LimitNames = ["baselinesPerClient", "callsInFlight", "pendingPerBatch", "queueCapacity", "repeatsPerDiagnostic", "resyncTicks", "unreliableBytes"];
 
 type Published<C extends nw.Class, S extends nw.Scope, T> = nw.Channel<
 	C,
@@ -935,7 +981,7 @@ declare namespace nw {
 	 * inside the declared rate, and approved.
 	 */
 	function command<D extends AnyType, K = unknown>(
-		spec: CommandSpec<D> & OnlyKeys<K, CommandKeys, "nw.command">,
+		spec: CommandSpec<D> & OnlyKeys<K, CommandKeys, "nw.command", CommandTakes>,
 	): Channel<"command", Inbound<Trusted<PayloadOf<D>>>, Sender<PayloadOf<D>>>;
 
 	/**
@@ -944,7 +990,7 @@ declare namespace nw {
 	 * however often `send` is called.
 	 */
 	function intent<D extends AnyType, K = unknown>(
-		spec: LooseSpec<D> & OnlyKeys<K, LooseKeys, "nw.intent">,
+		spec: LooseSpec<D> & OnlyKeys<K, LooseKeys, "nw.intent", LooseTakes>,
 	): Channel<"intent", Inbound<PayloadOf<D>>, Sender<PayloadOf<D>>>;
 
 	/**
@@ -952,22 +998,22 @@ declare namespace nw {
 	 * not fit a function that wants `Trusted<T>`.
 	 */
 	function signal<D extends AnyType, K = unknown>(
-		spec: LooseSpec<D> & OnlyKeys<K, LooseKeys, "nw.signal">,
+		spec: LooseSpec<D> & OnlyKeys<K, LooseKeys, "nw.signal", LooseTakes>,
 	): Channel<"signal", Inbound<Untrusted<PayloadOf<D>>>, Sender<PayloadOf<D>>>;
 
 	/** A request that expects an answer, authorized like a command. */
 	function query<A extends AnyType, R extends AnyType, K = unknown>(
-		spec: QuerySpec<A, R> & OnlyKeys<K, QueryKeys, "nw.query">,
+		spec: QuerySpec<A, R> & OnlyKeys<K, QueryKeys, "nw.query", QueryTakes>,
 	): Channel<"query", Handling<Trusted<PayloadOf<A>>, PayloadOf<R>>, Invoker<PayloadOf<A>, PayloadOf<R>>>;
 
 	/** Server to client, the current value of a subject, every time you publish it. */
 	function state<D extends AnyType, S extends Scope, K = unknown>(
-		spec: PublishSpec<D, S> & OnlyKeys<K, PublishKeys, "nw.state">,
+		spec: PublishSpec<D, S> & OnlyKeys<K, PublishKeys, "nw.state", PublishTakes>,
 	): Published<"state", S, PayloadOf<D>>;
 
 	/** Server to client, something that happened once. */
 	function event<D extends AnyType, S extends Scope, K = unknown>(
-		spec: PublishSpec<D, S> & OnlyKeys<K, PublishKeys, "nw.event">,
+		spec: PublishSpec<D, S> & OnlyKeys<K, PublishKeys, "nw.event", PublishTakes>,
 	): Published<"event", S, PayloadOf<D>>;
 
 	/**
@@ -975,7 +1021,7 @@ declare namespace nw {
 	 * it: `store` is read once a tick, and each client is sent what it is missing.
 	 */
 	function replicate<U extends AnyType, D extends AnyType, S extends Scope, K = unknown>(
-		spec: ReplicateSpec<U, D, S> & OnlyKeys<K, ReplicateKeys, "nw.replicate">,
+		spec: ReplicateSpec<U, D, S> & OnlyKeys<K, ReplicateKeys, "nw.replicate", ReplicateTakes>,
 	): Channel<"replicate", Nothing, Mirror<PayloadOf<U>, PayloadOf<D>>>;
 
 	// Views -------------------------------------------------------------------------------------
@@ -1183,10 +1229,10 @@ declare namespace nw {
 	/** Sets severities and limits. Call it before declaring channels: limits are read when they are built. */
 	function configure<K = unknown, R = unknown, L = unknown>(
 		settings: {
-			readonly rules?: Rules & OnlyKeys<R, keyof Rules, "rules">;
-			readonly limits?: Limits & OnlyKeys<L, keyof Limits, "limits">;
+			readonly rules?: Rules & KnownKeys<R, RuleNames, "rule">;
+			readonly limits?: Limits & KnownKeys<L, LimitNames, "limit">;
 			readonly contextGuard?: boolean;
-		} & OnlyKeys<K, keyof Settings, "nw.configure">,
+		} & KnownKeys<K, SettingNames, "setting">,
 	): Snapshot;
 
 	const config: {

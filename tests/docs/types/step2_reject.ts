@@ -16,7 +16,7 @@ export const approved = nw.event({ data: schema<Loadout>(), audience: nw.audienc
 export const budgeted = nw.event({ data: schema<Loadout>(), audience: nw.audience.owner, rate: 5 }); // error: The server is the sender on this class, so there is nobody to budget.
 
 // A key the class does not have.
-export const misspelt = nw.command({ data: schema<Equip>(), rate: 5, authorize: mayEquip, maxbytes: 4 }); // error: maxbytes is not a key of nw.command
+export const misspelt = nw.command({ data: schema<Equip>(), rate: 5, authorize: mayEquip, maxbytes: 4 }); // error: nw.command has no `maxbytes`. Did you mean `maxBytes`?
 
 // A type that does not say how it is carried.
 export const unsized = schema<{ slot: number }>(); // error: schema<T>: slot is a number without a width; write nw.u8, nw.i16<-300, 300>, nw.f32 or nw.Quantized<0, 1, 0.25>

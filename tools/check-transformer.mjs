@@ -19,6 +19,9 @@
 	    node tools/check-transformer.mjs refused         (X4) what the type of schema<T>() cannot refuse, each once
 	    node tools/check-transformer.mjs declared        (X1 to X3, N1) declarations and configurations the build
 	                                                     cannot load in time on both sides, each once
+	    node tools/check-transformer.mjs hints           a misspelt key and a mishandled handler: TypeScript's error
+	                                                     as a build without the transformer words it, and after it
+	                                                     the line of hints.ts, in the message category
 	    node tools/check-transformer.mjs limits          (N2) unreliable channels that can be over the limit
 	    node tools/check-transformer.mjs unused          (N3) channels not used from both ends: a warning each,
 	                                                     the build goes on, and none for what cannot be followed
@@ -227,18 +230,25 @@ function diagnosticsOf(output) {
 	return found;
 }
 
-/* The `// expect: <code>` and `// warn: <code>` markers of a fixture. */
+/*
+	The `// expect: <code>`, `// warn: <code>` and `// note: netweave <words>` markers of a fixture. A note
+	is the line the build adds after an error of TypeScript's (hints.ts), in the message category, so a
+	line can carry an `expect` and then a `note`.
+*/
+const CATEGORIES = { expect: "error", warn: "warning", note: "message" };
+
 function expectedOf(fixture) {
 	const found = [];
 	for (const file of sourcesOf(fixture)) {
 		fs.readFileSync(file, "utf8")
 			.split(/\r?\n/)
 			.forEach((text, index) => {
-				const marker = /\/\/ (expect|warn): (\S+)(?: (.*\S))?\s*$/.exec(text);
-				if (!marker) return;
-				const code = marker[2].replace(/^TS/, "");
-				if (code === "netweave" && marker[3] === undefined) fail(`${relative(file)}:${index + 1} expects netweave without saying what it says`);
-				found.push({ file: relative(file), line: index + 1, code, words: marker[3], category: marker[1] === "warn" ? "warning" : "error" });
+				for (const marker of text.matchAll(/\/\/ (expect|warn|note): (\S+)(?: (?!\/\/ (?:expect|warn|note): )(.*?\S))?\s*(?=\/\/ (?:expect|warn|note): |$)/g)) {
+					const code = marker[2].replace(/^TS/, "");
+					if (code === "netweave" && marker[3] === undefined) fail(`${relative(file)}:${index + 1} expects netweave without saying what it says`);
+					if (marker[1] === "note" && code !== "netweave") fail(`${relative(file)}:${index + 1} notes ${code}, and only netweave adds a note`);
+					found.push({ file: relative(file), line: index + 1, code, words: marker[3], category: CATEGORIES[marker[1]] });
+				}
 			});
 	}
 	if (found.length === 0) fail(`tests/transformer/src/${fixture} expects nothing, so nothing would be checked`);
@@ -1124,6 +1134,48 @@ async function watch() {
 	return "rbxtsc -w: a module that declares was added, and each script was warned of until it was saved and compiled with the new import";
 }
 
+/*
+	The line hints.ts adds after an error of TypeScript's: a key of a declaration or of nw.configure that
+	is misspelt (`misspelt`), and a handler TypeScript cannot resolve the decorator of (`mishandled`). Each
+	error once, worded as a build without the transformer words it, and after it its line, once, in the
+	message category; and none after an error it has nothing to add to. Without the warnings of N3, which
+	`mishandled` would earn on every channel.
+*/
+function hints() {
+	const told = [];
+	for (const [fixture, decorated] of [
+		["misspelt", false],
+		["mishandled", true],
+	]) {
+		const build = (name, withIt) => (decorated ? rbxtscDecorated(fixture, name, withIt) : rbxtsc(fixture, name, withIt));
+		const expected = expectedOf(fixture);
+		const notes = expected.filter(one => one.category === "message");
+		if (notes.length === 0) fail(`tests/transformer/src/${fixture} notes nothing, so no line of hints.ts would be checked`);
+		const bare = build(`${fixture}-bare`, false);
+		expectFailure(bare, fixture);
+		compare(diagnosticsOf(bare.output), expected.filter(one => one.category !== "message"), bare);
+
+		const withIt = build(fixture, { unused: "off" });
+		expectFailure(withIt, fixture);
+		const found = diagnosticsOf(withIt.output);
+		compare(found, expected, withIt);
+		for (const one of found.filter(one => one.code !== "netweave")) {
+			const same = diagnosticsOf(bare.output).find(other => where(other) === where(one));
+			if (same.message !== one.message) fail(`${where(one)} says "${one.message}", and TypeScript says "${same.message}"`);
+		}
+		/* Right after the error it is about: the next diagnostic printed after it, at the same place. */
+		for (const [index, one] of found.entries()) {
+			if (one.category !== "message") continue;
+			const before = found[index - 1];
+			if (before === undefined || before.category !== "error" || before.file !== one.file || before.line !== one.line) {
+				fail(`${where(one)} is not right after the error of its line\n${withIt.output}`);
+			}
+		}
+		told.push(`${fixture} ${notes.length} of ${expected.length - notes.length}`);
+	}
+	return `a line after the errors it has something to add to, in the message category, each once and the error as TypeScript words it (${told.join(", ")})`;
+}
+
 // Handlers (PLAN-M2) --------------------------------------------------------------------------------
 
 /*
@@ -1205,8 +1257,9 @@ function unbound() {
 	/* Its decorators and the game's own: TypeScript resolves none of them without the option. */
 	const theirs = found.filter(one => one.code === "1241" && one.file.endsWith("/decorated.ts")).length;
 	if (theirs < ATTACHED.server + ATTACHED.client) fail(`TypeScript refused ${theirs} decorators of the bound fixture, which has ${ATTACHED.server + ATTACHED.client} of netweave's\n${plain.output}`);
-	const own = expected.filter(one => one.code === "netweave").length;
-	return `${own} refusals of the build's and ${expected.length - own} of TypeScript's, each once where it is; without experimentalDecorators, one diagnostic that names it`;
+	const own = expected.filter(one => one.code === "netweave" && one.category === "error").length;
+	const notes = expected.filter(one => one.category === "message").length;
+	return `${own} refusals of the build's and ${expected.length - own - notes} of TypeScript's, each once where it is, and ${notes} lines after TypeScript's; without experimentalDecorators, one diagnostic that names it`;
 }
 
 /*
@@ -1891,6 +1944,7 @@ const STAGES = [
 	{ name: "generated", needs: [built, installed], makes: [path.join(out, "generated")], work: generated },
 	{ name: "refused", needs: [built, installed], makes: [path.join(out, "refused")], work: refused },
 	{ name: "declared", needs: [built, installed], makes: [path.join(out, "declared")], work: declared },
+	{ name: "hints", needs: [built, installed], makes: ["misspelt", "misspelt-bare", "mishandled", "mishandled-bare"].map(name => path.join(out, name)), work: hints },
 	{ name: "limits", needs: [built, installed], makes: [path.join(out, "limits")], work: limits },
 	{ name: "unused", needs: [built, installed], makes: [path.join(out, "unused")], work: unused },
 	{ name: "partial", needs: [built, installed], makes: [path.join(out, "partial")], work: partial },
