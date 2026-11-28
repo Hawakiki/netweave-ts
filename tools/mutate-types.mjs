@@ -193,9 +193,42 @@ const MUTATIONS = [
 	},
 	{
 		name: "OnlyKeys lets every key through",
-		find: "P extends K ? unknown : Forbidden<`${P & string} is not a key of ${Where}`>;",
-		replace: "unknown;",
-		quiet: ["A28", "A33", "G1", "G3", "G5", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10"],
+		find: "readonly [P in keyof S]: P extends K\n\t\t? unknown",
+		replace: "readonly [P in keyof S]: P extends unknown\n\t\t? unknown",
+		quiet: ["A28", "A33", "V1", "V2", "V3", "V4", "V5", "V6", "V7"],
+	},
+	{
+		name: "KnownKeys lets every key through",
+		find: "readonly [P in keyof S]: P extends Known[number]\n\t\t? unknown",
+		replace: "readonly [P in keyof S]: P extends unknown\n\t\t? unknown",
+		quiet: ["G1", "G3", "G5", "V8", "V9", "V10", "V11", "V12"],
+	},
+	// What a refusal of a misspelt key lists, and suggests. A list typed by hand drifts.
+	{
+		name: "a key a class takes left out of its list",
+		find: 'type CommandTakes = ["data", "rate", "burst", "maxBytes", "authorize"];',
+		replace: 'type CommandTakes = ["data", "rate", "maxBytes", "authorize"];',
+		breaks: ["extra_ok.ts"],
+		only: ["extra_ok.ts", "equal_ok.ts"],
+	},
+	{
+		name: "a key a class forbids in its list",
+		find: 'type ReplicateTakes = ["subject", "data", "audience", "store"];',
+		replace: 'type ReplicateTakes = ["subject", "data", "audience", "store", "unreliable"];',
+		breaks: ["extra_ok.ts"],
+		only: ["extra_ok.ts", "equal_ok.ts"],
+	},
+	{
+		name: "a limit left out of what nw.configure knows",
+		find: '"callsInFlight", "pendingPerBatch", ',
+		replace: '"callsInFlight", ',
+		breaks: ["extra_ok.ts"],
+		only: ["extra_ok.ts", "equal_ok.ts"],
+	},
+	{
+		name: "no case hint",
+		find: "type CaseHint<P extends string, L extends readonly string[]> = [SameButCase<P, L>] extends [never] ? \"\" : ` Did you mean \\`${SameButCase<P, L>}\\`?`;",
+		replace: 'type CaseHint<P extends string, L extends readonly string[]> = "";',
 	},
 	// Handlers
 	{

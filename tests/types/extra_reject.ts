@@ -1,4 +1,4 @@
-// netweave:expect 84
+// netweave:expect 86
 /*
 	What must not type-check here and has no case in the original's rejection files: what Luau's
 	analyzer accepts in silence, what only TypeScript can get wrong, and every class by name where the
@@ -321,43 +321,49 @@ export const p23b = nw.signal(borrowed); // netweave:reject Forbidden<"A channel
 
 // V1. A misspelt key on a command.
 const v1Spec = { data: X, rate: 1, authorize: allow, maxbytes: 4 };
-export const v1 = nw.command(v1Spec); // netweave:reject Forbidden<"maxbytes is not a key of nw.command">
+export const v1 = nw.command(v1Spec); // netweave:reject Forbidden<"nw.command has no `maxbytes`. Did you mean `maxBytes`? It takes data, rate, burst, maxBytes, authorize —
 
 // V2. On an intent.
 const v2Spec = { data: X, rate: 1, bursts: 4 };
-export const v2 = nw.intent(v2Spec); // netweave:reject Forbidden<"bursts is not a key of nw.intent">
+export const v2 = nw.intent(v2Spec); // netweave:reject Forbidden<"nw.intent has no `bursts`. It takes data, rate, burst, maxBytes, unreliable —
 
 // V3. On a signal, P23 of the spike.
 const v3Spec = { data: X, rate: 1, authorise: 1 };
-export const v3 = nw.signal(v3Spec); // netweave:reject Forbidden<"authorise is not a key of nw.signal">
+export const v3 = nw.signal(v3Spec); // netweave:reject Forbidden<"nw.signal has no `authorise`. It takes data, rate, burst, maxBytes, unreliable —
 
 // V4. On a query.
 const v4Spec = { args: X, returns: X, rate: 1, timeout: 1, authorize: allow, timeOut: 5 };
-export const v4 = nw.query(v4Spec); // netweave:reject Forbidden<"timeOut is not a key of nw.query">
+export const v4 = nw.query(v4Spec); // netweave:reject Forbidden<"nw.query has no `timeOut`. Did you mean `timeout`? It takes args, returns, rate, burst, maxBytes, timeout, authorize —
 
 // V5. On a state.
 const v5Spec = { data: X, audience: everyone, Unreliable: true };
-export const v5 = nw.state(v5Spec); // netweave:reject Forbidden<"Unreliable is not a key of nw.state">
+export const v5 = nw.state(v5Spec); // netweave:reject Forbidden<"nw.state has no `Unreliable`. Did you mean `unreliable`? It takes data, audience, unreliable —
 
 // V6. On an event.
 const v6Spec = { data: X, audience: everyone, ratelimit: 5 };
-export const v6 = nw.event(v6Spec); // netweave:reject Forbidden<"ratelimit is not a key of nw.event">
+export const v6 = nw.event(v6Spec); // netweave:reject Forbidden<"nw.event has no `ratelimit`. It takes data, audience, unreliable —
 
 // V7. On a replicated channel.
 const v7Spec = { subject: t.u16, data: X, audience: everyone, store, stores: 1 };
-export const v7 = nw.replicate(v7Spec); // netweave:reject Forbidden<"stores is not a key of nw.replicate">
+export const v7 = nw.replicate(v7Spec); // netweave:reject Forbidden<"nw.replicate has no `stores`. It takes subject, data, audience, store —
 
 // V8. A top-level setting.
 const v8Settings = { contextGuards: true };
-nw.configure(v8Settings); // netweave:reject Forbidden<"contextGuards is not a key of nw.configure">
+nw.configure(v8Settings); // netweave:reject Forbidden<"nw.configure: no such setting `contextGuards`. Known settings: contextGuard, limits, rules">
 
 // V9. A rule.
 const v9Settings: { rules: { handlers: nw.Severity } } = { rules: { handlers: "warn" } };
-nw.configure(v9Settings); // netweave:reject Forbidden<"handlers is not a key of rules">
+nw.configure(v9Settings); // netweave:reject Forbidden<"nw.configure: no such rule `handlers`. Known rules: authorize, budget, direction, handler, parse, protocol, query, queue, rateUnbounded, replicate, send">
 
 // V10. A limit.
 const v10Settings = { limits: { queueCapacitiy: 8 } };
-nw.configure(v10Settings); // netweave:reject Forbidden<"queueCapacitiy is not a key of limits">
+nw.configure(v10Settings); // netweave:reject Forbidden<"nw.configure: no such limit `queueCapacitiy`. Known limits: baselinesPerClient, callsInFlight, pendingPerBatch, queueCapacity, repeatsPerDiagnostic, resyncTicks, unreliableBytes">
+
+// V11. A limit in the wrong case, which the refusal names the right one of. A28 and V4 are a command's and a query's.
+nw.configure({ limits: { queuecapacity: 8 } }); // netweave:reject Forbidden<"nw.configure: no such limit `queuecapacity`. Did you mean `queueCapacity`? Known limits: baselinesPerClient,
+
+// V12. A rule in the wrong case.
+nw.configure({ rules: { RateUnbounded: "off" } }); // netweave:reject Forbidden<"nw.configure: no such rule `RateUnbounded`. Did you mean `rateUnbounded`? Known rules: authorize,
 
 // P9. A severity that is not one of the three. The original only refuses it at startup.
 nw.configure({ rules: { parse: "loud" } }); // netweave:reject '"loud"' is not assignable to type 'Severity | undefined'

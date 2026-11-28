@@ -779,8 +779,25 @@ R7 `t.map`/`t.set` 에 길이를 선언할 수 없어 상한이 늘 65535 항목
 - N2·N3 의 남은 불확실성(§6 Phase 3): 함수 안의 `nw.configure` 가 올린 한도, 래퍼 함수를 거친 사용, node_modules 패키지 안의 선언.
 - Studio 에서 `tests/transformer/out/race/race.rbxl`(M0 게임을 transformer 로 지은 것)을 따로 여는 일은 하지 않는다: M1-S1 place 가 같은
   스크립트 구성(netweave 만 import 하는 스크립트)을 transformer 로 지어 실제 엔진에서 본다.
-- **did-you-mean(0.2 후보)**: 틀린 키에 맞는 키를 제안한다. 타입 층(에디터와 빌드 모두)은 `OnlyKeys` 에서 `Lowercase` 로 비교해
+- ~~**did-you-mean(0.2 후보)**: 틀린 키에 맞는 키를 제안한다. 타입 층(에디터와 빌드 모두)은 `OnlyKeys` 에서 `Lowercase` 로 비교해
   대소문자만 다른 키를 제안하고(코디네이터 시험: `timeOut` → `timeout`, `maxbytes` → `maxBytes` 는 잡고 `rates` 는 못 잡음), 원본처럼
   받는 키 목록("It takes ...")을 붙인다. transformer 층(빌드만, 에디터에는 안 보임)은 빌드가 실패할 때 `programDiagnostics`
   (`packages/netweave-transformer/src/index.ts`) 자리에서 편집 거리로 키를 제안하고, `@listen` 의 Trusted/Untrusted 불일치 같은
-  netweave 의미를 한 줄 덧붙인다. 실패한 빌드에서만 계산한다.
+  netweave 의미를 한 줄 덧붙인다. 실패한 빌드에서만 계산한다.~~
+  - 2026-11-29 한 일(did-you-mean 워크트리, `bf1bb3f`. 0.1.0 은 이미 나갔으므로 다음 버전에 들어간다):
+    - 타입 층(`index.d.ts`): 거부 문구를 원본 `Channel.luau`·`Config.luau` 꼴로 바꿨다. 전 `rates is not a key of nw.command`,
+      후 ``nw.command has no `rates`. It takes data, rate, burst, maxBytes, authorize — check the spelling, …``. 대소문자만 다르면
+      ``Did you mean `maxBytes`?`` 가 붙는다. configure 는 ``nw.configure: no such rule `handlers`. Known rules: …``(정렬된 목록).
+      받는 키 목록은 손으로 적은 튜플이고, `tests/types/extra_ok.ts` 가 그 튜플을 스펙의 키와 `Equal` 로 맞춘다.
+      `tools/mutate-types.mjs` 변이 93개 모두 잡힌다. `types` 단계 시간은 중앙값 1.538 → 1.546초(8회씩 번갈아)로 잡음 안이다.
+    - 타입 층에서 오류 사슬은 줄지 않았다(`extra_reject.ts:356` 1199 → 1432자, 8단 그대로). 그래서 transformer 층을 둔다.
+    - transformer 층(`hints.ts`): 빌드가 멈출 때만, TypeScript 오류 바로 뒤에 같은 자리로 `message TS netweave: …` 한 줄을 끼운다.
+      category 는 Message 라 rbxtsc 가 오류 수로 세지 않는다. 키는 편집 거리로 고른다(`rates` → `rate`, `handlers` → `handler`,
+      `queueCapacitiy` → `queueCapacity`). 데코레이터는 TS1241·TS1240·TS1238 에서 알려진 실수 8가지(signal 에 Trusted, async,
+      매개변수 초과, 화살표 함수 속성, replicate 의 `undefined`, 클라이언트 뷰의 ctx, 클래스 위)에 한 줄을 붙이고, 모르는 경우는
+      아무것도 붙이지 않는다. 표는 `docs/reference/build-diagnostics.md`.
+    - 검사: `check-transformer.mjs hints`(fixture `misspelt`, `mishandled`). TypeScript 문구가 transformer 없는 빌드와 같고, 안내 줄이
+      제 오류 바로 뒤에 한 번씩 있는지 본다. `hintsOf` 를 빈 Map 으로 바꾼 transformer, `handlerHint` 만 끈 transformer 에서 이 단계가
+      실패하는 것을 확인했다.
+    - 남은 것: 인라인 `nw.query` 선언에서 키 하나가 틀리면 `returns: t.u8` 에도 TS2741("A query cannot return a top-level optional")이
+      난다. `9a1e9bb` 에서도 같아서 이번 변경과 무관하며, 고치지 않았다.

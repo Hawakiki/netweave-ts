@@ -64,7 +64,7 @@ Each of these compiles, or passes the analyzer, in Luau and is a type error in r
 | A channel's own fields | readable | opaque |
 | `t.instance("Sound")` | its payload is `Instance` | its payload is `Sound` |
 | The result of `nw.all` | typed as a policy that can be configured, and configuring it always raises | cannot be called |
-| A key a class does not have, passed in a variable | accepted | refused: `maxbytes is not a key of nw.command` |
+| A key a class does not have, passed in a variable | accepted | refused: ``nw.command has no `maxbytes`. Did you mean `maxBytes`?`` |
 | An `async` handler | does not exist | refused, on `listen`, on a policy's check and on `handle` |
 
 ## What is left out

@@ -134,8 +134,8 @@ export const stop = nw.observe(logRefusal);
 <!-- docs:excerpt tests/docs/types/step5_reject.ts -->
 ```ts
 // A rule or a limit that does not exist.
-nw.configure({ rules: { authorise: "warn" } }); // error: authorise is not a key of rules
-nw.configure({ limits: { queueSize: 512 } }); // error: queueSize is not a key of limits
+nw.configure({ rules: { authorise: "warn" } }); // error: nw.configure: no such rule `authorise`.
+nw.configure({ limits: { queueSize: 512 } }); // error: nw.configure: no such limit `queueSize`.
 
 // A severity that is not one of the three.
 nw.configure({ rules: { authorize: "loud" } }); // error: Type '"loud"' is not assignable to type 'Severity

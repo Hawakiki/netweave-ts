@@ -19,7 +19,7 @@ function pick() {
 
 export class Placed {
 	// A property, which TypeScript refuses.
-	@listen(net.server.c) // expect: TS1240
+	@listen(net.server.c) // expect: TS1240 // note: netweave goes on a method, and `held` is a property that holds a function: write it as a method
 	held = (_ctx: nw.Ctx) => {};
 
 	// A name that is not a plain one.
@@ -51,7 +51,7 @@ export class Placed {
 }
 
 // A class, which TypeScript refuses.
-@listen(net.server.i) // expect: TS1238
+@listen(net.server.i) // expect: TS1238 // note: netweave goes on a method of the class, not on the class
 export class OnClass {}
 
 // A class without a name.

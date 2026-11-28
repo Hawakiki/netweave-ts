@@ -316,3 +316,42 @@ export const listener: nw.Listener<X> = declared.client.state;
 export const publisher: nw.Publisher<X> = declared.server.state;
 export const broadcaster: nw.Broadcaster<X> = declared.server.event;
 export const invoker: nw.Invoker<number, X> = declared.client.query;
+
+// The keys a refusal lists ---------------------------------------------------------------------
+
+/*
+	A misspelt key is refused with the keys its class takes, from a tuple index.d.ts writes by hand, and a
+	hand-kept list drifts. So each list, read back out of the refusal, is held against the spec it stands
+	for: every key the spec does not forbid, and no other. A forbidden key is one whose type is a refusal
+	of its own, which is how `audience` reads on a command.
+*/
+type SpecOf<F extends (spec: never) => unknown> = Parameters<F>[0];
+type Refusal = { readonly [K in keyof NonNullable<SpecOf<typeof nw.command>["audience"]>]: string };
+type Accepted<S> = { [P in keyof S]-?: NonNullable<S[P]> extends Refusal ? never : P }[keyof S];
+/* The words of a refusal, and the keys after `before` in them, up to `after`. */
+type Words<R> = R extends Refusal ? R[keyof R] : never;
+type Split<L> = L extends `${infer H}, ${infer R}` ? H | Split<R> : L;
+type Listed<R, Before extends string, After extends string> = Words<R> extends `${string}${Before}${infer L}${After}` ? Split<L> : never;
+type Takes<S> = Listed<S, "It takes ", " — check the spelling, because a key that is ignored looks exactly like one that worked.">;
+
+/* A schema whose payload is not `any`, which a query would take for a top-level optional. */
+type N = nw.Type<number>;
+const misspelt = { misspelt: true };
+type Misspelt = typeof misspelt;
+same<Takes<SpecOf<typeof nw.command<N, Misspelt>>["misspelt"]>, Accepted<SpecOf<typeof nw.command<N>>>>(true);
+same<Takes<SpecOf<typeof nw.intent<N, Misspelt>>["misspelt"]>, Accepted<SpecOf<typeof nw.intent<N>>>>(true);
+same<Takes<SpecOf<typeof nw.signal<N, Misspelt>>["misspelt"]>, Accepted<SpecOf<typeof nw.signal<N>>>>(true);
+same<Takes<SpecOf<typeof nw.query<N, N, Misspelt>>["misspelt"]>, Accepted<SpecOf<typeof nw.query<N, N>>>>(true);
+same<Takes<SpecOf<typeof nw.state<N, nw.Scope, Misspelt>>["misspelt"]>, Accepted<SpecOf<typeof nw.state<N, nw.Scope>>>>(true);
+same<Takes<SpecOf<typeof nw.event<N, nw.Scope, Misspelt>>["misspelt"]>, Accepted<SpecOf<typeof nw.event<N, nw.Scope>>>>(true);
+same<Takes<SpecOf<typeof nw.replicate<N, N, nw.Scope, Misspelt>>["misspelt"]>, Accepted<SpecOf<typeof nw.replicate<N, N, nw.Scope>>>>(true);
+
+// The instrument: a list it read is not empty, and a forbidden key is not accepted.
+same<Accepted<SpecOf<typeof nw.command<N>>>, "data" | "rate" | "burst" | "maxBytes" | "authorize">(true);
+same<Takes<SpecOf<typeof nw.event<N, nw.Scope, Misspelt>>["misspelt"]>, "data" | "audience" | "unreliable">(true);
+
+type Configured = SpecOf<typeof nw.configure<Misspelt, Misspelt, Misspelt>>;
+type Known<R, Field extends string> = Listed<R, `Known ${Field}s: `, "">;
+same<Known<Configured["misspelt"], "setting">, keyof nw.Settings>(true);
+same<Known<NonNullable<Configured["rules"]>["misspelt"], "rule">, keyof nw.Rules>(true);
+same<Known<NonNullable<Configured["limits"]>["misspelt"], "limit">, keyof nw.Limits>(true);
