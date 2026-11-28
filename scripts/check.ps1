@@ -128,6 +128,8 @@ try {
 	Add-Step "transformer-handlers-place" @("node", "tools/check-transformer.mjs", "handlers-place") "transformer-handlers-compile"
 	Add-Step "transformer-handlers-play" @("node", "tools/check-transformer.mjs", "handlers-play") "transformer-handlers-place"
 	Add-Step "transformer-handlers-bare" @("node", "tools/check-transformer.mjs", "handlers-bare") "pack"
+	Add-Step "transformer-proxy" @("node", "tools/check-transformer.mjs", "proxy") @("transformer-build", "pack")
+	Add-Step "transformer-proxy-watch" @("node", "tools/check-transformer.mjs", "proxy-watch") @("transformer-build", "pack")
 	# The place for the Studio check of PLAN-M2 (M2-S1), played here in both orders before Studio opens it.
 	Add-Step "studio-handlers-compile" @("node", "tools/consumer.mjs", "studio-handlers-compile") @("pack", "consumer-macro-pack")
 	Add-Step "studio-handlers-place" @("node", "tools/consumer.mjs", "studio-handlers-place") "studio-handlers-compile"

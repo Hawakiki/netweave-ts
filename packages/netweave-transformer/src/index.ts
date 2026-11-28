@@ -37,6 +37,7 @@ import { checkLimits, measure, type Measured } from "./limits";
 import { compileMacros, type FilePlan } from "./macros";
 import { pathOf, placesOf, projectOf } from "./places";
 import { Reader, readProgram } from "./program";
+import { proxyFor } from "./proxy";
 import { packetOf } from "./sizes";
 import { Schemas, type Built } from "./static";
 import { checkUnused } from "./unused";
@@ -344,7 +345,9 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 		const version = versionProblem(ts, caller);
 		if (version !== undefined) return reporting(() => [version]);
 
-		return applying(ts, () => {
+		/* Told of each file this changes, for the program roblox-ts compiles after it (proxy.ts). */
+		const changed = proxyFor(ts, program, caller);
+		const made = applying(ts, () => {
 			const original = programDiagnostics(ts, program);
 			const files = sourcesOf(program);
 			const settings = settingsOf(config);
@@ -362,6 +365,15 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 			if (stops) return { diagnostics: [...original, ...own], ...NOTHING };
 			return { diagnostics: own, plans: macros.plans, handlers: handlers.plans, imports: whole.imports, compiled: whole.compiled };
 		});
+		if (changed === undefined) return made;
+		return context => {
+			const each = made(context);
+			return file => {
+				const result = each(file);
+				if (result !== file) changed(file);
+				return result;
+			};
+		};
 	} catch (error) {
 		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`)]);
 	}

@@ -1195,6 +1195,352 @@ function playHandlersBare() {
 	return `built without it, the game does not play: ${stops.join(", ")} stopped with the stub's error`;
 }
 
+// The proxy (build time candidate S) ----------------------------------------------------------------
+
+/*
+	Once a transformer has run, roblox-ts compiles a second program, the proxy, from the files it
+	printed. The transformer makes it from its own program's SourceFiles wherever it changed nothing
+	(packages/netweave-transformer/src/proxy.ts), and only when it is the build's one transformer.
+
+	    node tools/check-transformer.mjs proxy         rbxtsc with the transformer alone and with another
+	                                                   beside it, with and without declarations, and the
+	                                                   factory called as compileFiles.js calls it
+	    node tools/check-transformer.mjs proxy-watch   `rbxtsc -w`: each save is compiled from its own program
+
+	The witness in a build is a comment. roblox-ts carries a block comment over into the Luau as the file
+	it compiles has it: parsed again from printed text, as the printer indents it, and as the program's
+	own SourceFile, as it was written, which is what a build without the transformer writes.
+*/
+const proxySource = path.join(fixtures, "proxy");
+/* By name without .ts: the files of the fixture the transformer changes, and the ones it leaves as they are. */
+const PROXY_CHANGED = ["shared/net", "server/main.server", "client/main.client"];
+const PROXY_KEPT = ["shared/value", "client/loading.client"];
+const PROXY_ALL = [...PROXY_CHANGED, ...PROXY_KEPT];
+/* The comment of shared/value.ts in its Luau, indented as it was written. */
+const AS_WRITTEN = "\n\t\tA module the transformer leaves as it is.";
+
+/* A transformer that changes nothing, for a build that runs it beside this one. */
+function otherTransformer(folder) {
+	const file = path.join(folder, "other.js");
+	fs.writeFileSync(file, "module.exports = () => () => file => file;\n");
+	return { transform: `./${relative(file)}` };
+}
+
+/* rbxtsc over the proxy fixture: without the transformer (false), with it "alone", or with another "beside" it. */
+function rbxtscProxy(name, plugins, declaration = false) {
+	const { folder, project, game } = buildFolder(name);
+	const config = optionsFor(proxySource, game);
+	config.compilerOptions.declaration = declaration;
+	config.compilerOptions.plugins = plugins === false ? [] : plugins === "alone" ? pluginsFor(project) : [...pluginsFor(project), otherTransformer(folder)];
+	const tsconfig = tsconfigOf(name);
+	fs.writeFileSync(tsconfig, JSON.stringify(config, null, "\t"));
+	try {
+		const args = [cli, "build", "-p", tsconfig, "--type", "game", "--rojo", project, "--includePath", path.join(folder, "include")];
+		const done = { ...run(process.execPath, args), game, project, folder };
+		expectSuccess(done, "proxy");
+		return done;
+	} finally {
+		fs.rmSync(tsconfig, { force: true });
+	}
+}
+
+/*
+	The builds. With the transformer alone, a file it leaves as it is is byte for byte the build without
+	it, and a file it changes is what roblox-ts's own proxy makes of it. With another transformer beside
+	it, the proxy is roblox-ts's own: the same files differ from the build without it by their comments
+	alone. With declarations, every .d.ts is the one roblox-ts's own proxy writes.
+*/
+function proxyBuilds() {
+	const bare = rbxtscProxy("proxy-bare", false);
+	const alone = rbxtscProxy("proxy-alone", "alone");
+	const beside = rbxtscProxy("proxy-beside", "beside");
+	const aloneDeclared = rbxtscProxy("proxy-alone-decl", "alone", true);
+	const besideDeclared = rbxtscProxy("proxy-beside-decl", "beside", true);
+	const file = (build, name, extension = ".luau") => path.join(build.game, `${name}${extension}`);
+	const read = (build, name, extension) => fs.readFileSync(file(build, name, extension), "utf8");
+	const problems = [];
+	if (!read(alone, "shared/value").includes(AS_WRITTEN)) problems.push("shared/value.luau does not have the comment of shared/value.ts as it was written");
+	for (const name of PROXY_KEPT) {
+		if (read(alone, name) !== read(bare, name)) problems.push(`${name}.luau, which the transformer leaves as it is, is not byte for byte the build without it`);
+		if (read(beside, name) === read(bare, name)) problems.push(`${name}.luau is byte for byte the build without the transformer with another transformer beside it, where the proxy is roblox-ts's own`);
+		if (code(file(beside, name)).join("\n") !== code(file(bare, name)).join("\n")) problems.push(`${name}.luau with another transformer beside it differs from the build without it by more than its comments`);
+	}
+	for (const name of PROXY_CHANGED) {
+		if (read(alone, name) === read(bare, name)) problems.push(`${name}.luau is the build without the transformer, which has to change it`);
+		if (read(alone, name) !== read(beside, name)) problems.push(`${name}.luau, which the transformer changes, is not what roblox-ts's own proxy compiles of it`);
+	}
+	const declarations = build => listFiles(build.game).filter(one => one.endsWith(".d.ts")).map(one => path.relative(build.game, one).replaceAll("\\", "/")).sort();
+	const declared = declarations(aloneDeclared);
+	if (declared.length !== PROXY_ALL.length || declared.join() !== declarations(besideDeclared).join()) {
+		problems.push(`the declaration builds wrote ${declared.join(", ")} and ${declarations(besideDeclared).join(", ")}`);
+	}
+	for (const name of PROXY_ALL) {
+		if (fs.existsSync(file(aloneDeclared, name, ".d.ts")) && read(aloneDeclared, name, ".d.ts") !== read(besideDeclared, name, ".d.ts")) {
+			problems.push(`${name}.d.ts is not the one roblox-ts's own proxy writes`);
+		}
+		if (read(aloneDeclared, name) !== read(alone, name)) problems.push(`${name}.luau of the declaration build is not that of the build without declarations`);
+	}
+	if (problems.length > 0) fail(problems.join("\n"));
+	return `${PROXY_KEPT.length} files left as they are byte for byte the build without the transformer, ${PROXY_CHANGED.length} changed ones as roblox-ts compiles them; roblox-ts's own proxy beside another transformer; ${declared.length} .d.ts the same`;
+}
+
+const WATCHER = at("node_modules", "roblox-ts", "out", "Project", "transformers", "createTransformerWatcher.js");
+/* roblox-ts's getPluginConfigs as far as these programs need it: the entries of tsconfig.json that name a transform. */
+const PLUGIN_CONFIGS = 'exports.getPluginConfigs = file => JSON.parse(require("fs").readFileSync(file, "utf8")).compilerOptions.plugins.filter(one => typeof one.transform === "string");\n';
+
+/*
+	A stand-in for roblox-ts 3.0.0's transformers folder, under out/proxy-calls/<name>: the file that calls
+	the factory, roblox-ts's watcher as it is or the text `watcher`, and getPluginConfigs or the text
+	`configs`. Each is loaded, as roblox-ts has them loaded when it calls a transformer; false leaves one out.
+*/
+function robloxTsAt(name, { watcher = fs.readFileSync(WATCHER, "utf8"), configs = PLUGIN_CONFIGS } = {}) {
+	const folder = own(path.join(out, "proxy-calls", name));
+	const transformers = path.join(folder, "out", "Project", "transformers");
+	fs.mkdirSync(transformers, { recursive: true });
+	fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name: "roblox-ts", version: "3.0.0" }));
+	const load = (base, text) => {
+		const file = path.join(transformers, base);
+		fs.writeFileSync(file, text);
+		return require(file);
+	};
+	return {
+		folder,
+		call: load("createTransformerList.js", "module.exports = (factory, ...args) => factory(...args);\n"),
+		watchers: watcher === false ? undefined : load("createTransformerWatcher.js", watcher),
+		configs: configs === false ? undefined : load("getPluginConfigs.js", configs),
+	};
+}
+
+/*
+	The factory called as compileFiles.js calls it, from stand-ins for roblox-ts, and the proxy the watcher
+	gives after: which files of it are the program's own SourceFiles and which are parsed from what was
+	printed. Then the same watcher for later builds, as `rbxtsc -w` keeps it in `data`; another transformer
+	beside it; and a roblox-ts whose insides are not what proxy.ts expects, where nothing throws and the
+	transformer changes what it changes, and the proxy is roblox-ts's own.
+*/
+function proxyCalls() {
+	const factory = loadTransformer().default;
+	const { project, game } = buildFolder("proxy-calls");
+	const named = name => path.join(proxySource, `${name}.ts`);
+	const entry = { transform: "rbxts-transformer-netweave", rojo: project };
+	const beside = [entry, { transform: "./other" }];
+	const printer = ts.createPrinter();
+	/* What is not the fixture is parsed once for all of these programs. */
+	const shared = new Map();
+	const inFixture = file => path.resolve(file).startsWith(proxySource + path.sep);
+
+	const programFor = (robloxTs, plugins, changes = {}) => {
+		const tsconfig = path.join(robloxTs.folder, "tsconfig.json");
+		fs.writeFileSync(tsconfig, JSON.stringify({ compilerOptions: { plugins } }));
+		const options = { ...compilerOptions(proxySource, game), configFilePath: tsconfig };
+		const overlay = new Map(Object.entries(changes).map(([name, text]) => [path.resolve(named(name)), text]));
+		const host = ts.createCompilerHost(options);
+		const { getSourceFile } = host;
+		host.getSourceFile = (file, version, ...rest) => {
+			const text = overlay.get(path.resolve(file));
+			if (text !== undefined) return ts.createSourceFile(file, text, version, true);
+			if (inFixture(file)) return getSourceFile.call(host, file, version, ...rest);
+			if (!shared.has(file)) shared.set(file, getSourceFile.call(host, file, version, ...rest));
+			return shared.get(file);
+		};
+		return ts.createProgram(sourcesOf("proxy"), options, host);
+	};
+
+	/* compileFiles.js: the factory, the watcher `data` keeps, the files put through and printed, and the proxy. */
+	const compile = (robloxTs, data, program, names) => {
+		const transformer = robloxTs.call(factory, program, entry, { ts });
+		if (typeof robloxTs.watchers?.createTransformerWatcher === "function") data.watcher ??= robloxTs.watchers.createTransformerWatcher(program);
+		const files = names.map(name => program.getSourceFile(named(name)) ?? fail(`the program has no ${name}.ts`));
+		const result = ts.transform(files, [transformer], program.getCompilerOptions());
+		const printed = new Map();
+		for (const [index, file] of result.transformed.entries()) {
+			const text = printer.printFile(file);
+			printed.set(names[index], text);
+			data.watcher?.updateFile(file.fileName, text);
+		}
+		const proxy = typeof data.watcher?.service?.getProgram === "function" ? data.watcher.service.getProgram() : undefined;
+		return { program, printed, diagnostics: (result.diagnostics ?? []).map(textOf), proxy };
+	};
+
+	const problems = [];
+	const sourceOf = (step, name) => step.proxy?.getSourceFile(named(name));
+	const kept = (label, step, names) => {
+		for (const name of names) if (sourceOf(step, name) !== step.program.getSourceFile(named(name))) problems.push(`${label}: ${name}.ts of the proxy is not the program's own SourceFile`);
+	};
+	const parsed = (label, step, names, printed = step.printed) => {
+		for (const name of names) {
+			const mine = sourceOf(step, name);
+			if (mine === undefined || mine === step.program.getSourceFile(named(name)) || mine.text !== printed.get(name)) {
+				problems.push(`${label}: ${name}.ts of the proxy is not parsed from the text that was printed of it`);
+			}
+		}
+	};
+	const sound = (label, step) => {
+		if (step.diagnostics.length > 0) problems.push(`${label}: the transformer reported ${step.diagnostics.join("; ")}`);
+		/* As compileFiles.js checks the proxy: file by file, the files it compiles. */
+		const errors = step.proxy === undefined ? [] : PROXY_ALL.flatMap(name => ts.getPreEmitDiagnostics(step.proxy, sourceOf(step, name))).filter(one => one.category === ts.DiagnosticCategory.Error);
+		if (errors.length > 0) problems.push(`${label}: the proxy has errors: ${errors.map(textOf).join("; ")}`);
+	};
+	const attempt = (label, work) => {
+		try {
+			return work();
+		} catch (error) {
+			problems.push(`${label}: threw ${error.stack}`);
+			return undefined;
+		}
+	};
+
+	/* The transformer alone, and the same watcher for the builds after, as `rbxtsc -w` keeps it. */
+	const alone = robloxTsAt("alone");
+	const data = {};
+	const first = attempt("alone", () => compile(alone, data, programFor(alone, [entry]), PROXY_ALL));
+	if (first === undefined) fail(problems.join("\n"));
+	sound("alone", first);
+	kept("alone", first, PROXY_KEPT);
+	parsed("alone", first, PROXY_CHANGED);
+
+	const value = fs.readFileSync(named("shared/value"), "utf8").replace('"hello"', '"hello again"');
+	const script = `${fs.readFileSync(named("server/main.server"), "utf8")}print("saved again");\n`;
+	const changes = { "shared/value": value, "server/main.server": script };
+	const second = attempt("a later build", () => compile(alone, data, programFor(alone, [entry], changes), ["shared/value", "server/main.server"]));
+	if (second !== undefined) {
+		sound("a later build", second);
+		kept("a later build", second, PROXY_KEPT);
+		if (!sourceOf(second, "shared/value")?.text.includes('"hello again"')) problems.push("a later build: shared/value.ts of the proxy is not the one saved last");
+		parsed("a later build", second, ["server/main.server"]);
+		/* Not compiled again: the text roblox-ts's own watcher has for them, from the build before. */
+		parsed("a later build", second, ["shared/net", "client/main.client"], first.printed);
+		const third = attempt("a build of nothing", () => compile(alone, data, programFor(alone, [entry], changes), []));
+		if (third !== undefined) {
+			kept("a build of nothing", third, PROXY_KEPT);
+			parsed("a build of nothing", third, ["server/main.server"], second.printed);
+			parsed("a build of nothing", third, ["shared/net", "client/main.client"], first.printed);
+			if (sourceOf(third, "shared/net") !== sourceOf(second, "shared/net")) problems.push("a build of nothing: shared/net.ts was parsed again, from the text it had");
+		}
+	}
+
+	/* Each of these has roblox-ts's own proxy, or none, and the transformer changes what it changes. */
+	const same = (label, step) => {
+		if (step === undefined) return;
+		if (step.diagnostics.join() !== first.diagnostics.join()) problems.push(`${label}: the transformer reported ${step.diagnostics.join("; ") || "nothing"}`);
+		for (const name of PROXY_ALL) if (step.printed.get(name) !== first.printed.get(name)) problems.push(`${label}: ${name}.ts was printed otherwise than with the transformer alone`);
+	};
+	const theirs = (label, step) => {
+		if (step === undefined) return;
+		same(label, step);
+		if (step.proxy === undefined) problems.push(`${label}: there is no proxy`);
+		else parsed(label, step, PROXY_ALL);
+	};
+	const besides = robloxTsAt("beside");
+	theirs("another transformer beside it", attempt("beside", () => compile(besides, {}, programFor(besides, beside), PROXY_ALL)));
+
+	const unloaded = robloxTsAt("no-watcher", { watcher: false });
+	same("no watcher loaded", attempt("no watcher loaded", () => compile(unloaded, {}, programFor(unloaded, [entry]), PROXY_ALL)));
+	const notFunction = robloxTsAt("watcher-not-a-function", { watcher: 'exports.createTransformerWatcher = "not a function";\n' });
+	same("a watcher export that is not a function", attempt("not a function", () => compile(notFunction, {}, programFor(notFunction, [entry]), PROXY_ALL)));
+	if (notFunction.watchers.createTransformerWatcher !== "not a function") problems.push("a watcher export that is not a function was replaced");
+	const otherShape = robloxTsAt("watcher-other-shape", { watcher: "exports.made = { service: {}, updateFile() {} };\nexports.createTransformerWatcher = () => exports.made;\n" });
+	const shaped = {};
+	same("a watcher of another shape", attempt("another shape", () => compile(otherShape, shaped, programFor(otherShape, [entry]), PROXY_ALL)));
+	if (shaped.watcher !== otherShape.watchers.made) problems.push("a watcher of another shape was not handed on as it was");
+	const throwing = robloxTsAt("configs-throw", { configs: 'exports.getPluginConfigs = () => { throw new Error("unreadable"); };\n' });
+	theirs("a getPluginConfigs that throws", attempt("configs throw", () => compile(throwing, {}, programFor(throwing, [entry]), PROXY_ALL)));
+	const noConfigs = robloxTsAt("no-configs", { configs: false });
+	theirs("no getPluginConfigs loaded", attempt("no configs", () => compile(noConfigs, {}, programFor(noConfigs, [entry]), PROXY_ALL)));
+	/* The program is the transformer's to read, and one call of it throws only when the proxy is made from it. */
+	const unmade = robloxTsAt("proxy-throws");
+	const breaking = program => Object.create(program, { getProjectReferences: { value: () => fail("getProjectReferences, as a proxy that cannot be made") } });
+	theirs("a proxy that cannot be made", attempt("proxy throws", () => compile(unmade, {}, breaking(programFor(unmade, [entry])), PROXY_ALL)));
+
+	if (problems.length > 0) fail(problems.join("\n"));
+	return `the proxy has the program's own ${PROXY_KEPT.length} files and parses the ${PROXY_CHANGED.length} changed, build after build of one watcher; roblox-ts's own beside another transformer, and in 6 roblox-ts insides it does not expect, none of which threw`;
+}
+
+function proxy() {
+	return `${proxyBuilds()}; ${proxyCalls()}`;
+}
+
+/*
+	`rbxtsc -w` over a copy of the proxy fixture: the first compilation, then a module the transformer
+	leaves as it is, a script it changes and a module it changes, saved one at a time. Each is compiled
+	from what was saved, and the module left as it is keeps its comment as it was written: the proxy of
+	every compilation is made from the program of that compilation.
+*/
+async function proxyWatch() {
+	const { folder, project, game } = buildFolder("proxy-watch");
+	const source = path.join(folder, "src");
+	fs.cpSync(proxySource, source, { recursive: true });
+	const config = optionsFor(source, game);
+	config.compilerOptions.plugins = pluginsFor(project);
+	const tsconfig = tsconfigOf("proxy-watch");
+	fs.writeFileSync(tsconfig, JSON.stringify(config, null, "\t"));
+
+	const child = spawn(process.execPath, [cli, "build", "-w", "-p", tsconfig, "--type", "game", "--rojo", project, "--includePath", path.join(folder, "include")], { cwd: root });
+	let printed = "";
+	let exited;
+	for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => (printed += chunk.toString().replace(/\x1b\[[0-9;]*m|\x1bc/g, "")));
+	const gone = new Promise(resolve => child.on("exit", status => resolve((exited = status ?? "killed"))));
+	/* As in watch(): the last compilation since `from`, once every one begun is over and rbxtsc is quiet. */
+	const compilation = async from => {
+		const deadline = Date.now() + WATCH_SECONDS * 1000;
+		let length = -1;
+		let quiet = 0;
+		for (;;) {
+			const since = printed.slice(from);
+			if (printed.length !== length) [length, quiet] = [printed.length, Date.now()];
+			const begun = WATCH_BEGINS.map(words => since.split(words).length - 1).reduce((sum, count) => sum + count);
+			const over = since.match(WATCHED)?.length ?? 0;
+			if (over > 0 && over === begun && Date.now() - quiet >= WATCH_QUIET) return since;
+			if (exited !== undefined) fail(`rbxtsc -w exited with ${exited}\n${printed}`);
+			if (Date.now() > deadline) fail(`rbxtsc -w did not finish a compilation in ${WATCH_SECONDS} seconds\n${printed}`);
+			await new Promise(resolve => setTimeout(resolve, 25));
+		}
+	};
+	const luau = name => fs.readFileSync(path.join(game, `${name}.luau`), "utf8");
+	const problems = [];
+	const step = async (label, name, edit, expect) => {
+		let output;
+		if (name === undefined) output = await compilation(0);
+		else {
+			const from = printed.length;
+			const file = path.join(source, `${name}.ts`);
+			fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
+			output = await compilation(from);
+		}
+		if (diagnosticsOf(output).length > 0) problems.push(`${label}: rbxtsc printed\n${output}`);
+		for (const [file, words, has = true] of expect) {
+			if (luau(file).includes(words) !== has) problems.push(`${label}: ${file}.luau ${has ? "does not have" : "has"} ${JSON.stringify(words)}`);
+		}
+	};
+	const declares = `\n${DECLARES}\n`;
+	try {
+		await step("the first compilation", undefined, undefined, [
+			["shared/value", AS_WRITTEN],
+			["server/main.server", declares],
+		]);
+		await step("a module left as it is, saved", "shared/value", text => text.replace('"hello"', '"hello again"'), [
+			["shared/value", 'local greeting = "hello again"'],
+			["shared/value", AS_WRITTEN],
+		]);
+		await step("a script the transformer changes, saved", "server/main.server", text => `${text}print("saved again");\n`, [
+			["server/main.server", 'print("saved again")'],
+			["server/main.server", declares],
+			["shared/value", 'local greeting = "hello again"'],
+		]);
+		await step("a module the transformer changes, saved", "shared/net", text => `${text}export const extra = 1;\n`, [
+			["shared/net", "local extra = 1"],
+			["shared/net", '"macros"', false],
+			["shared/value", AS_WRITTEN],
+		]);
+	} finally {
+		child.kill();
+		await gone;
+		fs.rmSync(tsconfig, { force: true });
+	}
+	if (problems.length > 0) fail(`${problems.join("\n")}\n${printed}`);
+	return "rbxtsc -w: 4 compilations, each of what was saved, and the module left as it is with its comment as it was written in each";
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "build", needs: [], makes: [built], work: build },
@@ -1234,6 +1580,8 @@ const STAGES = [
 	{ name: "handlers-place", needs: [path.join(handlers, "game")], makes: [handlersPlace], work: () => place(handlers, handlersPlace) },
 	{ name: "handlers-play", needs: [handlersPlace], makes: [path.join(handlers, "signature.txt")], work: playHandlers },
 	{ name: "handlers-bare", needs: [installed], makes: [path.join(out, "handlers-bare")], work: playHandlersBare },
+	{ name: "proxy", needs: [built, installed], makes: ["proxy-bare", "proxy-alone", "proxy-beside", "proxy-alone-decl", "proxy-beside-decl", "proxy-calls"].map(name => path.join(out, name)), work: proxy },
+	{ name: "proxy-watch", needs: [built, installed], makes: [path.join(out, "proxy-watch")], work: proxyWatch },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */
