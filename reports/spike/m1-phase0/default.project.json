@@ -1,0 +1,5 @@
+{ "name": "p0", "globIgnorePaths": ["**/package.json", "**/tsconfig.json"], "tree": { "$className": "DataModel",
+	"ServerScriptService": { "TS": { "$path": "out/server" } },
+	"ReplicatedStorage": { "rbxts_include": { "$path": "include", "node_modules": { "$className": "Folder", "@rbxts": { "$path": "node_modules/@rbxts" } } }, "TS": { "$path": "out/shared" } },
+	"StarterPlayer": { "StarterPlayerScripts": { "TS": { "$path": "out/client" } } },
+	"ReplicatedFirst": { "TS": { "$path": "out/first" } } } }
