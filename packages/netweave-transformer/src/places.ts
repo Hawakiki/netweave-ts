@@ -22,13 +22,27 @@ interface Path {
 	resolve(...parts: string[]): string;
 }
 const path = require("path") as Path;
+interface Kind {
+	isFile(): boolean;
+	isDirectory(): boolean;
+}
+interface Entry extends Kind {
+	readonly name: string;
+}
+interface Fs {
+	readdirSync(folder: string, options: { withFileTypes: true }): Entry[];
+	realpathSync(file: string): string;
+	statSync(file: string): Kind;
+}
+const fs = require("fs") as Fs;
 
 interface RojoResolver {
 	getRbxPathFromFilePath(file: string): readonly string[] | undefined;
 	getNetworkType(rbxPath: readonly string[]): number;
 }
-interface RojoModule {
+export interface RojoModule {
 	readonly RojoResolver: {
+		new (): RojoResolver;
 		findRojoConfigFilePath(folder: string): { path: string | undefined };
 		fromPath(file: string): RojoResolver;
 	};
@@ -85,6 +99,69 @@ function ancestorOf(folders: readonly string[]): string {
 }
 
 /*
+	RojoResolver.fromPath(file), sooner. fromPath walks every folder a `$path` names and, for each file
+	in it, resolves the file's links and stats it twice; in a game that has been built before, most of
+	those files are the Luau of the last build, and the walk is most of what this transformer spends on
+	places. This builds the same resolver with the same parseConfig and one readdir per folder, which
+	says of most entries whether they are a file or a folder, and resolves and stats only the rest
+	(links and junctions, and what the file system does not say). The answer stays roblox-ts's: it is
+	that package's resolver, given a quicker searchDirectory that finds what its own would.
+
+	The searchDirectory replaced is the one of rojo-resolver `SEARCHED`, which roblox-ts 3.0.0 pins.
+	For any other version, a resolver without the members this uses, or anything thrown on the way,
+	this is fromPath itself, so that a project that cannot be read is said to be so in its words.
+*/
+const SEARCHED = "1.1.0";
+const ROJO_DEFAULT_NAME = "default.project.json";
+const ROJO_FILE_REGEX = /^.+\.project\.json$/;
+
+interface Internals {
+	readonly rbxPath: string[];
+	parseConfig(file: string, doNotPush?: boolean): void;
+	searchDirectory(folder: string, item?: string): void;
+}
+
+/* rojo-resolver 1.1.0's RojoResolver.searchDirectory, with what each child is found as rojo-resolver finds it. */
+function searchDirectory(this: Internals, folder: string, item?: string): void {
+	const entries = fs.readdirSync(fs.realpathSync(folder), { withFileTypes: true });
+	if (entries.some(entry => entry.name === ROJO_DEFAULT_NAME)) {
+		this.parseConfig(path.join(folder, ROJO_DEFAULT_NAME));
+		return;
+	}
+	if (item) this.rbxPath.push(item);
+	/* rojo-resolver resolves and stats every child in this order, and so throws at the first broken link. */
+	const kinds = new Array<Kind>();
+	for (const entry of entries) {
+		const kind = entry.isFile() || entry.isDirectory() ? entry : fs.statSync(fs.realpathSync(path.join(folder, entry.name)));
+		kinds.push(kind);
+		if (kind.isFile() && entry.name !== ROJO_DEFAULT_NAME && ROJO_FILE_REGEX.test(entry.name)) {
+			this.parseConfig(path.join(folder, entry.name));
+		}
+	}
+	entries.forEach((entry, index) => {
+		if (kinds[index]!.isDirectory()) this.searchDirectory(path.join(folder, entry.name), entry.name);
+	});
+	if (item) this.rbxPath.pop();
+}
+
+/* RojoResolver.fromPath(file) of `rojo`, rojo-resolver `version`. */
+export function resolverOf(rojo: RojoModule, version: unknown, file: string): RojoResolver {
+	if (version === SEARCHED) {
+		try {
+			const resolver = new rojo.RojoResolver() as unknown as Partial<Internals>;
+			if (Array.isArray(resolver.rbxPath) && typeof resolver.parseConfig === "function" && typeof resolver.searchDirectory === "function") {
+				resolver.searchDirectory = searchDirectory;
+				resolver.parseConfig(path.resolve(file), true);
+				return resolver as unknown as RojoResolver;
+			}
+		} catch {
+			/* fromPath says what is wrong, or finds nothing wrong. */
+		}
+	}
+	return rojo.RojoResolver.fromPath(file);
+}
+
+/*
 	The places of `program`'s files, or why they cannot be known. `caller` is the file of roblox-ts that
 	called the transformer, and `setting` the plugin entry's "rojo": the project file, from the folder
 	of tsconfig.json, for a build that names one roblox-ts would not find itself (`rbxtsc --rojo`).
@@ -96,12 +173,18 @@ export function placesOf(ts: Ts, program: ts.Program, caller: string | undefined
 
 	let rojo: RojoModule;
 	let translator: TranslatorModule;
+	const from = { paths: [path.dirname(pathOf(caller))] };
 	try {
-		const from = { paths: [path.dirname(pathOf(caller))] };
 		rojo = require(require.resolve("@roblox-ts/rojo-resolver", from)) as RojoModule;
 		translator = require(require.resolve("@roblox-ts/path-translator", from)) as TranslatorModule;
 	} catch (error) {
 		return `roblox-ts's Rojo resolver could not be loaded: ${error instanceof Error ? error.message : String(error)}`;
+	}
+	let version: unknown;
+	try {
+		version = (require(require.resolve("@roblox-ts/rojo-resolver/package.json", from)) as { version?: unknown }).version;
+	} catch {
+		/* Then fromPath. */
 	}
 
 	const roots = options.rootDir !== undefined ? [options.rootDir] : options.rootDirs;
@@ -120,7 +203,7 @@ export function placesOf(ts: Ts, program: ts.Program, caller: string | undefined
 
 	let resolver: RojoResolver;
 	try {
-		resolver = rojo.RojoResolver.fromPath(file);
+		resolver = resolverOf(rojo, version, file);
 	} catch (error) {
 		return `the Rojo project ${file} could not be read: ${error instanceof Error ? error.message : String(error)}`;
 	}
