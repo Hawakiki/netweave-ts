@@ -775,7 +775,7 @@ R7 `t.map`/`t.set` 에 길이를 선언할 수 없어 상한이 늘 65535 항목
       벤치 Luau 는 고치기 전과 같다.
     - 남은 후보 P+D: 이름으로 미리 걸러내고, 멈추지 않는 빌드에서는 D-7 을 바뀐 파일만 검사한다. S 를 전제로 하며 D-7 보장에 닿으므로 따로 정한다.
 - 편집기 안의 transformer 진단(language service plugin), flamework 등 다른 transformer 와 함께 쓰기(§4).
-- TypeScript·roblox-ts 버전 올리기(D-8), npm publish 와 런타임 패키지 이름.
+- TypeScript·roblox-ts 버전 올리기(D-8). ~~npm publish 와 런타임 패키지 이름.~~ 2026-11-29 `@rbxts/netweave`·`rbxts-transformer-netweave` 0.1.0 배포(PLAN-M0 D-13).
 - N2·N3 의 남은 불확실성(§6 Phase 3): 함수 안의 `nw.configure` 가 올린 한도, 래퍼 함수를 거친 사용, node_modules 패키지 안의 선언.
 - Studio 에서 `tests/transformer/out/race/race.rbxl`(M0 게임을 transformer 로 지은 것)을 따로 여는 일은 하지 않는다: M1-S1 place 가 같은
   스크립트 구성(netweave 만 import 하는 스크립트)을 transformer 로 지어 실제 엔진에서 본다.

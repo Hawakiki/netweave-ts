@@ -124,6 +124,11 @@ transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-di
    하고(없으면 `402 Payment Required`), 처음이면 `npm publish --access public` 로도 된다. `@rbxts` 조직 권한이 필요하다.
 4. 그다음 transformer: `packages/netweave-transformer` 에서 `npm publish`. peer 로 런타임을 가리키므로 런타임이 먼저 있어야
    설치가 된다.
+
+   `npm login` 과 `npm publish` 는 브라우저 인증을 기다리므로 일반 터미널에서 한다(Claude Code 의 `!` 로는 Enter 를 줄 수
+   없다). npm 11 은 처음 내는 이름에 staged publishing 의 자리표시 `0.0.0-stage` 를 먼저 만들고, 실제 버전은 그 뒤에
+   올라간다(0.1.0 은 약 1분 30초 뒤). 그 사이의 `npm view` 는 `latest` 를 `0.0.0-stage` 로 보여 준다. 자리표시는 prerelease 라
+   `^` 범위에 걸리지 않으므로 그대로 둔다.
 5. 버전 올리기: 두 `package.json` 의 `version` 을 함께 올린다. transformer 가 기대는 런타임 약속(어휘 타입, `nw.signature`,
    선언 모듈 관례)이 바뀌면 minor 를 올리고 transformer 의 `peerDependencies` 범위도 `^0.<새 minor>.0` 으로 바꾼다. 그 밖은
    patch. `examples/*/package.json` 의 두 버전도 `^<새 버전>` 으로 바꿔야 `docs-tutorial` 이 통과한다.

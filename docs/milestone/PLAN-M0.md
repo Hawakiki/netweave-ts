@@ -136,6 +136,10 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 `https://github.com/Hawakiki/netweave-ts`, 라이선스는 MIT 다. 저장소 생성·push, `@rbxts` 조직 가입, `npm publish` 는
 사용자가 한다. 언제 배포할지는 사용자가 `docs/development.md` 의 Release 절차로 정한다.
 
+2026-11-29 배포: `@rbxts/netweave@0.1.0`(shasum `faa6d62d`), `rbxts-transformer-netweave@0.1.0`(shasum `c29c28e0`), 둘 다 `9a1e9bb`
+에서 만든 tarball 과 같다. 빈 폴더에 `examples/tutorial` 을 꺼내 registry 에서 설치하고 `rbxtsc` 로 빌드하면 exit 0 이고,
+`schema<T>()` 는 `netweaveTypes.struct(...)` 가 된다. 두 이름 모두 npm 의 staged publishing 자리표시 `0.0.0-stage` 가 함께 있다.
+
 `pack` 과 `consumer-macro-pack` 이 `private` 대신 보는 것:
 
 - 두 `package.json` 에 `private` 가 없고, 버전이 `major.minor.patch` 이고, 두 버전이 같다.
@@ -410,4 +414,4 @@ Studio (사용자가 실행, 닫기 전 필수):
 | R2 의 엔진 동작 | 루프백과 같다: 두 클라이언트 모두 ServerStorage 의 Part 를 담은 `lost` 와 같은 배치의 뒤 패킷 `behind` 가 오지 않고, 클라이언트 Output 에 `studio.lost refused at parse: instance count runs past the sidecar` |
 
 원본과 다른 점: 런타임은 패치 둘(R1, 2026-11-28 에 더한 R9). 타입은 원본보다 강하다(D-6: 오타 키, 변성, 불투명 채널, async, `nw.all` 이
-`Configured`). 원본 쪽 결함 R2~R5 는 고치지 않고 netweave 이슈로 올렸다(#5~#8). 남은 일: 런타임 패키지 이름(배포 전).
+`Configured`). 원본 쪽 결함 R2~R5 는 고치지 않고 netweave 이슈로 올렸다(#5~#8). ~~남은 일: 런타임 패키지 이름(배포 전).~~ `@rbxts/netweave` 로 2026-11-29 배포(D-13).
