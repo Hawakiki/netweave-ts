@@ -779,3 +779,8 @@ R7 `t.map`/`t.set` 에 길이를 선언할 수 없어 상한이 늘 65535 항목
 - N2·N3 의 남은 불확실성(§6 Phase 3): 함수 안의 `nw.configure` 가 올린 한도, 래퍼 함수를 거친 사용, node_modules 패키지 안의 선언.
 - Studio 에서 `tests/transformer/out/race/race.rbxl`(M0 게임을 transformer 로 지은 것)을 따로 여는 일은 하지 않는다: M1-S1 place 가 같은
   스크립트 구성(netweave 만 import 하는 스크립트)을 transformer 로 지어 실제 엔진에서 본다.
+- **did-you-mean(0.2 후보)**: 틀린 키에 맞는 키를 제안한다. 타입 층(에디터와 빌드 모두)은 `OnlyKeys` 에서 `Lowercase` 로 비교해
+  대소문자만 다른 키를 제안하고(코디네이터 시험: `timeOut` → `timeout`, `maxbytes` → `maxBytes` 는 잡고 `rates` 는 못 잡음), 원본처럼
+  받는 키 목록("It takes ...")을 붙인다. transformer 층(빌드만, 에디터에는 안 보임)은 빌드가 실패할 때 `programDiagnostics`
+  (`packages/netweave-transformer/src/index.ts`) 자리에서 편집 거리로 키를 제안하고, `@listen` 의 Trusted/Untrusted 불일치 같은
+  netweave 의미를 한 줄 덧붙인다. 실패한 빌드에서만 계산한다.
