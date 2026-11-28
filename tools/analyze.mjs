@@ -7,15 +7,18 @@
 	The vendored runtime needs the new solver, and analysing a file that requires it analyses it too, so
 	those files have one solver only. That is also what analyses the files packages/netweave/patches
 	changes: a diagnostic in one is reported like one in ours. Roblox's types come from globalTypes.d.luau, which is not in this
-	repository; lune's come from the alias in .luaurc.
+	repository: NETWEAVE_GLOBAL_TYPES says where it is, and without it it is looked for at
+	~/workspace-roblox/.luau/globalTypes.d.luau. lune's come from the alias in .luaurc.
 */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const globalTypes = process.env.NETWEAVE_GLOBAL_TYPES ?? "C:/Users/vaxze/workspace-roblox/.luau/globalTypes.d.luau";
+const DEFAULT_GLOBAL_TYPES = path.join(os.homedir(), "workspace-roblox", ".luau", "globalTypes.d.luau");
+const globalTypes = process.env.NETWEAVE_GLOBAL_TYPES || DEFAULT_GLOBAL_TYPES;
 const STANDALONE = ["tools/place.luau", "packages/netweave/macros.luau"];
 const SOLVERS = {
 	old: { flag: "false", files: STANDALONE },
@@ -31,9 +34,10 @@ const solver = SOLVERS[process.argv[2]];
 if (!solver || process.argv.length > 3) fail(`takes one of ${Object.keys(SOLVERS).join(", ")}`);
 
 if (!fs.existsSync(globalTypes)) {
+	const said = process.env.NETWEAVE_GLOBAL_TYPES ? "NETWEAVE_GLOBAL_TYPES says" : "NETWEAVE_GLOBAL_TYPES is not set, and the default is";
 	fail(
-		`Roblox's global types are not at ${globalTypes}. Download globalTypes.d.luau from the luau-lsp repository ` +
-			"(scripts/globalTypes.d.luau) and set NETWEAVE_GLOBAL_TYPES to where you put it.",
+		`Roblox's global types are not at ${globalTypes} (${said} that). Download globalTypes.d.luau from the luau-lsp ` +
+			`repository (scripts/globalTypes.d.luau) and set NETWEAVE_GLOBAL_TYPES to where you put it, or put it at ${DEFAULT_GLOBAL_TYPES}.`,
 	);
 }
 for (const file of solver.files) {

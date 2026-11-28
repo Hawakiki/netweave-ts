@@ -90,14 +90,14 @@ combat.client.loadout.listen(loadout => {
 combat.client.equip.send({ slot: 1 });
 ```
 
-The whole project is `examples/tutorial` in the repository.
+The whole project is [`examples/tutorial`](https://github.com/Hawakiki/netweave-ts/tree/main/examples/tutorial) in the repository.
 
 ## Documentation
 
-- [Tutorial](../../docs/tutorial/README.md), from an empty folder
-- [Reference](../../docs/reference/README.md): the type vocabulary, build errors and warnings,
+- [Tutorial](https://github.com/Hawakiki/netweave-ts/blob/main/docs/tutorial/README.md), from an empty folder
+- [Reference](https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/README.md): the type vocabulary, build errors and warnings,
   settings and versions, known limitations
-- [Coming from Luau](../../docs/from-luau.md)
+- [Coming from Luau](https://github.com/Hawakiki/netweave-ts/blob/main/docs/from-luau.md)
 
 Every public name has a comment that the editor shows on hover.
 

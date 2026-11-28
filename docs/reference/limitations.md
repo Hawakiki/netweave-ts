@@ -83,11 +83,20 @@ are open in netweave's repository, and a roblox-ts game meets them as a Luau gam
 
 | Issue | What happens |
 |---|---|
-| Hawakiki/netweave#5 | An instance that does not exist on the receiving side arrives as a hole, and the rest of the same batch is then dropped with `instance count runs past the sidecar`. An honest client can cause it, by sending or being sent an instance the other side does not have. Seen in Studio as well as in the checks. |
-| Hawakiki/netweave#6 | A query that no handler answers is not reported on the server at any stage, though the documentation of `Observer` says the server has reported it. |
-| Hawakiki/netweave#7 | `Rejection.bytes` and `Tally.bytes` are documented as the size of the payload, and count from the channel id. |
-| Hawakiki/netweave#8 | netweave's own types let the result of `nw.all` be configured, and calling it always raises. In `@rbxts/netweave` the result cannot be called. |
-| Hawakiki/netweave#2 | `limits.unreliableBytes` is documented as the largest unreliable payload, and is held against the whole packet: the payload with its version byte, channel id and length in front. |
-| Hawakiki/netweave#3 | `t.map` and `t.set` cannot declare how many entries they hold, so the ceiling of a channel that carries one is always worked out for 65535 entries. |
-| Hawakiki/netweave#4 | A channel with a length prefix can carry at most 16383 bytes in one value. A larger value of a type that declares more, such as an unbounded `t.string`, raises when it is sent. This one was read from the code and not measured. |
-| Hawakiki/netweave#9 | A proposal to widen netweave's faster encoding path to structs that mix flags with numbers. Generating encoders at build time was measured for these packages and put on hold until that issue is decided. |
+| [netweave#5](https://github.com/Hawakiki/netweave/issues/5) | An instance that does not exist on the receiving side arrives as a hole, and the rest of the same batch is then dropped with `instance count runs past the sidecar`. An honest client can cause it, by sending or being sent an instance the other side does not have. Seen in Studio as well as in the checks. |
+| [netweave#6](https://github.com/Hawakiki/netweave/issues/6) | A query that no handler answers is not reported on the server at any stage, though the documentation of `Observer` says the server has reported it. |
+| [netweave#7](https://github.com/Hawakiki/netweave/issues/7) | `Rejection.bytes` and `Tally.bytes` are documented as the size of the payload, and count from the channel id. |
+| [netweave#2](https://github.com/Hawakiki/netweave/issues/2) | `limits.unreliableBytes` is documented as the largest unreliable payload, and is held against the whole packet: the payload with its version byte, channel id and length in front. |
+| [netweave#3](https://github.com/Hawakiki/netweave/issues/3) | `t.map` and `t.set` cannot declare how many entries they hold, so the ceiling of a channel that carries one is always worked out for 65535 entries. |
+| [netweave#4](https://github.com/Hawakiki/netweave/issues/4) | A channel with a length prefix can carry at most 16383 bytes in one value. A larger value of a type that declares more, such as an unbounded `t.string`, raises when it is sent. This one was read from the code and not measured. |
+| [netweave#11](https://github.com/Hawakiki/netweave/issues/11) | When two builds declare different namespaces, the client is refused at `protocol` as it should be, and the reason can name the wrong namespace. It happens when one namespace's name is another's followed by a character that sorts before `.`, such as `-` in `a` and `a-b`. |
+| [netweave#9](https://github.com/Hawakiki/netweave/issues/9) | A proposal to widen netweave's faster encoding path to structs that mix flags with numbers. Generating encoders at build time was measured for these packages and put on hold until that issue is decided. |
+
+These are open in netweave and do not reach a roblox-ts game the same way:
+
+| Issue | In these packages |
+|---|---|
+| [netweave#10](https://github.com/Hawakiki/netweave/issues/10) | A client that called `nw.protocol()` or `nw.signature()` before its first packet never said hello, so a server on another build decoded its payloads as the wrong channels. `@rbxts/netweave` carries the fix as its one patch (`0001-hello-after-early-seal`). |
+| [netweave#8](https://github.com/Hawakiki/netweave/issues/8) | netweave's own types let the result of `nw.all` be configured, and calling it always raises. In `@rbxts/netweave` the result cannot be called. |
+| [netweave#12](https://github.com/Hawakiki/netweave/issues/12) | netweave's Luau types say a replicated client listener always receives a value, and it receives `nil` when a key goes away. In `@rbxts/netweave` the value is typed with `undefined`, as [Step 6 of the tutorial](../tutorial/step6-replicate.md) shows. |
+| [netweave#13](https://github.com/Hawakiki/netweave/issues/13) | Five places in netweave's own documentation say what its code does not do, two of them in its Step 5: that `authorize` refusals are printed by default, and that an observer replaces the console output. These pages say what the code does: [Step 5 of the tutorial](../tutorial/step5-refusals.md) turns `authorize` on, and an observer is in addition to the console. |

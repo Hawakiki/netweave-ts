@@ -29,8 +29,9 @@ rokit add rojo-rbx/rojo@7.7.0
 The versions are exact. The transformer runs on roblox-ts 3.0.0 and the TypeScript it brings,
 5.5.3, and stops the build on any other.
 
-The two netweave packages are not on npm yet. Until they are, give `npm install` the path of each
-package's tarball in place of its name.
+`@rbxts/netweave` is a dependency, because its Luau is part of the game. The transformer only runs
+in the build, so it is a dev dependency. The two are released together: a transformer 0.1.x works
+with `@rbxts/netweave` 0.1.x, and npm reports a conflict when they do not match.
 
 Run every command of this tutorial in this folder, the one that now has `package.json`.
 

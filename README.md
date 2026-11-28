@@ -14,8 +14,8 @@ lune setup                               # lune 의 타입, .luaurc 가 가리�
 git config core.hooksPath scripts/hooks  # 커밋 전에 검사 전체
 ```
 
-luau-lsp 검사에는 Roblox 전역 타입 `globalTypes.d.luau` 가 필요하다. 기본 경로가 없으면
-`NETWEAVE_GLOBAL_TYPES` 환경 변수로 위치를 준다.
+luau-lsp 검사에는 Roblox 전역 타입 `globalTypes.d.luau` 가 필요하다. 기본 경로는
+`~/workspace-roblox/.luau/globalTypes.d.luau` 이고, 다른 곳에 두면 `NETWEAVE_GLOBAL_TYPES` 환경 변수로 위치를 준다.
 
 ## 검사
 
@@ -101,11 +101,32 @@ pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transfo
   빌드 출력은 터미널 꼴 그대로 대조하고(`docs:prints among` 은 긴 출력 가운데 그 줄들이 있는지만), 실행 출력은 "앞 단계에 없던 줄"을 순서 없이 대조한다. 튜토리얼은 플레이어 1명
   (`tools/place.luau --plain --solo`), 거래 예제는 2명이다. 8단계의 채널 크기 표는 transformer 의 계산과 맞춘다. 두 패키지는
   `pack` 이 만든 tarball 로, 나머지는 문서에 적힌 대로 npm·rokit 으로 설치하므로 npm 캐시나 네트워크가 필요하다. 지은 place 는
-  `examples/tutorial/tutorial.rbxl`, `examples/trade/trade.rbxl` 에 둔다.
+  `examples/tutorial/tutorial.rbxl`, `examples/trade/trade.rbxl` 에 둔다. 문서는 레지스트리에서 이름으로 설치하라고 쓰고,
+  검사가 그 이름을 tarball 경로로 바꿔 끼운다. `examples/*/package.json` 의 두 패키지 버전은 이름으로 설치할 때 npm 이 쓰는
+  `^<버전>` 이어야 한다.
+- 두 패키지 README 는 npm 페이지이기도 하므로 상대 링크를 쓰지 않는다. 저장소 안 링크는
+  `https://github.com/Hawakiki/netweave-ts/blob/main/<경로>`(폴더는 `tree/main/`)로 쓰고, `docs-snippets` 가 그 경로가 있는지 본다.
 
 transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-diagnostics.md` 도, 어휘·매크로를 더하면
 `docs/reference/types.md` 도 고쳐야 통과한다. 튜토리얼의 한 단계는 새 파일을 더하고 앞 단계의 파일은 건드리지 않는다
 (바꿔 쓰는 곳은 3단계의 `policies.ts`, 8단계의 `chat.ts` 둘).
+
+## Release
+
+두 패키지(`@rbxts/netweave`, `rbxts-transformer-netweave`)는 같은 버전으로 낸다. 배포 전 확인은 `pack`·`consumer-macro-pack`
+단계가 한다(PLAN-M0 D-13). 순서:
+
+1. `pwsh scripts/check.ps1` 이 통과한다.
+2. 두 패키지 폴더에서 `npm pack --dry-run` 으로 들어갈 파일을 본다. transformer 는 `out/` 이 있어야 하므로
+   `node tools/check-transformer.mjs build` 를 먼저 한다.
+3. 런타임을 먼저 낸다: `packages/netweave` 에서 `npm publish`. 스코프 패키지라 `publishConfig.access` 가 `public` 이어야
+   하고(없으면 `402 Payment Required`), 처음이면 `npm publish --access public` 로도 된다. `@rbxts` 조직 권한이 필요하다.
+4. 그다음 transformer: `packages/netweave-transformer` 에서 `npm publish`. peer 로 런타임을 가리키므로 런타임이 먼저 있어야
+   설치가 된다.
+5. 버전 올리기: 두 `package.json` 의 `version` 을 함께 올린다. transformer 가 기대는 런타임 약속(어휘 타입, `nw.signature`,
+   선언 모듈 관례)이 바뀌면 minor 를 올리고 transformer 의 `peerDependencies` 범위도 `^0.<새 minor>.0` 으로 바꾼다. 그 밖은
+   patch. `examples/*/package.json` 의 두 버전도 `^<새 버전>` 으로 바꿔야 `docs-tutorial` 이 통과한다.
+
 ## 원본 사본
 
 `packages/netweave/{src,tests,LICENSE}` 는 netweave 한 커밋에 `packages/netweave/patches/` 를 이름 순으로 적용한

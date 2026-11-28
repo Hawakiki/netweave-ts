@@ -28,16 +28,17 @@
 
 	and a table can be marked the same way: docs:vocabulary, docs:names, docs:pins, docs:plugin-keys,
 	docs:rules, docs:limits and docs:sizes.
-	`snippets` also fails on a link to a file that is not there, and on a review remark left in a page,
-	`<!-- 지적: ... -->`.
+	`snippets` also fails on a link to a file that is not there, on a relative link in the README of a
+	package, which is also its page on npm, and on a review remark left in a page, `<!-- 지적: ... -->`.
 
 	The example comes first. examples/tutorial is the project the tutorial arrives at, and the last
 	docs:file of each path has to be that file byte for byte, so the pages cannot show code that is not
 	the example's. examples/trade is the same for the worked example. `tutorial` then does what the pages
 	say and nothing they do not: it runs their commands and writes their files, in page order, in folders
 	outside this repository, where nothing the pages forgot to install can be found by accident. The two
-	packages are not published, so their names in an `npm install` line stand for the tarballs the `pack`
-	steps made; everything else comes from where the page says. What each game then prints in the loopback
+	packages are what this repository builds, so their names in an `npm install` line stand for the
+	tarballs the `pack` steps made, and the registry is not asked for them; everything else comes from
+	where the page says. What each game then prints in the loopback
 	is what its page says it prints.
 
 	Step 1 installs, once. Each later step is followed in a folder of its own, which starts with the
@@ -78,7 +79,7 @@ const runtimeConfig = at("packages", "netweave", "src", "api", "Config.luau");
 const HOLE = /‹[^‹›]*›/g;
 const EMPTY = "‹›";
 
-/* The packages a page installs by name, and the tarball each name stands for until they are published. */
+/* The packages a page installs by name, and the tarball each name stands for: the one this checkout packed. */
 const LOCAL = new Map([
 	["@rbxts/netweave", { tarball: at("tests", "consumer", "netweave.tgz"), manifest: at("packages", "netweave", "package.json"), stage: "consumer.mjs pack" }],
 	["rbxts-transformer-netweave", { tarball: at("tests", "consumer-macro", "transformer.tgz"), manifest: at("packages", "netweave-transformer", "package.json"), stage: "consumer.mjs macro-pack" }],
@@ -103,14 +104,13 @@ function listFiles(folder) {
 
 // The pages ------------------------------------------------------------------------------------------
 
+/* A link into this repository as GitHub serves it: whether it is a folder (tree) or a file (blob), and the path. */
+const REPOSITORY_LINK = /^https:\/\/github\.com\/Hawakiki\/netweave-ts\/(blob|tree)\/main\/([^?\s]+)$/;
+
+const packageReadmes = () => [at("packages", "netweave", "README.md"), at("packages", "netweave-transformer", "README.md")];
+
 function pages() {
-	const found = [
-		...listFiles(tutorial),
-		...listFiles(at("docs", "reference")),
-		at("docs", "from-luau.md"),
-		at("packages", "netweave", "README.md"),
-		at("packages", "netweave-transformer", "README.md"),
-	].filter(file => file.endsWith(".md"));
+	const found = [...listFiles(tutorial), ...listFiles(at("docs", "reference")), at("docs", "from-luau.md"), ...packageReadmes()].filter(file => file.endsWith(".md"));
 	for (const file of found) if (!fs.existsSync(file)) stop(`${relative(file)} is missing, and it is one of the pages`);
 	if (found.length === 0) stop("there are no pages; a run that checks nothing must not pass");
 	return found.sort();
@@ -337,14 +337,28 @@ function snippets() {
 	}
 
 	/* A link to a file that is not there is a page that says less than it seems to. */
+	/*
+		A package's README is also the page npm shows, away from the repository, where a relative link
+		leads nowhere. Its links into the repository are written whole, as REPOSITORY_LINK, and those are
+		held to the files of this checkout like a relative one.
+	*/
+	const readmes = new Set(packageReadmes());
 	let links = 0;
 	for (const file of pages()) {
 		const text = read(file).replace(/^(\s*)(`{3,})[\s\S]*?^\1\2\s*$/gm, "");
-		for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
-			if (/^[a-z]+:/.test(target) || target.startsWith("#")) continue;
+		const targets = [...text.matchAll(/\]\(([^)\s]+)\)|^\s*\[[^\]]+\]:\s*(\S+)|\b(?:href|src)="([^"]+)"/gm)].map(match => match[1] ?? match[2] ?? match[3]);
+		for (const target of targets) {
+			if (target.startsWith("#")) continue;
+			const whole = REPOSITORY_LINK.exec(target);
+			if (/^[a-z]+:/.test(target) && !whole) continue;
 			links += 1;
-			const to = path.resolve(path.dirname(file), target.split("#")[0]);
+			if (!whole && readmes.has(file)) {
+				fail(`${relative(file)} links to ${target}, which npm cannot follow from the package's page; write it as https://github.com/Hawakiki/netweave-ts/blob/main/<path>`);
+				continue;
+			}
+			const to = whole ? at(...whole[2].split("#")[0].split("/")) : path.resolve(path.dirname(file), target.split("#")[0]);
 			if (!fs.existsSync(to)) fail(`${relative(file)} links to ${target}, and there is no such file`);
+			else if (whole && (whole[1] === "tree") !== fs.statSync(to).isDirectory()) fail(`${relative(file)} links to ${target}; GitHub shows a folder under tree/ and a file under blob/`);
 		}
 	}
 	return `${pages().length} pages, ${all.length} marked blocks and tables, ${latest.size} files of the example given in full, ${links} links`;
@@ -772,7 +786,7 @@ async function follow(folder, parts, env, counts) {
 			const commands = part.lines.filter(line => line.trim() !== "");
 			const outputs = [];
 			for (const [index, written] of commands.entries()) {
-				/* The one thing done that the page does not say: an unpublished package is installed from its tarball. */
+				/* The one thing done that the page does not say: a package of this repository is installed from its tarball. */
 				const command = /^npm (install|i)\b/.test(written)
 					? written.split(/\s+/).map(word => (LOCAL.has(word) ? `"${LOCAL.get(word).tarball}"` : word)).join(" ")
 					: written;
@@ -1018,8 +1032,9 @@ async function tutorialRun() {
 			for (const [name, version] of Object.entries(wanted)) {
 				const local = LOCAL.get(name);
 				if (local) {
+					/* What `npm install <name>` writes for a package taken from the registry: a caret on its version. */
 					const packed = JSON.parse(read(local.manifest)).version;
-					if (version !== packed) stop(`examples/tutorial/package.json wants ${name} ${version}, and the package is ${packed}`);
+					if (version !== `^${packed}`) stop(`examples/tutorial/package.json wants ${name} ${version}, and installing the package by name writes ^${packed}`);
 				} else if (have[name] !== version) {
 					stop(`following the tutorial installs ${name} ${have[name]}, and examples/tutorial/package.json says ${version}`);
 				}

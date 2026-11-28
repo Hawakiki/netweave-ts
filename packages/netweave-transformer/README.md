@@ -1,6 +1,6 @@
 # rbxts-transformer-netweave
 
-The build half of [`@rbxts/netweave`](../netweave/README.md): a roblox-ts transformer.
+The build half of [`@rbxts/netweave`](https://github.com/Hawakiki/netweave-ts/blob/main/packages/netweave/README.md): a roblox-ts transformer.
 
 ## What it does
 
@@ -58,10 +58,10 @@ TypeScript and the Rojo resolver of the roblox-ts that runs the build.
 
 ## Documentation
 
-- [Build errors and warnings](../../docs/reference/build-diagnostics.md): every message, its cause
+- [Build errors and warnings](https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md): every message, its cause
   and the fix
-- [Settings and versions](../../docs/reference/configuration.md)
-- [Tutorial](../../docs/tutorial/README.md)
+- [Settings and versions](https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/configuration.md)
+- [Tutorial](https://github.com/Hawakiki/netweave-ts/blob/main/docs/tutorial/README.md)
 
 ## Licence
 

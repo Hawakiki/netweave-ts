@@ -132,6 +132,31 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 **D-13. 실수로 배포되지 않게 한다.** 패키지에 `"private": true` 를 둔다. `npm pack` 은 되고 `npm publish` 는 거부된다.
 배포할 때 사용자가 뺀다.
 
+2026-11-28 결정으로 바꿨다. 두 패키지 모두 `0.1.0` 으로 배포하므로 `private` 를 뺐다. 공개 저장소는
+`https://github.com/Hawakiki/netweave-ts`, 라이선스는 MIT 다. 저장소 생성·push, `@rbxts` 조직 가입, `npm publish` 는
+사용자가 한다. 언제 배포할지는 사용자가 루트 README 의 Release 절차로 정한다.
+
+`pack` 과 `consumer-macro-pack` 이 `private` 대신 보는 것:
+
+- 두 `package.json` 에 `private` 가 없고, 버전이 `major.minor.patch` 이고, 두 버전이 같다.
+- `license` 는 MIT, `author` 는 Hawakiki, `description`·`keywords` 가 있다.
+- `repository` 는 `git+https://github.com/Hawakiki/netweave-ts.git` 에 패키지 폴더를 `directory` 로, `homepage` 는 그 폴더
+  README 의 GitHub 주소, `bugs` 는 그 저장소의 issues 다.
+- 스코프 패키지(`@rbxts/netweave`)는 `publishConfig.access` 가 `public` 이다. 없으면 npm 이 restricted 로 배포하려 하고
+  무료 계정에서 `402 Payment Required` 로 거부한다.
+- transformer 의 peer 는 `@rbxts/netweave` 하나뿐이고, 그 `^` 범위가 런타임의 버전을 받는다.
+- tarball 은 정해진 파일만 담는다. 런타임은 `src`, `index.d.ts`, `macros.luau`, `macros.d.ts`, LICENSE, README, package.json,
+  transformer 는 `out`, LICENSE, README, package.json.
+
+`docs-snippets` 는 두 패키지 README 의 상대 링크를 막는다. README 는 npm 페이지이기도 해서 상대 링크가 깨진다. 저장소 안을
+가리키는 링크는 `https://github.com/Hawakiki/netweave-ts/blob/main/<경로>`(폴더는 `tree/main/`)로 쓰고, 검사가 그 경로가
+이 체크아웃에 있는지 본다.
+
+버전 규칙. transformer 는 `peerDependencies: { "@rbxts/netweave": "^0.1.0" }` 이고, 0.x 의 `^` 이므로 `>=0.1.0 <0.2.0` 이다.
+transformer 가 기대는 런타임 약속(어휘 타입, `nw.signature`, 선언 모듈 관례)을 바꾸면 minor 를 올리고 peer 범위도 새 minor 로
+바꾼다. 그 밖의 고침은 patch 다. 두 패키지는 늘 같은 버전으로 낸다. roblox-ts·TypeScript 는 peer 로 넣지 않는다. 맞지 않는
+버전은 M1 D-8 진단이 빌드 때 알려 주는데, peer 로 넣으면 npm 이 설치 단계에서 ERESOLVE 로 막아 그 진단이 나올 기회가 없다.
+
 **D-14. 버전을 고정한다.** roblox-ts 3.0.0(TypeScript 5.5.3), `@rbxts/types` 1.0.963, `@rbxts/compiler-types`
 3.0.0-types.0 을 정확한 버전과 lockfile 로. Luau 도구는 원본 `rokit.toml` 과 같은 버전.
 
@@ -348,6 +373,7 @@ Studio (사용자가 실행, 닫기 전 필수):
 | D-12 두 솔버 규칙의 예외 | 둔다 | 2026-11-23 |
 | D-1 원본 결함을 어디서 고치나 | netweave-typescript 에서만(`patches/`). 원본은 그대로 | 2026-11-26 |
 | 패키지 이름 | 답 없음. `@rbxts/netweave` 로 진행하고 배포 전에 다시 묻는다(이름 사용 가능 여부는 조회하지 않았다) | — |
+| D-13 배포 | `@rbxts/netweave`(사용자가 `@rbxts` 조직에 가입)와 `rbxts-transformer-netweave`, 둘 다 `0.1.0`, MIT, 저장소 `Hawakiki/netweave-ts`. `private` 를 빼고 배포용 검사로 바꾼다. 배포는 사용자가 한다 | 2026-11-28 |
 | Studio 확인 전에 M1 을 시작하나 | 시작한다. M0 는 S2, S3 대기로 둔다 | 2026-11-26 |
 | 고치지 않은 원본 결함 | netweave 저장소 이슈로 올린다(R2~R5 → #5~#8, M1 의 R6~R8 → #2~#4, 2026-11-28 에 R1 과 분석 때 찾은 것 → #10~#14) | 2026-11-27 |
 

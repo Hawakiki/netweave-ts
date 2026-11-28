@@ -1,10 +1,30 @@
 {
 	"name": "rbxts-transformer-netweave",
-	"version": "0.0.0",
-	"private": true,
+	"version": "0.1.0",
+	"description": "The roblox-ts transformer of @rbxts/netweave: schemas written as types, handlers as methods, and build-time checks",
+	"keywords": [
+		"roblox",
+		"roblox-ts",
+		"rbxts",
+		"transformer",
+		"networking",
+		"netweave"
+	],
+	"author": "Hawakiki",
 	"license": "MIT",
+	"homepage": "https://github.com/Hawakiki/netweave-ts/blob/main/packages/netweave-transformer/README.md",
+	"bugs": "https://github.com/Hawakiki/netweave-ts/issues",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Hawakiki/netweave-ts.git",
+		"directory": "packages/netweave-transformer"
+	},
 	"main": "out/index.js",
 	"files": [
-		"out"
-	]
+		"out",
+		"LICENSE"
+	],
+	"peerDependencies": {
+		"@rbxts/netweave": "^0.1.0"
+	}
 }

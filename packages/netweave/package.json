@@ -1,8 +1,25 @@
 {
 	"name": "@rbxts/netweave",
-	"version": "0.0.0",
-	"private": true,
+	"version": "0.1.0",
+	"description": "netweave for roblox-ts: typed, rate-limited and authorized networking for Roblox, declared once per channel",
+	"keywords": [
+		"roblox",
+		"roblox-ts",
+		"rbxts",
+		"luau",
+		"networking",
+		"remote",
+		"netweave"
+	],
+	"author": "Hawakiki",
 	"license": "MIT",
+	"homepage": "https://github.com/Hawakiki/netweave-ts/blob/main/packages/netweave/README.md",
+	"bugs": "https://github.com/Hawakiki/netweave-ts/issues",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Hawakiki/netweave-ts.git",
+		"directory": "packages/netweave"
+	},
 	"main": "src/netweave.luau",
 	"types": "index.d.ts",
 	"files": [
@@ -11,5 +28,8 @@
 		"macros.luau",
 		"macros.d.ts",
 		"LICENSE"
-	]
+	],
+	"publishConfig": {
+		"access": "public"
+	}
 }

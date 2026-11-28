@@ -1,7 +1,7 @@
 /*
 	Builds and plays the consumer game in tests/consumer against the packed package (PLAN-M0 D-11).
 
-	    node tools/consumer.mjs pack          the tarball, its file list, and its installation
+	    node tools/consumer.mjs pack          the manifest as it is published, the tarball, its file list, and its installation
 	    node tools/consumer.mjs compile       rbxtsc, with declaration files
 	    node tools/consumer.mjs declarations  the declaration files rbxtsc wrote, type-checked again
 	    node tools/consumer.mjs place         rojo
@@ -9,7 +9,8 @@
 	    node tools/consumer.mjs signature     the protocol signature against tests/consumer/hand.luau
 	    node tools/consumer.mjs studio-compile, studio-place, studio-play
 	                                          the same for tests/studio, the place for the Studio checks
-	    node tools/consumer.mjs macro-pack    rbxts-transformer-netweave packed and installed under its name
+	    node tools/consumer.mjs macro-pack    rbxts-transformer-netweave's manifest and its peer range, packed and installed
+	                                          under its name
 	    node tools/consumer.mjs macro-hand    the macro consumer writes types.* only where PLAN-M1 lists it
 	    node tools/consumer.mjs macro-compile, macro-place, macro-play, macro-signature
 	                                          the same game with its schemas written as types (PLAN-M1 T5),
@@ -170,12 +171,72 @@ function install(files, from, into) {
 	}
 }
 
-function pack() {
-	const manifest = JSON.parse(fs.readFileSync(path.join(package_, "package.json"), "utf8"));
-	if (manifest.private !== true) fail('packages/netweave/package.json has to say "private": true, so that npm publish refuses (PLAN-M0 D-13)');
-	if (manifest.dependencies || manifest.peerDependencies || manifest.scripts) {
-		fail("packages/netweave/package.json declares dependencies or scripts; the package is Luau and one .d.ts, and needs neither");
+/*
+	What a manifest has to say to be published (PLAN-M0 D-13): no `private`, so that `npm publish` takes it;
+	the licence; where its source, its page and its issues are; and for a scoped package public access,
+	because npm publishes a scoped package as restricted unless told otherwise, and refuses that for a
+	free account with 402 Payment Required.
+*/
+const REPOSITORY = "Hawakiki/netweave-ts";
+
+function readManifest(folder) {
+	return JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
+}
+
+function releaseProblems(folder) {
+	const manifest = readManifest(folder);
+	const where = `${relative(folder)}/package.json`;
+	const directory = relative(folder);
+	const problems = [];
+	if ("private" in manifest) problems.push(`${where} says "private", so npm publish would refuse it; the packages are published (PLAN-M0 D-13)`);
+	if (!/^\d+\.\d+\.\d+$/.test(manifest.version ?? "")) problems.push(`${where} has the version ${manifest.version}, and a release is major.minor.patch`);
+	if (manifest.license !== "MIT") problems.push(`${where} has the licence ${manifest.license}, and it is MIT`);
+	if (manifest.author !== "Hawakiki") problems.push(`${where} has the author ${manifest.author}, and it is Hawakiki`);
+	if (typeof manifest.description !== "string" || manifest.description === "") problems.push(`${where} has no description, which npm shows under the name`);
+	if (!Array.isArray(manifest.keywords) || manifest.keywords.length === 0) problems.push(`${where} has no keywords, which npm search reads`);
+	const repository = manifest.repository ?? {};
+	if (repository.type !== "git" || repository.url !== `git+https://github.com/${REPOSITORY}.git` || repository.directory !== directory) {
+		problems.push(`${where} has the repository ${JSON.stringify(manifest.repository)}; it is git, git+https://github.com/${REPOSITORY}.git, in ${directory}`);
 	}
+	if (manifest.homepage !== `https://github.com/${REPOSITORY}/blob/main/${directory}/README.md`) {
+		problems.push(`${where} has the homepage ${manifest.homepage}; it is the README of ${directory} on https://github.com/${REPOSITORY}`);
+	}
+	const bugs = typeof manifest.bugs === "string" ? manifest.bugs : manifest.bugs?.url;
+	if (bugs !== `https://github.com/${REPOSITORY}/issues`) problems.push(`${where} sends bugs to ${bugs}, and they go to https://github.com/${REPOSITORY}/issues`);
+	const access = manifest.publishConfig?.access;
+	if (manifest.name.startsWith("@") ? access !== "public" : access !== undefined && access !== "public") {
+		problems.push(`${where} has publishConfig.access ${access}; a scoped package is published as restricted without "public", which npm refuses with 402 Payment Required`);
+	}
+	if (manifest.dependencies || manifest.scripts) problems.push(`${where} declares dependencies or scripts, and needs neither`);
+	return problems;
+}
+
+/*
+	Whether `range` takes `version`. The transformer's range on the runtime is a caret range, so that is
+	the one form read: ^0.y.z takes 0.y.z up to the next minor, ^x.y.z the same major from x.y.z on.
+*/
+function caretTakes(range, version) {
+	const [want, have] = [/^\^(\d+)\.(\d+)\.(\d+)$/.exec(range), /^(\d+)\.(\d+)\.(\d+)$/.exec(version)];
+	if (!want || !have) return undefined;
+	const [a, b] = [want.slice(1).map(Number), have.slice(1).map(Number)];
+	const atLeast = b[0] !== a[0] ? b[0] > a[0] : b[1] !== a[1] ? b[1] > a[1] : b[2] >= a[2];
+	if (!atLeast) return false;
+	if (a[0] > 0) return b[0] === a[0];
+	if (a[1] > 0) return b[0] === 0 && b[1] === a[1];
+	return b[0] === 0 && b[1] === 0 && b[2] === a[2];
+}
+
+function pack() {
+	const manifest = readManifest(package_);
+	const companion = readManifest(transformer);
+	const problems = releaseProblems(package_);
+	if (manifest.name !== "@rbxts/netweave") problems.push(`packages/netweave/package.json names ${manifest.name}`);
+	if (manifest.peerDependencies) problems.push("packages/netweave/package.json declares peer dependencies; the package is Luau and one .d.ts, and needs none");
+	/* The two are released together, at one version (PLAN-M0 D-13). */
+	if (companion.version !== manifest.version) {
+		problems.push(`packages/netweave is ${manifest.version} and packages/netweave-transformer is ${companion.version}; the two are released at one version`);
+	}
+	if (problems.length > 0) fail(problems.join("\n"));
 
 	npmPack(package_, tarball);
 
@@ -292,22 +353,37 @@ function playStudio() {
 
 /* The transformer as a game installs it: packed, and unpacked under node_modules by its name. */
 function packTransformer() {
-	const manifest = JSON.parse(fs.readFileSync(path.join(transformer, "package.json"), "utf8"));
-	if (manifest.private !== true) fail('packages/netweave-transformer/package.json has to say "private": true, so that npm publish refuses');
-	if (manifest.name !== "rbxts-transformer-netweave") fail(`packages/netweave-transformer/package.json names ${manifest.name}`);
-	if (manifest.dependencies || manifest.peerDependencies || manifest.scripts) {
-		fail("packages/netweave-transformer/package.json declares dependencies or scripts; it uses the TypeScript roblox-ts passes it");
+	const manifest = readManifest(transformer);
+	const runtime = readManifest(package_);
+	const where = "packages/netweave-transformer/package.json";
+	const problems = releaseProblems(transformer);
+	if (manifest.name !== "rbxts-transformer-netweave") problems.push(`${where} names ${manifest.name}`);
+	/*
+		One peer, the runtime, whose vocabulary, nw.signature and declaration modules the transformer writes
+		code against; a minor of 0.x changes them (PLAN-M0 D-13). roblox-ts and TypeScript are not peers: a
+		peer npm cannot meet stops the install with ERESOLVE, before the build could say which versions it
+		needs (PLAN-M1 D-8).
+	*/
+	const peers = Object.keys(manifest.peerDependencies ?? {});
+	if (peers.join() !== runtime.name) {
+		problems.push(`${where} has the peers ${peers.join(", ") || "none"}, and it has one, ${runtime.name}; roblox-ts and TypeScript are not peers, because the build names the versions it needs`);
+	} else {
+		const range = manifest.peerDependencies[runtime.name];
+		const takes = caretTakes(range, runtime.version);
+		if (takes === undefined) problems.push(`${where} wants ${runtime.name} ${range}, and the range is ^major.minor.patch`);
+		else if (!takes) problems.push(`${where} wants ${runtime.name} ${range}, which does not take ${runtime.version}, the version of packages/netweave`);
 	}
+	if (problems.length > 0) fail(problems.join("\n"));
 	npmPack(transformer, transformerTarball);
 	const built = listFiles(transformerBuilt).map(file => path.relative(transformer, file).replaceAll("\\", "/"));
 	if (!built.includes(manifest.main)) fail(`${manifest.main}, which package.json names as main, is not built`);
-	const wanted = new Set([...built, "README.md", "package.json"]);
+	const wanted = new Set([...built, "LICENSE", "README.md", "package.json"]);
 	const files = readTarball(transformerTarball);
 	const wrong = [
 		...[...files.keys()].filter(name => !wanted.has(name)).map(name => `${name} is in the tarball and should not be`),
 		...[...wanted].filter(name => !files.has(name)).map(name => `${name} is missing from the tarball`),
 	];
-	if (wrong.length > 0) fail(`the transformer's tarball is not out, README.md and package.json\n  ${wrong.sort().join("\n  ")}`);
+	if (wrong.length > 0) fail(`the transformer's tarball is not out, LICENSE, README.md and package.json\n  ${wrong.sort().join("\n  ")}`);
 	install(files, transformer, transformerInstalled);
 	return `${files.size} files, installed in ${relative(transformerInstalled)}`;
 }
