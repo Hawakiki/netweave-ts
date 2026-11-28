@@ -165,7 +165,8 @@ export function cost(action: Action): number {
 ### The limit of an unreliable packet
 
 908 bytes, or less where `nw.configure` lowers `limits.unreliableBytes`. It is held against the
-whole packet: the value, a version byte, the channel id and the length (netweave issue #2 is that
+whole packet: the value, a version byte, the channel id, and the length and instance count where the
+value has them (netweave issue #2 is that
 the documentation of netweave says "payload"). The build reports a channel that can be over, as
 above, when it can read the channel's type where it is declared. netweave also checks every
 unreliable packet as it is sent, and does not send one over the limit.

@@ -145,6 +145,7 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 - 스코프 패키지(`@rbxts/netweave`)는 `publishConfig.access` 가 `public` 이다. 없으면 npm 이 restricted 로 배포하려 하고
   무료 계정에서 `402 Payment Required` 로 거부한다.
 - transformer 의 peer 는 `@rbxts/netweave` 하나뿐이고, 그 `^` 범위가 런타임의 버전을 받는다.
+- 2026-11-28 결정: 빌드도 이 peer 범위를 본다(PLAN-M1 D-8). npm 은 라이브러리만 올린 어긋난 짝을 경고만 내고 설치하므로, 배포하는 0.1.0 부터 transformer 가 빌드에서 그 짝을 멈춘다.
 - tarball 은 정해진 파일만 담는다. 런타임은 `src`, `index.d.ts`, `macros.luau`, `macros.d.ts`, LICENSE, README, package.json,
   transformer 는 `out`, LICENSE, README, package.json.
 

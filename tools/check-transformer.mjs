@@ -454,6 +454,7 @@ function versions() {
 		{ name: "unused that is not a severity", call: () => at300(factory, program, { ...plain, unused: "loud" }, { ts }), expect: [/"unused" in its tsconfig plugins entry has to be "off", "warn" or "error"$/] },
 		{ name: "unused, off", call: () => at300(factory, program, { ...plain, unused: "off" }, { ts }), expect: [] },
 		{ name: "a ts that is not TypeScript", call: () => at300(factory, program, plain, { ts: {} }), expect: [/^rbxts-transformer-netweave (needs|failed)/] },
+		...libraryCases(factory, at300, plain, game),
 	];
 
 	const problems = [];
@@ -463,6 +464,9 @@ function versions() {
 			if (one.raw) {
 				/* roblox-ts calls a raw factory with the transformation context, from inside ts.transformNodes. */
 				diagnostics = ts.transform(files, [context => at300(factory, context, program, plain)], options).diagnostics ?? [];
+			} else if (one.program) {
+				const other = one.program();
+				diagnostics = ts.transform(other.files, [one.call(other.program)], other.options).diagnostics ?? [];
 			} else {
 				diagnostics = ts.transform(files, [one.call()], options).diagnostics ?? [];
 			}
@@ -479,7 +483,109 @@ function versions() {
 		}
 	}
 	if (problems.length > 0) fail(problems.join("\n"));
-	return `${cases.length} calls, none threw, each reported what it was given; ${rojoResolution(path.join(out, "versions", "rojo"))}`;
+	const stopped = libraryBuild(game);
+	return `${cases.length} calls, none threw, each reported what it was given; ${stopped}; ${rojoResolution(path.join(out, "versions", "rojo"))}`;
+}
+
+/*
+	The @rbxts/netweave a build uses, against the peer range of the transformer's package.json. Each
+	case is a copy of the installed library's index.d.ts under tests/transformer/out/versions/libraries,
+	with a package.json of the version it names, or none, that the plain fixture's import resolves to.
+*/
+const libraries = path.join(out, "versions", "libraries");
+const NAME = "rbxts-transformer-netweave";
+
+function fakeLibrary(label, version) {
+	const folder = own(path.join(libraries, label, "node_modules", "@rbxts", "netweave"));
+	fs.mkdirSync(folder, { recursive: true });
+	fs.copyFileSync(path.join(installed, "index.d.ts"), path.join(folder, "index.d.ts"));
+	if (version !== null) fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name: "@rbxts/netweave", types: "index.d.ts", ...(version === undefined ? {} : { version }) }));
+	return folder;
+}
+
+/* The plain fixture, or `sources`, with `@rbxts/netweave` resolving to `folder`, and that folder first in typeRoots. */
+function programOver(folder, game, sources = sourcesOf("plain")) {
+	const options = compilerOptions(path.join(fixtures, "plain"), game, {
+		paths: { "@rbxts/netweave": [path.join(folder, "index.d.ts")] },
+		typeRoots: [path.dirname(folder), at("node_modules", "@rbxts")],
+	});
+	const program = ts.createProgram(sources, options);
+	return { program, options, files: program.getSourceFiles().filter(file => !file.isDeclarationFile) };
+}
+
+/* What the transformer's package.json says, read here a second time so that a change to how it reads it shows. */
+function peerRange() {
+	const manifest = JSON.parse(fs.readFileSync(path.join(transformer, "package.json"), "utf8"));
+	const range = manifest.peerDependencies["@rbxts/netweave"];
+	const match = /^\^0\.(\d+)\.(\d+)$/.exec(range);
+	if (!match) fail(`the transformer's package.json has ${range} for @rbxts/netweave, where these cases are written for ^0.<minor>.<patch>`);
+	return { own: manifest.version, range, minor: Number(match[1]), patch: Number(match[2]) };
+}
+
+function libraryCases(factory, at300, plain, game) {
+	const { own: version, range, minor, patch } = peerRange();
+	const head = used => `${NAME} ${version} works with @rbxts/netweave ${range}, and this build uses ${used}: `;
+	const newer = (used, wanted) => `${head(used)}install the ${NAME} released with it, npm install --save-dev ${NAME}@${wanted}`;
+	const older = used => `${head(used)}install the @rbxts/netweave it works with, npm install @rbxts/netweave@0.${minor}`;
+	const next = `0.${minor + 1}`;
+	const one = (name, label, used, expect) => ({
+		name,
+		program: () => programOver(fakeLibrary(label, used), game),
+		call: program => at300(factory, program, plain, { ts }),
+		/* What a string is, exactly: these are whole messages. */
+		expect: expect.map(text => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)),
+	});
+	return [
+		one("the library at the bottom of the range", "bottom", `0.${minor}.${patch}`, []),
+		one("the library inside the range", "inside", `0.${minor}.${patch + 7}`, []),
+		one("a library of the next minor", "next", `${next}.0`, [newer(`${next}.0`, next)]),
+		one("a library of the next major", "major", "1.0.0", [newer("1.0.0", "1")]),
+		one("a library before the range", "before", `0.${minor - 1}.9`, [older(`0.${minor - 1}.9`)]),
+		one("a prerelease inside the range", "pre-inside", `0.${minor}.${patch + 1}-beta.0`, [older(`0.${minor}.${patch + 1}-beta.0`)]),
+		one("a prerelease of the next minor", "pre-next", `${next}.0-rc.1`, [newer(`${next}.0-rc.1`, `${next}.0-rc.1`)]),
+		one("a library that is not a version", "garbled", "latest", [older("latest")]),
+		one("a package.json with no version", "unversioned", undefined, [older("a package.json with no version")]),
+		one("no package.json", "unpackaged", null, []),
+		{
+			name: "a build that does not import netweave, with a library of the next minor in typeRoots",
+			program: () => {
+				const folder = fakeLibrary("unimported", `${next}.0`);
+				const made = programOver(folder, game, [path.join(fixtures, "plain", "client", "loading.client.ts")]);
+				const inside = made.program.getSourceFiles().some(file => path.resolve(file.fileName) === path.join(folder, "index.d.ts"));
+				if (!inside) fail(`the program over loading.client.ts does not have ${relative(folder)}/index.d.ts, so this case would show nothing`);
+				return made;
+			},
+			call: program => at300(factory, program, { transform: NAME, rojo: plain.rojo }, { ts }),
+			expect: [],
+		},
+	];
+}
+
+/*
+	The real rbxtsc over the plain fixture, with @rbxts/netweave resolving to a library of the next
+	minor: it stops with the transformer's error, and writes no Luau.
+*/
+function libraryBuild(game) {
+	const { own: version, range, minor } = peerRange();
+	const folder = fakeLibrary("rbxtsc", `0.${minor + 1}.0`);
+	const project = path.join(out, "versions", "default.project.json");
+	const config = optionsFor(path.join(fixtures, "plain"), game);
+	config.compilerOptions.paths = { "@rbxts/netweave": [path.join(folder, "index.d.ts")] };
+	config.compilerOptions.plugins = pluginsFor(project);
+	const tsconfig = tsconfigOf("versions");
+	fs.writeFileSync(tsconfig, JSON.stringify(config, null, "\t"));
+	let done;
+	try {
+		done = run(process.execPath, [cli, "build", "-p", tsconfig, "--type", "game", "--rojo", project, "--includePath", path.join(out, "versions", "include")]);
+	} finally {
+		fs.rmSync(tsconfig, { force: true });
+	}
+	const wanted = `error TS netweave: ${NAME} ${version} works with @rbxts/netweave ${range}, and this build uses 0.${minor + 1}.0: install the ${NAME} released with it, npm install --save-dev ${NAME}@0.${minor + 1}`;
+	if (done.status === 0) fail(`rbxtsc built with @rbxts/netweave 0.${minor + 1}.0 and exit 0\n${done.output}`);
+	if (!done.output.split(/\r?\n/).includes(wanted)) fail(`rbxtsc stopped without printing\n  ${wanted}\n${done.output}`);
+	const luau = luauOf(game);
+	if (luau.length > 0) fail(`rbxtsc stopped and still wrote ${relative(luau[0])}`);
+	return `rbxtsc stops on @rbxts/netweave 0.${minor + 1}.0 with exit ${done.status}`;
 }
 
 /* What macros.d.ts exports as values: the macros `contract` holds the transformer to. */

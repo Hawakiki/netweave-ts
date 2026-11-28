@@ -9,12 +9,15 @@ game, and its types. `rbxts-transformer-netweave` runs inside the roblox-ts buil
 ## What you need first
 
 - Node.js and npm. The repository is checked with Node 24.
-- [Rokit](https://github.com/rojo-rbx/rokit), to install Rojo.
+- [Rokit](https://github.com/rojo-rbx/rokit), a tool manager for Roblox projects. Here it installs
+  Rojo, which builds the place from the project's folders, at the version written in `rokit.toml`.
 - Roblox Studio, from Step 4 on.
 
 ## Install
 
-In an empty folder:
+The project starts from `npm init -y` and not from `npm create roblox-ts`, because that template
+installs the newest roblox-ts and type packages and turns `incremental` on, and the transformer
+needs the versions below and `incremental` off. In an empty folder:
 
 <!-- docs:run -->
 ```sh
@@ -27,11 +30,13 @@ rokit add rojo-rbx/rojo@7.7.0
 ```
 
 The versions are exact. The transformer runs on roblox-ts 3.0.0 and the TypeScript it brings,
-5.5.3, and stops the build on any other.
+5.5.3, and stops the build on any other. The two type packages are the versions the repository is
+checked with.
 
 `@rbxts/netweave` is a dependency, because its Luau is part of the game. The transformer only runs
-in the build, so it is a dev dependency. The two are released together: a transformer 0.1.x works
-with `@rbxts/netweave` 0.1.x, and npm reports a conflict when they do not match.
+in the build, so it is a dev dependency. The two are released together, and a transformer 0.1.x
+works with `@rbxts/netweave` 0.1.x. [Details](#details) says what happens when they do not match,
+and how to update the two.
 
 Run every command of this tutorial in this folder, the one that now has `package.json`.
 
@@ -91,7 +96,7 @@ The rest is not required:
 | `resolveJsonModule` | Allows importing a `.json` file. |
 | `forceConsistentCasingInFileNames` | Makes an import whose capitals differ from the file's name an error. |
 
-One option is absent on purpose: `incremental`. A project made from the roblox-ts template has
+One option is absent on purpose: `incremental`. A project made with `npm create roblox-ts` has
 `"incremental": true`; take it out. In an incremental build roblox-ts compiles only the files that
 changed and the files that import them, so a script it skips would keep the declarations of an
 older build. Once the project has a namespace and a script that loads netweave, the transformer
@@ -147,9 +152,9 @@ There is nothing to build yet. Step 2 writes the first file.
 
 ## If the transformer does not run
 
-A build whose `tsconfig.json` has no `plugins` entry succeeds, and so does one where roblox-ts
-cannot find the transformer, which is only a warning to it. The game then stops at the first line
-that imports from `@rbxts/netweave/macros`, on the server and on every client, with
+A build whose `tsconfig.json` has no `plugins` entry succeeds. So does a build where roblox-ts
+cannot find the transformer, because roblox-ts only warns of that. The game then stops at the
+first line that imports from `@rbxts/netweave/macros`, on the server and on every client, with
 
 <!-- docs:stub -->
 ```text
@@ -157,5 +162,27 @@ that imports from `@rbxts/netweave/macros`, on the server and on every client, w
 ```
 
 where `‹name›` is what the line imports: `schema`, `listen` or `handle`.
+
+## Details
+
+### When the two packages do not match
+
+A transformer works with the `@rbxts/netweave` of its own minor version, and reads that range from
+`peerDependencies` in its `package.json`.
+
+- A transformer newer than the library is not installed: npm stops with `npm error code ERESOLVE`.
+- A library newer than the transformer is installed, with an `npm warn ERESOLVE` line, and
+  `npm ls --all` then marks it `invalid`. The build stops, with an error that names both versions and
+  the command that fixes it:
+
+<!-- docs:shape what a build prints with transformer 0.1.0 and @rbxts/netweave 0.2.0, a version not yet released -->
+```text
+error TS netweave: rbxts-transformer-netweave 0.1.0 works with @rbxts/netweave ^0.1.0, and this build uses 0.2.0: install the rbxts-transformer-netweave released with it, npm install --save-dev rbxts-transformer-netweave@0.2
+```
+
+To move both to a new minor version, update the library first and the transformer after it, as a
+dev dependency. For 0.2, that is `npm install @rbxts/netweave@0.2` and then
+`npm install --save-dev rbxts-transformer-netweave@0.2`. In the other order npm stops with
+`ERESOLVE`, because the new transformer does not accept the old library.
 
 **Next:** [Step 2: Declare a namespace](step2-declare.md)

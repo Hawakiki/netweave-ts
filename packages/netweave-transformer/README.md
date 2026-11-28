@@ -19,8 +19,12 @@ game.
 
 ## Setup
 
+Install it next to [`@rbxts/netweave`](https://github.com/Hawakiki/netweave-ts/blob/main/packages/netweave/README.md#install),
+of the same minor version, the library first:
+
 <!-- docs:excerpt docs/tutorial/step1-install.md -->
 ```sh
+npm install @rbxts/netweave
 npm install --save-dev rbxts-transformer-netweave
 ```
 
@@ -40,8 +44,8 @@ In `compilerOptions` of `tsconfig.json`:
   declarations for a script to load.
 
 The entry also takes `"rojo"`, the Rojo project file when it is not a `default.project.json` next
-to `tsconfig.json`, and `"unused"`, which is `"off"`, `"warn"` or `"error"` for channels the
-program does not use.
+to `tsconfig.json`, and `"unused"`: `"off"`, `"warn"` (the default) or `"error"` for a channel the
+program does not use from both ends and for a class with handlers that nothing constructs.
 
 ## Versions
 
@@ -53,8 +57,12 @@ The transformer runs on exactly these, and stops the build on any other, saying 
 | TypeScript | 5.5.3 |
 | roblox-ts | 3.0.0 |
 
-roblox-ts 3.0.0 brings TypeScript 5.5.3. The package has no dependencies of its own: it uses the
-TypeScript and the Rojo resolver of the roblox-ts that runs the build.
+roblox-ts 3.0.0 brings TypeScript 5.5.3. The transformer uses the TypeScript and the Rojo resolver of
+the roblox-ts that runs the build.
+
+Its one dependency is a peer, `@rbxts/netweave` of the same minor version: transformer 0.1.x with
+library 0.1.x. The build stops when the library it imports is outside that range, and the message
+gives the `npm install` line that fixes it.
 
 ## Documentation
 

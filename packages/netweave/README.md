@@ -4,8 +4,9 @@
 which a channel is declared once, with its payload, its rate and who may send it, and both sides
 are typed from that declaration.
 
-This package is the Luau of netweave itself, at commit `d9f6185` with one patch, and TypeScript
-types for it. Its companion `rbxts-transformer-netweave` runs in the roblox-ts build: it lets a
+This package is the Luau of netweave itself, at commit
+[`d9f6185`](https://github.com/Hawakiki/netweave/tree/d9f6185) with one patch, the fix for
+[netweave#10](https://github.com/Hawakiki/netweave/issues/10), and TypeScript types for it. Its companion `rbxts-transformer-netweave` runs in the roblox-ts build: it lets a
 payload be written as a type and a handler as a method, loads the declarations before anything
 else in every script, and reports at build time what would otherwise fail in a running game.
 
@@ -26,15 +27,26 @@ and in `compilerOptions` of `tsconfig.json`:
 "plugins": [{ "transform": "rbxts-transformer-netweave" }]
 ```
 
-The versions are exact because the transformer runs on exactly TypeScript 5.5.3 and roblox-ts
-3.0.0. `"incremental"` has to be off. Step 1 of the tutorial has the whole setup.
+The versions are exact. The transformer runs on roblox-ts 3.0.0 and the TypeScript 5.5.3 it brings,
+and stops the build on any other; the two type packages are the versions the repository is checked
+with. Install `@rbxts/netweave` and the transformer of the same minor version, 0.1.x with 0.1.x.
+`"incremental"` has to be off, and a project made with `npm create roblox-ts` has it on, so take it out.
+[Step 1 of the tutorial](https://github.com/Hawakiki/netweave-ts/blob/main/docs/tutorial/step1-install.md)
+has the whole setup.
 
 ## A declaration, a server and a client
 
-One module, which both sides load, declares the channels:
+One module, which both sides load, declares the channels. `nw` is the library. `schema` and
+`listen` come from `@rbxts/netweave/macros`, and the transformer replaces them. `mayEquip` is a
+policy, written in
+[Step 3 of the tutorial](https://github.com/Hawakiki/netweave-ts/blob/main/docs/tutorial/step3-policies.md).
 
 <!-- docs:excerpt examples/tutorial/src/shared/net.ts -->
 ```ts
+import nw from "@rbxts/netweave";
+import { schema } from "@rbxts/netweave/macros";
+import { mayEquip } from "shared/policies";
+
 // What each channel carries, written as a type. `nw.u8<0, 9>` is a whole number from 0 to 9, sent as one byte.
 export interface Equip {
 	slot: nw.u8<0, 9>;
@@ -65,15 +77,24 @@ The server handles the command in a method, and answers:
 
 <!-- docs:excerpt examples/tutorial/src/server/loadouts.ts -->
 ```ts
-// @listen makes this method the handler of `equip`. It starts receiving when the game does `new Loadouts()`.
-@listen(combat.server.equip)
-private equip(ctx: nw.Ctx, chosen: nw.Trusted<Equip>) {
-	// `ctx.player` is who sent it. `chosen` is Trusted: it fits the schema, came inside the rate, and the policy allowed it.
-	this.slots.set(ctx.player, chosen.slot);
-	print(`${ctx.player.Name} equipped slot ${chosen.slot}`);
+import nw from "@rbxts/netweave";
+import { listen } from "@rbxts/netweave/macros";
+import { combat, Equip } from "shared/net";
 
-	// The answer. `loadout` goes to the owner of what it is published for, so this reaches the sender only.
-	combat.server.loadout.publish(ctx.player, { primary: 100 + chosen.slot });
+export class Loadouts {
+	// The slot each player has equipped. Only the handler below writes to it.
+	private readonly slots = new Map<Player, number>();
+
+	// @listen makes this method the handler of `equip`. It starts receiving when the game does `new Loadouts()`.
+	@listen(combat.server.equip)
+	private equip(ctx: nw.Ctx, chosen: nw.Trusted<Equip>) {
+		// `ctx.player` is who sent it. `chosen` is Trusted: it fits the schema, came inside the rate, and the policy allowed it.
+		this.slots.set(ctx.player, chosen.slot);
+		print(`${ctx.player.Name} equipped slot ${chosen.slot}`);
+
+		// The answer. `loadout` goes to the owner of what it is published for, so this reaches the sender only.
+		combat.server.loadout.publish(ctx.player, { primary: 100 + chosen.slot });
+	}
 }
 ```
 
@@ -81,6 +102,8 @@ The client sends, and hears the answer:
 
 <!-- docs:excerpt examples/tutorial/src/client/main.client.ts -->
 ```ts
+import { combat } from "shared/net";
+
 // What the server answers an `equip` with arrives here.
 combat.client.loadout.listen(loadout => {
 	print(`equipped primary ${loadout.primary}`);

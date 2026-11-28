@@ -11,6 +11,7 @@
 	diagnostic instead wherever going on would compile something other than what was written:
 
 	  - TypeScript or roblox-ts is not exactly the version this was written against (D-8).
+	  - The @rbxts/netweave the program imports is outside the range of this package's peerDependencies.
 	  - The plugin entry has a key this does not know.
 	  - A macro is used in a way this cannot compile, or its type has no schema (X4).
 	  - A namespace is declared where both sides cannot load it in time, or twice (X1 to X3).
@@ -180,6 +181,132 @@ function versionProblem(ts: Ts, caller: string | undefined): ts.Diagnostic | und
 	);
 }
 
+// The library (2026-11-28) -------------------------------------------------------------------------
+
+/*
+	Which @rbxts/netweave this works with is the peer range in its own package.json, and nowhere else.
+	npm refuses a transformer newer than the library, and installs a newer library under an older
+	transformer with only a warning; this is what stops that pair.
+
+	The library checked is the one the build uses: the package of each file that the program's imports
+	of @rbxts/netweave, or of a path inside it, resolve to. A build that imports neither is not checked,
+	though roblox-ts's typeRoots puts the library's index.d.ts in every program. Nor is a file whose
+	nearest package.json is not @rbxts/netweave's: it is no installed package, and has no version.
+*/
+const PEER = "@rbxts/netweave";
+
+interface Version {
+	readonly core: readonly [number, number, number];
+	readonly prerelease: boolean;
+}
+
+function versionOf(text: string): Version | undefined {
+	const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(text);
+	if (match === null) return undefined;
+	return { core: [Number(match[1]), Number(match[2]), Number(match[3])], prerelease: match[4] !== undefined };
+}
+
+const below = (a: readonly number[], b: readonly number[]): boolean => {
+	for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return a[index] < b[index];
+	return false;
+};
+
+/* `^1.2.3`, `^0.2.3` and `^0.0.3`: from that version up to the next major, minor or patch, without prereleases. */
+interface Range {
+	readonly text: string;
+	readonly from: readonly [number, number, number];
+	readonly until: readonly [number, number, number];
+}
+
+function rangeOf(text: string): Range | undefined {
+	const match = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(text);
+	if (match === null) return undefined;
+	const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
+	const until: [number, number, number] = major > 0 ? [major + 1, 0, 0] : minor > 0 ? [0, minor + 1, 0] : [0, 0, patch + 1];
+	return { text, from: [major, minor, patch], until };
+}
+
+const manifestOf = (ts: Ts, file: string): Record<string, unknown> | undefined => {
+	const text = ts.sys.readFile(file);
+	if (text === undefined) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(text);
+		return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+/* This package's version and its range of the library. A package.json without them is this package built wrong, and that is raised. */
+function ownRange(ts: Ts): { version: string; range: Range } {
+	const file = `${__dirname.replaceAll("\\", "/")}/../package.json`;
+	const manifest = manifestOf(ts, file);
+	const peers = manifest?.["peerDependencies"];
+	const text = typeof peers === "object" && peers !== null ? (peers as Record<string, unknown>)[PEER] : undefined;
+	const range = typeof text === "string" ? rangeOf(text) : undefined;
+	const version = manifest?.["version"];
+	if (range === undefined || typeof version !== "string") {
+		throw new Error(`its package.json, ${file}, does not give its version and the range of ${PEER} it works with in the form ^1.2.3`);
+	}
+	return { version, range };
+}
+
+/* The package.json of @rbxts/netweave nearest above `file`, or undefined when the nearest one is another package's. */
+function libraryOf(ts: Ts, file: string): { manifest: string; version: unknown } | undefined {
+	let folder = file.replaceAll("\\", "/");
+	for (;;) {
+		const cut = folder.lastIndexOf("/");
+		if (cut === -1) return undefined;
+		folder = folder.slice(0, cut);
+		const manifest = manifestOf(ts, `${folder}/package.json`);
+		if (manifest === undefined) continue;
+		return manifest["name"] === PEER ? { manifest: `${folder}/package.json`, version: manifest["version"] } : undefined;
+	}
+}
+
+/* The versions of @rbxts/netweave this build imports, by their package.json. */
+function librariesUsed(ts: Ts, program: ts.Program): Map<string, unknown> {
+	const checker = program.getTypeChecker();
+	const found = new Map<string, unknown>();
+	const resolved = new Set<ts.SourceFile>();
+	for (const file of sourcesOf(program)) {
+		for (const statement of file.statements) {
+			if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+			const specifier = statement.moduleSpecifier;
+			if (specifier === undefined || !ts.isStringLiteral(specifier)) continue;
+			if (specifier.text !== PEER && !specifier.text.startsWith(`${PEER}/`)) continue;
+			const declaration = checker.getSymbolAtLocation(specifier)?.valueDeclaration;
+			if (declaration !== undefined && ts.isSourceFile(declaration)) resolved.add(declaration);
+		}
+	}
+	for (const file of resolved) {
+		const library = libraryOf(ts, file.fileName);
+		if (library !== undefined) found.set(library.manifest, library.version);
+	}
+	return found;
+}
+
+function libraryProblems(ts: Ts, program: ts.Program): ts.Diagnostic[] {
+	const used = librariesUsed(ts, program);
+	if (used.size === 0) return [];
+	const own = ownRange(ts);
+	const range = own.range;
+	const problems: ts.Diagnostic[] = [];
+	for (const seen of new Set(used.values())) {
+		const text = typeof seen === "string" ? seen : "a package.json with no version";
+		const version = typeof seen === "string" ? versionOf(seen) : undefined;
+		if (version !== undefined && !version.prerelease && !below(version.core, range.from) && below(version.core, range.until)) continue;
+		/* A library past the range wants a newer transformer; one before it, or a prerelease inside it, the library the range names. */
+		const newer = version !== undefined && !below(version.core, range.until);
+		const series = (core: readonly number[]) => (core[0] === 0 ? `${core[0]}.${core[1]}` : `${core[0]}`);
+		const fix = newer
+			? `install the ${NAME} released with it, npm install --save-dev ${NAME}@${version.prerelease ? text : series(version.core)}`
+			: `install the ${PEER} it works with, npm install ${PEER}@${series(range.from)}`;
+		problems.push(textDiagnostic(`${NAME} ${own.version} works with ${PEER} ${range.text}, and this build uses ${text}: ${fix}`));
+	}
+	return problems;
+}
+
 // The plugin entry ---------------------------------------------------------------------------------
 
 interface Settings {
@@ -344,6 +471,8 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 		const caller = callerOf(factory);
 		const version = versionProblem(ts, caller);
 		if (version !== undefined) return reporting(() => [version]);
+		const library = libraryProblems(ts, program);
+		if (library.length > 0) return reporting(() => library);
 
 		/* Told of each file this changes, for the program roblox-ts compiles after it (proxy.ts). */
 		const changed = proxyFor(ts, program, caller);

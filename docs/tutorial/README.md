@@ -1,8 +1,8 @@
 # Tutorial
 
 netweave for roblox-ts, in nine steps, from an empty folder to a game that uses every class of
-channel. The steps follow the Luau tutorial of netweave, title for title, so that the two can be
-read side by side. The code is written for roblox-ts.
+channel. The steps follow [the Luau tutorial of netweave](https://github.com/Hawakiki/netweave/tree/d9f6185/docs/tutorial),
+title for title, so that the two can be read side by side.
 
 1. [Install, and set up the build](step1-install.md)
 2. [Declare a namespace](step2-declare.md)
@@ -47,9 +47,15 @@ Seven classes, and which method each side has.
 | `event` | server → client | `data`, `audience`, `unreliable?` | the same two | `listen(value => …)` | `T` |
 | `replicate` | server → client | `subject`, `data`, `audience`, `store` | nothing: the store is the only way in | `listen((subject, value) => …)` | the whole value, read-only, or `undefined` when the subject goes away |
 
-The four classes a client sends on may also declare `burst`, how deep the rate's token bucket is.
+Step 4 says what `nw.Trusted` guarantees, Step 6 what a store is, and Step 7 why a `signal`'s
+value is `nw.Untrusted`.
+
+The four classes a client sends on may also declare `burst`: how many packets one player may send
+in a row before `rate` holds the rest back. Left out, it is `rate`, one second's worth.
 
 Two rules hold through every step. Every namespace is declared on both sides before the first
-packet moves, because each channel's wire id depends on every other channel in the program; the
-build takes care of the order, and Step 2 says what it asks in return. Half of what netweave
-promises is a type error, so build with `strict` and fix every type error before running the game.
+packet moves. A packet names its channel by a number, the channel's place in the sorted names of
+every channel in the program, so both sides need the whole list to agree on the numbers. The build
+takes care of the order, and Step 2 says what it asks in return. Many of netweave's rules are type
+errors, such as a payload of the wrong shape or a policy that reads a field the channel's payload
+does not have, so build with `strict` and fix every type error before running the game.

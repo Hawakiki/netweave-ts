@@ -39,7 +39,10 @@ export const combat = nw.namespace("combat", {
 });
 ```
 
-`authorize` takes a policy. Step 3 writes the real one. For now, one that allows everything:
+`authorize` takes a policy. A policy is two functions: `nw.policy` calls the outer one once, and the
+one it returns runs on the server for every packet and answers `nw.allow()` or `nw.deny(reason)`.
+Step 3 writes the real one, and shows what the outer function is for. For now, a check that always
+allows:
 
 <!-- docs:file src/shared/policies.ts -->
 ```ts
@@ -72,7 +75,8 @@ src/shared/net.ts:24:2 - warning TS netweave: combat.loadout is declared and not
 ```
 
 They come from the transformer, and they are expected: nothing sends either channel yet, and
-nothing listens. They stay through Step 3 and go away in Step 4.
+nothing listens. They stay through Step 3 and go away in Step 4. `"unused": "error"` in the plugins
+entry would make them errors ([Settings and versions](../reference/configuration.md#the-plugins-entry)).
 
 The path at the start of each is from the folder the command ran in. Run from `src/shared`, the
 same build prints `net.ts:17:2`.

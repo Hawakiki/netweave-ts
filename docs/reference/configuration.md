@@ -61,6 +61,11 @@ TypeScript is not installed by itself: roblox-ts 3.0.0 brings 5.5.3. The command
 npm install --save-dev --save-exact roblox-ts@3.0.0 @rbxts/compiler-types@3.0.0-types.0 @rbxts/types@1.0.963
 ```
 
+`@rbxts/netweave` and `rbxts-transformer-netweave` are released together, and a transformer works
+with the library of its own minor version: 0.1.x with 0.1.x. The transformer reads that range from
+`peerDependencies` in its `package.json`, and stops the build when the `@rbxts/netweave` the
+program imports is outside it ([the message](build-diagnostics.md#the-wrong-rbxtsnetweave)).
+
 ## Settings at run time: `nw.configure`
 
 `nw.configure({ rules, limits, contextGuard })` sets what the console prints and how much netweave

@@ -56,6 +56,38 @@ none (the transformer was called from ‹file›, which is not part of roblox-ts
 Both mean that something other than `rbxtsc` loaded the transformer. It runs only inside a
 roblox-ts build.
 
+### The wrong @rbxts/netweave
+
+<!-- docs:messages -->
+```text
+rbxts-transformer-netweave ‹version› works with @rbxts/netweave ‹range›, and this build uses ‹version›: ‹what to do›
+```
+
+Error. The two packages are released together, and the transformer works with the library of its
+own minor version: `peerDependencies` in its `package.json` gives the range, such as `^0.1.0`, which
+is 0.1.0 and later 0.1.x but no prerelease. The version checked is the one the build imports: the
+`package.json` of the `@rbxts/netweave` that `import ... from "@rbxts/netweave"` resolves to. What to
+do is one of:
+
+<!-- docs:parts -->
+```text
+install the rbxts-transformer-netweave released with it, npm install --save-dev rbxts-transformer-netweave@‹version›
+install the @rbxts/netweave it works with, npm install @rbxts/netweave@‹version›
+```
+
+The first is for a library newer than the range, the second for one older than it or a prerelease.
+In place of the version the build uses, the message can say:
+
+<!-- docs:parts -->
+```text
+a package.json with no version
+```
+
+npm installs a newer library under an older transformer with only a warning, so a build that
+updated `@rbxts/netweave` alone meets this one. A build that imports nothing from `@rbxts/netweave`
+is not checked, and neither is one whose import resolves to a folder that has no `package.json` of
+`@rbxts/netweave`.
+
 ### The plugins entry
 
 <!-- docs:messages -->
@@ -143,6 +175,14 @@ two packages at versions that belong together.
 ‹file› declares no Mark, Fallback and Known, so it is not the @rbxts/netweave this compiles against
 ‹file› has no Known.‹name›
 Known.‹name› in ‹file› has no symbol
+```
+
+When the first says the line below, the transformer's own `package.json` has lost its version or
+its range of `@rbxts/netweave`. Install the transformer again.
+
+<!-- docs:parts -->
+```text
+its package.json, ‹file›, does not give its version and the range of @rbxts/netweave it works with in the form ^1.2.3
 ```
 
 ## Macros

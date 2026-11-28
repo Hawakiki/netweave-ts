@@ -162,6 +162,8 @@ transformer 가 빌드를 멈출 때(자기 오류가 있거나 원래 프로그
 **진단**으로 빌드를 멈춘다(로드 중 예외는 roblox-ts 가 경고로 바꾸고 transformer 없이 빌드한다, Phase 0). 올리는 것은
 별도 작업이다.
 
+2026-11-28 결정: `@rbxts/netweave` 도 본다. 프로그램의 import 가 푼 파일의 `package.json` 버전이 transformer `package.json` 의 peer `^` 범위(prerelease 제외)에 없으면 같은 자리에서 진단으로 멈춘다. npm 은 라이브러리만 올리면 경고 뒤 어긋난 짝을 설치하므로, 0.1.0 에 있어야 나중에 라이브러리만 0.2 로 올린 프로젝트를 이 transformer 가 잡는다.
+
 **D-9. TypeScript 로 쓰고 tsc 로 빌드한다.** AST 를 다루는 코드라 타입의 이득이 크다. 출력은 roblox-ts 가 `plugins` 로
 `require` 하는 CommonJS 이고, 빌드는 검사 묶음의 한 단계다. 의존성은 이미 고정된 `typescript` 뿐이다.
 
