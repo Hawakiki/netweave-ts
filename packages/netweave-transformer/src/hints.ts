@@ -202,15 +202,19 @@ export function hintsOf(ts: Ts, program: ts.Program, originals: readonly ts.Diag
 			in working out a line costs that line and nothing else.
 		*/
 		try {
-			let text = keyHint(ts.flattenDiagnosticMessageText(one.messageText, "\n"));
-			if (text === undefined && decorated && one.file !== undefined && one.start !== undefined && [METHOD_DECORATOR, PROPERTY_DECORATOR, CLASS_DECORATOR].includes(one.code)) {
+			const key = keyHint(ts.flattenDiagnosticMessageText(one.messageText, "\n"));
+			if (key !== undefined) {
+				hints.set(one, noteDiagnostic(one, key, "a-key-a-channel-or-nwconfigure-does-not-have"));
+				continue;
+			}
+			if (decorated && one.file !== undefined && one.start !== undefined && [METHOD_DECORATOR, PROPERTY_DECORATOR, CLASS_DECORATOR].includes(one.code)) {
 				const start = one.start;
 				const use = decorators.find(
 					call => call.node.getSourceFile().fileName === one.file!.fileName && ts.isDecorator(call.node.parent) && start >= call.node.parent.getStart() && start < call.node.parent.end,
 				);
-				if (use !== undefined) text = handlerHint(ts, (checker ??= program.getTypeChecker()), one.code, use);
+				const text = use === undefined ? undefined : handlerHint(ts, (checker ??= program.getTypeChecker()), one.code, use);
+				if (text !== undefined) hints.set(one, noteDiagnostic(one, text, "a-method-the-decorator-refuses"));
 			}
-			if (text !== undefined) hints.set(one, noteDiagnostic(one, text));
 		} catch {
 			continue;
 		}

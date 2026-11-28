@@ -54,11 +54,13 @@ npx rbxtsc
 <!-- docs:prints -->
 ```text
 src/shared/net.ts:17:2 - warning TS netweave: combat.equip is declared and nothing uses it
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
 
 17  equip: nw.command({
     ~~~~~
 
 src/shared/net.ts:24:2 - warning TS netweave: combat.loadout is declared and nothing uses it
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
 
 24  loadout: nw.event({
     ~~~~~~~

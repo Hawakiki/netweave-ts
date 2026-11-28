@@ -124,35 +124,35 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		const visit = (node: ts.Node): void => {
 			if (ts.isTypeNode(node) || ts.isImportDeclaration(node)) return;
 			if (ts.isExportDeclaration(node) && node.exportClause === undefined && isMacrosModule(ts, node.moduleSpecifier)) {
-				diagnostics.push(nodeDiagnostic(node, loads("export *")));
+				diagnostics.push(nodeDiagnostic(node, loads("export *"), "macros"));
 				return;
 			}
 			if (ts.isExportSpecifier(node)) {
 				const name = node.propertyName ?? node.name;
 				const symbol = checker.getSymbolAtLocation(name);
-				if (isMacro(symbol) || isModule(symbol)) diagnostics.push(nodeDiagnostic(node, loads(`${name.text}, re-exported,`)));
+				if (isMacro(symbol) || isModule(symbol)) diagnostics.push(nodeDiagnostic(node, loads(`${name.text}, re-exported,`), "macros"));
 				return;
 			}
 			/* `macros.schema<T>()`, through `import * as macros`. */
 			if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && isModule(checker.getSymbolAtLocation(node.expression))) {
 				const name = node.name.text;
 				const parent = node.parent;
-				if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name)));
+				if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name), "macros"));
 				else if (ts.isCallExpression(parent) && parent.expression === node) calls.push({ node: parent, macro: name });
-				else diagnostics.push(nodeDiagnostic(node, notCalled(name)));
+				else diagnostics.push(nodeDiagnostic(node, notCalled(name), "macros"));
 				return;
 			}
 			if (ts.isIdentifier(node)) {
 				const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
 				const symbol = shorthand ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
 				if (isModule(symbol)) {
-					diagnostics.push(nodeDiagnostic(node, notValue));
+					diagnostics.push(nodeDiagnostic(node, notValue, "macros"));
 				} else if (isMacro(symbol)) {
 					const name = target(symbol)?.name ?? node.text;
 					const parent = node.parent;
-					if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name)));
+					if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name), "macros"));
 					else if (ts.isCallExpression(parent) && parent.expression === node) calls.push({ node: parent, macro: name });
-					else diagnostics.push(nodeDiagnostic(node, notCalled(name)));
+					else diagnostics.push(nodeDiagnostic(node, notCalled(name), "macros"));
 				}
 				return;
 			}
@@ -169,7 +169,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		if (schemas.length > 0) {
 			const found = vocabularyFor();
 			if (typeof found === "string") {
-				for (const call of schemas) diagnostics.push(nodeDiagnostic(call.node, `${NAME} cannot compile ${call.macro}: ${found}`));
+				for (const call of schemas) diagnostics.push(nodeDiagnostic(call.node, `${NAME} cannot compile ${call.macro}: ${found}`, "the-transformer-itself-failed"));
 				continue;
 			}
 
@@ -177,8 +177,8 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 			added = binding.added;
 			for (const call of schemas) {
 				const done = compileCall(ts, checker, found, binding.name, call);
-				if (typeof done === "string") {
-					if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done));
+				if ("text" in done) {
+					if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done.text, done.ofType ? "schemat-a-type-with-no-schema" : "macros"));
 					continue;
 				}
 				compiled.set(call.node, done.typed);
@@ -231,24 +231,30 @@ function bindingFor(ts: Ts, checker: ts.TypeChecker, file: ts.SourceFile, calls:
 }
 
 /* One call as its `types.*` expression, bare and typed as what the call was, or why it cannot be compiled. */
+/* Why a call cannot be compiled, and whether it is the type it is called with that has no schema. */
+interface Refused {
+	readonly text: string;
+	readonly ofType: boolean;
+}
+
 function compileCall(
 	ts: Ts,
 	checker: ts.TypeChecker,
 	vocabulary: Vocabulary,
 	binding: string,
 	call: Call,
-): { expression: ts.Expression; typed: ts.Expression } | string {
+): { expression: ts.Expression; typed: ts.Expression } | Refused {
 	const written = call.node.typeArguments;
 	if (written === undefined || written.length === 0) {
-		return `${call.macro} needs its type argument written: ${call.macro}<T>(). One TypeScript infers is not checked where it is written`;
+		return { text: `${call.macro} needs its type argument written: ${call.macro}<T>(). One TypeScript infers is not checked where it is written`, ofType: false };
 	}
-	if (written.length > 1) return `${call.macro} takes one type argument, T; the second is T again and is filled in for you`;
+	if (written.length > 1) return { text: `${call.macro} takes one type argument, T; the second is T again and is filled in for you`, ofType: false };
 	const node = written[0]!;
 	let expression: ts.Expression;
 	try {
 		expression = new Emitter(ts, checker, vocabulary, binding).schemaOf(checker.getTypeFromTypeNode(node));
 	} catch (error) {
-		if (error instanceof Unschemable) return error.message;
+		if (error instanceof Unschemable) return { text: error.message, ofType: true };
 		throw error;
 	}
 	/*

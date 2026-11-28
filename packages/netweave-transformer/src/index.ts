@@ -87,7 +87,7 @@ function applying(ts: Ts | undefined, run: () => Outcome): Factory {
 		try {
 			outcome = run();
 		} catch (error) {
-			outcome = { diagnostics: [textDiagnostic(`${NAME} failed: ${describe(error)}`)], ...NOTHING };
+			outcome = { diagnostics: [textDiagnostic(`${NAME} failed: ${describe(error)}`, "the-transformer-itself-failed")], ...NOTHING };
 		}
 		for (const one of outcome.diagnostics) (context as Context).addDiagnostic(one);
 		return file => {
@@ -179,6 +179,7 @@ function versionProblem(ts: Ts, caller: string | undefined): ts.Diagnostic | und
 	return textDiagnostic(
 		`${NAME} needs TypeScript ${TYPESCRIPT} and roblox-ts ${ROBLOX_TS} exactly, and this build runs ` +
 			`TypeScript ${typescript} and roblox-ts ${robloxTs.seen}. Install those versions, or the version of ${NAME} made for these.`,
+		"the-wrong-typescript-or-roblox-ts",
 	);
 }
 
@@ -303,7 +304,7 @@ function libraryProblems(ts: Ts, program: ts.Program): ts.Diagnostic[] {
 		const fix = newer
 			? `install the ${NAME} released with it, npm install --save-dev ${NAME}@${version.prerelease ? text : series(version.core)}`
 			: `install the ${PEER} it works with, npm install ${PEER}@${series(range.from)}`;
-		problems.push(textDiagnostic(`${NAME} ${own.version} works with ${PEER} ${range.text}, and this build uses ${text}: ${fix}`));
+		problems.push(textDiagnostic(`${NAME} ${own.version} works with ${PEER} ${range.text}, and this build uses ${text}: ${fix}`, "the-wrong-rbxtsnetweave"));
 	}
 	return problems;
 }
@@ -319,20 +320,20 @@ interface Settings {
 function settingsOf(config: unknown): Settings {
 	if (config === undefined) return { problems: [], rojo: undefined, unused: "warn" };
 	if (typeof config !== "object" || config === null) {
-		return { problems: [textDiagnostic(`${NAME}: its tsconfig plugins entry is not an object`)], rojo: undefined, unused: "warn" };
+		return { problems: [textDiagnostic(`${NAME}: its tsconfig plugins entry is not an object`, "the-plugins-entry")], rojo: undefined, unused: "warn" };
 	}
 	const known = KEYS.map(key => `"${key}"`).join(", ");
 	const problems: ts.Diagnostic[] = [];
 	for (const key of Object.keys(config)) {
-		if (!KEYS.includes(key)) problems.push(textDiagnostic(`${NAME} does not know "${key}" in its tsconfig plugins entry; it knows ${known}`));
+		if (!KEYS.includes(key)) problems.push(textDiagnostic(`${NAME} does not know "${key}" in its tsconfig plugins entry; it knows ${known}`, "the-plugins-entry"));
 	}
 	const rojo: unknown = (config as Record<string, unknown>)["rojo"];
 	if (rojo !== undefined && typeof rojo !== "string") {
-		problems.push(textDiagnostic(`${NAME}: "rojo" in its tsconfig plugins entry has to be the path of a Rojo project file`));
+		problems.push(textDiagnostic(`${NAME}: "rojo" in its tsconfig plugins entry has to be the path of a Rojo project file`, "the-plugins-entry"));
 	}
 	const unused: unknown = (config as Record<string, unknown>)["unused"];
 	if (unused !== undefined && !UNUSED.includes(unused as string)) {
-		problems.push(textDiagnostic(`${NAME}: "unused" in its tsconfig plugins entry has to be "off", "warn" or "error"`));
+		problems.push(textDiagnostic(`${NAME}: "unused" in its tsconfig plugins entry has to be "off", "warn" or "error"`, "the-plugins-entry"));
 	}
 	return {
 		problems,
@@ -392,7 +393,7 @@ function wholeOf(
 		return { diagnostics: [], imports: new Map(), compiled: undefined };
 	}
 	const places = placesOf(ts, program, caller, settings.rojo);
-	if (typeof places === "string") return { diagnostics: [textDiagnostic(`${NAME}: ${places}`)], imports: new Map(), compiled: undefined };
+	if (typeof places === "string") return { diagnostics: [textDiagnostic(`${NAME}: ${places}`, "the-rojo-project")], imports: new Map(), compiled: undefined };
 
 	const registered = register(program, model, places);
 	const measured = measure(reader, model, new Schemas(reader, built));
@@ -463,11 +464,11 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 		/* `"type": "raw"` passes the transformation context first and wants a file transformer back. */
 		const first: unknown = program;
 		if (typeof first === "object" && first !== null && "addDiagnostic" in first && typeof first.addDiagnostic === "function") {
-			first.addDiagnostic(textDiagnostic(WRONG_TYPE));
+			first.addDiagnostic(textDiagnostic(WRONG_TYPE, "the-plugins-entry"));
 			return ((file: ts.SourceFile) => file) as unknown as Factory;
 		}
 		const ts = extras?.ts;
-		if (typeof ts !== "object" || ts === null) return reporting(() => [textDiagnostic(WRONG_TYPE)]);
+		if (typeof ts !== "object" || ts === null) return reporting(() => [textDiagnostic(WRONG_TYPE, "the-plugins-entry")]);
 
 		const caller = callerOf(factory);
 		const version = versionProblem(ts, caller);
@@ -510,6 +511,6 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 			};
 		};
 	} catch (error) {
-		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`)]);
+		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`, "the-transformer-itself-failed")]);
 	}
 }

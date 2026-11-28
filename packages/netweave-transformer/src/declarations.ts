@@ -40,6 +40,7 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 					? "nw.namespace is called where it does not run when its module loads: in a function, a block or a condition. Every channel id depends " +
 							"on every namespace, so one declared later than the rest finds the protocol sealed. Call it at the top level of a module"
 					: "nw.namespace can only be called, at the top level of a module: a declaration the build cannot see is one it cannot load before the first packet",
+				"where-a-namespace-is-declared",
 			),
 		);
 	}
@@ -55,14 +56,14 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 		const name = one.name;
 		if (name === undefined) {
 			diagnostics.push(
-				nodeDiagnostic(one.call.arguments[0] ?? one.call, "a namespace's name has to be a string literal: it is half of every channel id, and the build reads it where it is written"),
+				nodeDiagnostic(one.call.arguments[0] ?? one.call, "a namespace's name has to be a string literal: it is half of every channel id, and the build reads it where it is written", "where-a-namespace-is-declared"),
 			);
 			continue;
 		}
 		const place = places.of(one.file);
 		if (model.scripts.has(one.file)) {
 			diagnostics.push(
-				nodeDiagnostic(one.call, `the namespace "${name}" is declared in a script, which nothing can require, so the other side never declares it. Declare it in a module both sides load`),
+				nodeDiagnostic(one.call, `the namespace "${name}" is declared in a script, which nothing can require, so the other side never declares it. Declare it in a module both sides load`, "where-a-namespace-is-declared"),
 			);
 			continue;
 		}
@@ -72,6 +73,7 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 					one.call,
 					`the namespace "${name}" is declared in ${places.named(one.file)}, which ${WHO[place]}, so the two sides could never agree on the protocol. ` +
 						"Declare it in a module both sides load, under ReplicatedStorage",
+					"where-a-namespace-is-declared",
 				),
 			);
 			continue;
@@ -80,7 +82,7 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 		if (others.length > 0) {
 			const where = others.map(other => `${short(other.file)}:${lineOf(other.call)}`).join(" and ");
 			diagnostics.push(
-				nodeDiagnostic(one.call, `the namespace "${name}" is declared here and in ${where}. A channel id is the namespace and the key, so two namespaces of one name collide; rename one`),
+				nodeDiagnostic(one.call, `the namespace "${name}" is declared here and in ${where}. A channel id is the namespace and the key, so two namespaces of one name collide; rename one`, "where-a-namespace-is-declared"),
 			);
 			continue;
 		}
@@ -101,6 +103,7 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 					one.call,
 					"nw.configure at the top level of a script runs after the declarations, which the build imports above it, and after any script the engine starts first. " +
 						"Move it to a module: the build loads a module that configures before every module that declares",
+					"where-netweave-is-configured",
 				),
 			);
 			continue;
@@ -120,6 +123,7 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 				nodeDiagnostic(
 					calls[0]!.call,
 					`${short(first)} configures netweave when it loads too, and ${WHO[place]} both: which of the two runs last is not for the build to choose. Configure in one module`,
+					"where-netweave-is-configured",
 				),
 			);
 			continue;
@@ -135,10 +139,11 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 					calls[0]!.call,
 					`this module configures netweave and loads ${short(loads)}, which declares a namespace, so the declaration runs before the configuration meant for it. ` +
 						"Configure in a module that imports no declaration",
+					"where-netweave-is-configured",
 				),
 			);
 		} else if (before !== undefined) {
-			diagnostics.push(nodeDiagnostic(calls[0]!.call, `nw.configure comes after nw.namespace("${before.name ?? "..."}") in this module, and limits are read when a channel is built. Configure first`));
+			diagnostics.push(nodeDiagnostic(calls[0]!.call, `nw.configure comes after nw.namespace("${before.name ?? "..."}") in this module, and limits are read when a channel is built. Configure first`, "where-netweave-is-configured"));
 		}
 	}
 
@@ -159,6 +164,7 @@ export function register(program: ts.Program, model: Model, places: Places): Reg
 			textDiagnostic(
 				`${NAME} cannot keep its imports right in an incremental build: roblox-ts compiles only the files that changed and what imports them, ` +
 					'and a script it skips keeps the declarations of an older build. Set "incremental": false in tsconfig.json',
+				"an-incremental-build",
 			),
 		);
 	}
@@ -218,6 +224,7 @@ export function track(project: string, model: Model, imports: ReadonlyMap<string
 					script.statements[0] ?? script,
 					`this script was compiled before the modules that configure and declare changed (${what}), and this build does not compile it again, ` +
 						"so it does not load them first. Save it again, or restart rbxtsc",
+					"a-script-left-behind-in-watch-mode",
 					"warn",
 				),
 			);

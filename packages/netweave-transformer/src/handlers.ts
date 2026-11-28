@@ -102,6 +102,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 			textDiagnostic(
 				`@listen and @handle of ${MACROS_MODULE} need "experimentalDecorators": true in compilerOptions of tsconfig.json: ` +
 					"roblox-ts compiles the decorators TypeScript calls experimental, and has no types for the others",
+				"the-option",
 			),
 		);
 		return { diagnostics, bound, plans };
@@ -146,7 +147,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 	for (const use of uses) {
 		const found = placed(use);
 		if (typeof found !== "string") bound.push(found);
-		else if (!explained(ts.isDecorator(use.node.parent) ? use.node.parent : use.node)) diagnostics.push(nodeDiagnostic(use.node, found));
+		else if (!explained(ts.isDecorator(use.node.parent) ? use.node.parent : use.node)) diagnostics.push(nodeDiagnostic(use.node, found, "where-a-decorator-goes"));
 	}
 
 	// H3, H4: the constructor the handlers attach at the end of ---------------------------------------
@@ -171,6 +172,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 						base,
 						`${name} has no constructor of its own, and its handlers attach at the end of one. The build writes one for a class that extends a plain name; ` +
 							`for ${base.getText()} write it yourself: constructor(...) { super(...); }`,
+						"the-constructor",
 					),
 				);
 			}
@@ -180,7 +182,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 			if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
 			if (ts.isReturnStatement(node)) {
 				diagnostics.push(
-					nodeDiagnostic(node, `the constructor of ${name} returns here, and its handlers attach at the end of the constructor, which this never reaches. Leave a constructor of a class with @listen or @handle by its end`),
+					nodeDiagnostic(node, `the constructor of ${name} returns here, and its handlers attach at the end of the constructor, which this never reaches. Leave a constructor of a class with @listen or @handle by its end`, "the-constructor"),
 				);
 				return;
 			}
@@ -199,6 +201,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 						root,
 						`${root.text} means something else inside the constructor of ${name}, where a parameter or a local of that name hides this one, ` +
 							`and the constructor is where @${one.macro} attaches. Rename the one in the constructor`,
+						"the-constructor",
 					),
 				);
 			}
@@ -222,6 +225,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 								base,
 								`${name} attaches its handlers at the end of its own constructor, which is before a class that extends it has its fields: a packet that was waiting ` +
 									`would be handled by an object half made. Hold a ${name} instead of extending it`,
+								"the-constructor",
 							),
 						);
 					}
@@ -307,6 +311,7 @@ export function checkBindings(program: ts.Program, reader: Reader, model: Model,
 					one.at,
 					`${one.name} is given a handler here and at ${others.join(" and ")}. A channel has one, and the second to attach raises when it runs; ` +
 						"keep one and fan out inside it",
+					"one-handler-for-a-channel",
 				),
 			);
 		}
@@ -343,6 +348,7 @@ export function checkBindings(program: ts.Program, reader: Reader, model: Model,
 				klass.name!,
 				`${name} has handlers that attach when it is constructed, and nothing in the program constructs it: ` +
 					`write new ${name}(...) where the game starts, or make the methods static`,
+				"a-class-nothing-constructs",
 				unused,
 			),
 		);

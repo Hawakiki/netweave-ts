@@ -101,7 +101,8 @@ pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transfo
 - "컴파일되지 않는다"고 보여 주는 줄은 `tests/docs/types/*_reject.ts` 에 `// error: <문구 일부>` 로 쓰고 발췌한다(`docs-types`).
 - `docs-reference`: 빌드 진단 목록 = transformer 소스의 문구(양방향), 어휘 표 = `index.d.ts`·`macros.d.ts` 의 이름(양방향)이고
   각 행은 `tests/transformer/src/generated/shared` 의 쌍, 고정 버전과 plugin 키, stub 문구, `nw.configure` 의 rules·limits 표 =
-  사본의 `src/api/Config.luau`.
+  사본의 `src/api/Config.luau`. transformer 진단마다 붙는 링크도 본다: anchor 가 `build-diagnostics.md` 의 제목(GitHub 의 anchor
+  규칙)이고, 링크 없는 진단이 없으며, 문구를 그 자리에서 쓰는 진단은 그 문구가 적힌 절로 링크한다.
 - `docs-tutorial`: 저장소 밖 임시 폴더에서 페이지를 적힌 대로 따라 한다. 1단계(설치)를 한 번 하고, 2~9단계·거래 예제·실수 모음의
   사례는 각자 폴더에서 동시에 빌드하고 루프백으로 돌린다(앞 단계까지의 파일로 시작하고 `node_modules` 는 junction 으로 나눠 쓴다).
   실수 모음의 사례는 소제목 하나가 한 폴더이고, 앞 단계의 파일을 `docs:change`(diff 블록)로 고쳐 만들 수 있다.
@@ -116,7 +117,9 @@ pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transfo
   루트의 두 README 는 GitHub 에서만 보이므로 상대 링크를 쓴다. 두 파일의 코드 블록은 같은 출처의 발췌라 바이트가 같다.
 
 transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-diagnostics.md` 도, 어휘·매크로를 더하면
-`docs/reference/types.md` 도 고쳐야 통과한다. 튜토리얼의 한 단계는 새 파일을 더하고 앞 단계의 파일은 건드리지 않는다
+`docs/reference/types.md` 도 고쳐야 통과한다. 진단의 링크는 main 의 `build-diagnostics.md` 를 가리킨다(`diagnostics.ts` 의 `PAGE`).
+버전 태그가 아직 없어 태그로 고정하면 404 가 나기 때문이고, 그 대가로 main 의 문서가 사용자가 쓰는 버전보다 앞설 수 있다.
+`build-diagnostics.md` 의 제목을 바꾸면 `diagnostics.ts` 의 `Section` 과 호출처의 anchor 도 바꾼다. 튜토리얼의 한 단계는 새 파일을 더하고 앞 단계의 파일은 건드리지 않는다
 (바꿔 쓰는 곳은 3단계의 `policies.ts`, 8단계의 `chat.ts` 둘).
 
 ## Release

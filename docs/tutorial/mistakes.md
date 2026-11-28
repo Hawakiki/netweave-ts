@@ -43,6 +43,7 @@ npx rbxtsc
 <!-- docs:prints -->
 ```text
 src/server/admin.ts:5:22 - error TS netweave: the namespace "admin" is declared in ServerScriptService.TS.admin, which only the server loads, so the two sides could never agree on the protocol. Declare it in a module both sides load, under ReplicatedStorage
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#where-a-namespace-is-declared
 
 5 export const admin = nw.namespace("admin", {
                        ~~~~~~~~~~~~~~~~~~~~~~~
@@ -52,6 +53,7 @@ src/server/admin.ts:5:22 - error TS netweave: the namespace "admin" is declared 
   ~~
 
 src/server/admin.ts:6:2 - warning TS netweave: admin.kick is declared and nothing uses it
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
 
 6  kick: nw.command({ data: schema<Player>(), rate: 1, authorize: playing }),
    ~~~~
@@ -252,6 +254,7 @@ npx rbxtsc
 <!-- docs:prints -->
 ```text
 error TS netweave: rbxts-transformer-netweave cannot keep its imports right in an incremental build: roblox-ts compiles only the files that changed and what imports them, and a script it skips keeps the declarations of an older build. Set "incremental": false in tsconfig.json
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#an-incremental-build
 ```
 
 ### `experimentalDecorators` left out
@@ -274,6 +277,7 @@ line among them is netweave's, and it does:
 <!-- docs:prints among -->
 ```text
 error TS netweave: @listen and @handle of @rbxts/netweave/macros need "experimentalDecorators": true in compilerOptions of tsconfig.json: roblox-ts compiles the decorators TypeScript calls experimental, and has no types for the others
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#the-option
 ```
 
 ### The transformer not in `tsconfig.json`
@@ -309,6 +313,7 @@ The build succeeds, and warns:
 <!-- docs:prints -->
 ```text
 src/server/lobby.ts:5:14 - warning TS netweave: Lobby has handlers that attach when it is constructed, and nothing in the program constructs it: write new Lobby(...) where the game starts, or make the methods static
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-class-nothing-constructs
 
 5 export class Lobby {
                ~~~~~
@@ -337,6 +342,7 @@ cd src/server && npx rbxtsc
 <!-- docs:prints -->
 ```text
 lobby.ts:5:14 - warning TS netweave: Lobby has handlers that attach when it is constructed, and nothing in the program constructs it: write new Lobby(...) where the game starts, or make the methods static
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-class-nothing-constructs
 
 5 export class Lobby {
                ~~~~~

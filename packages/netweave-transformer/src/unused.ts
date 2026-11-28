@@ -121,7 +121,7 @@ export function checkUnused(reader: Reader, model: Model, places: Places, severi
 			} else if (!sent && !stored) {
 				message = `${name} is listened to and nothing sends it`;
 			}
-			if (message !== undefined) diagnostics.push(nodeDiagnostic(channel.at, message, severity));
+			if (message !== undefined) diagnostics.push(nodeDiagnostic(channel.at, message, "a-channel-the-program-does-not-use-from-both-ends", severity));
 		}
 	}
 	return diagnostics;
