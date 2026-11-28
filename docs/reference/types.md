@@ -2,7 +2,9 @@
 
 `schema<T>()` reads a TypeScript type and becomes the schema that type describes. This page lists
 every notation it reads, with the call of `types.*` that the build writes in its place. `t` is
-`types`, as in `import nw, { types as t } from "@rbxts/netweave"`.
+`types`, as in `import nw, { types as t } from "@rbxts/netweave"`. The right-hand side is code, not
+a type: it builds the schema when the game runs. The Luau that roblox-ts prints has no type
+annotations; `t.u8(0, 9)` becomes a call such as `netweaveTypes.u8(0, 9)`.
 
 Every row is a pair the repository's checks compile both ways and compare, so the right-hand side
 is what the build writes for the left.
