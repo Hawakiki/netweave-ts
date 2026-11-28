@@ -164,6 +164,19 @@ transformer 가 빌드를 멈출 때(자기 오류가 있거나 원래 프로그
 
 2026-11-28 결정: `@rbxts/netweave` 도 본다. 프로그램의 import 가 푼 파일의 `package.json` 버전이 transformer `package.json` 의 peer `^` 범위(prerelease 제외)에 없으면 같은 자리에서 진단으로 멈춘다. npm 은 라이브러리만 올리면 경고 뒤 어긋난 짝을 설치하므로, 0.1.0 에 있어야 나중에 라이브러리만 0.2 로 올린 프로젝트를 이 transformer 가 잡는다.
 
+2026-11-29 정보용 검사(`tools/check-next.mjs`, 고친 것 없음, D-8 은 그대로): roblox-ts `next` = `3.0.0-dev-68648b0`(2026-10-01)와
+그것이 고정한 TypeScript 5.9.3, compiler-types `3.0.0-types.0`(태그 `compiler-3.0.0`), @rbxts/types `1.0.963`. 출시 상태의
+transformer 는 D-8 진단으로 빌드를 멈춘다. 사본의 버전 검사가 이 짝을 받게 하면 60단계 가운데 23 통과, 21 실패, 16 미실행이다.
+- transformer 를 쓰는 rbxtsc 빌드가 모두 `TypeError: updateProgram is not a function` 로 죽는다. next 의 `compileFiles.js` 는
+  watcher 의 새 메서드 `updateProgram(program)` 을 부르는데, `proxy.ts` 의 `wrap` 이 감싼 watcher 는 `service`·`updateFile` 만
+  돌려준다. next 의 watcher 는 바뀌지 않은 파일의 버전을 원래 program 에서 가져오므로, proxy(후보 S)가 하던 일의 일부를 스스로 한다.
+- 사본의 `proxyFor` 도 끄면(`--proxy off`) 56 통과, 4 실패. 타입 테스트 둘·변이, 소비자 빌드와 루프백, 매크로·핸들러 Luau 대조,
+  `sizes` 는 통과해 출력 Luau 차이는 보이지 않았다. 남은 실패: `transformer-proxy`·`proxy-watch` 는 proxy 를 끈 탓이다.
+  `transformer-versions` 는 검사가 사본의 `ts`(5.9.3)로 factory 를 불러 기대 문구의 5.5.3 과 어긋나는 것이라 transformer 문제가
+  아니다. `transformer-watch` 는 실제 차이다: next 의 watch(`ProjectBuild` 로 다시 씀)는 선언 모듈을 더하면 두 스크립트도 다시
+  컴파일해 새 import 가 들어가는데, transformer 는 3.0.0 의 규칙(파일이나 그 import 가 바뀔 때만 다시 컴파일)으로 "다시
+  컴파일하지 않는다"는 P 경고를 낸다. next 가 어떤 규칙으로 그 파일을 고르는지는 확인하지 않았다.
+
 **D-9. TypeScript 로 쓰고 tsc 로 빌드한다.** AST 를 다루는 코드라 타입의 이득이 크다. 출력은 roblox-ts 가 `plugins` 로
 `require` 하는 CommonJS 이고, 빌드는 검사 묶음의 한 단계다. 의존성은 이미 고정된 `typescript` 뿐이다.
 

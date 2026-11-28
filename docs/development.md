@@ -63,6 +63,13 @@ pwsh scripts/check.ps1 -Only transformer-watch  # 실제 rbxtsc -w: 선언 모�
 node tools/build-time.mjs                       # 빌드 시간 기록(500·2000 채널, 검사 묶음 밖, 약 5분)
 ```
 
+roblox-ts 의 다른 dist-tag(기본 `next`)로 무엇이 깨지는지는 `node tools/check-next.mjs` 로 본다. 검사 묶음과 pre-commit 밖이고,
+네트워크가 필요하며, 결과와 상관없이 종료 코드는 0 이다. 저장소 파일을 캐시 폴더(기본 `os.tmpdir()/netweave-rbxts-next`,
+`--cache <폴더>`)의 `repo/` 로 복사해 그 roblox-ts 가 고정한 TypeScript 와 `compiler-<버전>` 태그의 compiler-types 를 설치하고,
+먼저 출시 상태의 transformer 가 D-8 로 멈추는지 본 뒤, 사본의 `versionProblem` 이 그 짝도 받게 고쳐 `check.ps1` 의 타입·
+transformer·소비자 단계를 돌린다. 단계별 통과/실패와 실패의 첫 줄을 표로 찍고, 전체 출력은 `<캐시>/logs` 에 남긴다.
+`--proxy off` 는 사본의 `proxyFor` 도 끈다(proxy 가 깨져 뒤가 가려질 때). 출시되는 transformer 에는 버전 검사를 끄는 설정이 없다.
+
 `tools/build-time.mjs` 는 `pack` 과 `transformer-build` 의 산출물이 있어야 하고, 게임을 `tests/transformer/out/perf` 에 만든다.
 측정값은 `docs/milestone/PLAN-M1.md` §6 Phase 4 와 §10 에 적는다.
 
