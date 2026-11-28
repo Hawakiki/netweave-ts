@@ -12,7 +12,8 @@
 	    node tools/check-transformer.mjs originals       (b) the program's own errors, each once, where they are,
 	                                                     those inside a macro's type argument too (criterion 5)
 	    node tools/check-transformer.mjs versions        (c) the factory, called the way roblox-ts calls it, with
-	                                                     versions and entries it has to refuse
+	                                                     versions and entries it has to refuse, and places.ts's
+	                                                     Rojo resolver against fromPath (also alone: rojo)
 	    node tools/check-transformer.mjs generated       a schema per row of D-5, as a macro and by hand: the
 	                                                     same Luau, and the import the calls use
 	    node tools/check-transformer.mjs refused         (X4) what the type of schema<T>() cannot refuse, each once
@@ -478,7 +479,7 @@ function versions() {
 		}
 	}
 	if (problems.length > 0) fail(problems.join("\n"));
-	return `${cases.length} calls, none threw, each reported what it was given`;
+	return `${cases.length} calls, none threw, each reported what it was given; ${rojoResolution(path.join(out, "versions", "rojo"))}`;
 }
 
 /* What macros.d.ts exports as values: the macros `contract` holds the transformer to. */
@@ -1195,6 +1196,233 @@ function playHandlersBare() {
 	return `built without it, the game does not play: ${stops.join(", ")} stopped with the stub's error`;
 }
 
+// Where files go: places.ts's resolver against RojoResolver.fromPath ---------------------------------
+
+/*
+	places.ts builds roblox-ts's RojoResolver with a quicker searchDirectory (resolverOf). Over Rojo
+	projects of every shape rojo-resolver reads, under `base`, both have to give the same resolver: its
+	partitions, the files it maps, isGame, its warnings, and the place and side of every file there and
+	of the paths a build writes; and where fromPath throws, the same error. Each of these games is read
+	before its outDir is written and after, when it holds the Luau of a build. And where rojo-resolver
+	is not the one the quicker search copies, or does not have what it uses, it is fromPath itself.
+*/
+function rojoResolution(base) {
+	const { resolverOf } = require(path.join(built, "places.js"));
+	const from = { paths: [path.dirname(cli)] };
+	const rojo = require(require.resolve("@roblox-ts/rojo-resolver", from));
+	const { version } = require(require.resolve("@roblox-ts/rojo-resolver/package.json", from));
+
+	const write = (file, text) => {
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, typeof text === "string" ? text : JSON.stringify(text, null, "\t"));
+	};
+	/* A junction where Windows makes one, a link to a folder elsewhere; and a link to a file, where this may make one. */
+	const linkFolder = (target, link) => {
+		fs.mkdirSync(path.dirname(link), { recursive: true });
+		fs.symlinkSync(target, link, "junction");
+	};
+	let fileLinks = 0;
+	const linkFile = (target, link) => {
+		try {
+			fs.symlinkSync(target, link, "file");
+			fileLinks++;
+		} catch (error) {
+			if (error.code !== "EPERM") throw error;
+		}
+	};
+
+	/* The outDir of a build: modules, scripts, init files and folders, as roblox-ts writes them. */
+	const fill = (game, count) => {
+		for (const side of ["server", "shared", "client"]) {
+			write(path.join(game, side, "init.luau"), "return nil\n");
+			for (let index = 0; index < count; index++) {
+				write(path.join(game, side, `folder${index % 7}`, `module${index}.luau`), "return nil\n");
+				write(path.join(game, side, `folder${index % 7}`, "init.luau"), "return nil\n");
+			}
+			write(path.join(game, side, `main.${side === "client" ? "client" : "server"}.luau`), "\n");
+		}
+	};
+
+	const folder = own(base);
+	const tree = {
+		$className: "DataModel",
+		ServerScriptService: {
+			TS: { $path: "game/server" },
+			/* A file, and a .lua one, which rojo-resolver reads as .luau. */
+			Thing: { $path: "lib/thing.lua" },
+			Settings: { $path: "lib/settings.json" },
+			Missing: { $path: "nowhere" },
+			Optional: { $path: { optional: "absent" } },
+		},
+		ReplicatedStorage: {
+			TS: { $path: "game/shared" },
+			/* A folder with a default.project.json, which stands for the folder. */
+			Package: { $path: "package" },
+			/* A $path that is itself a junction. */
+			Linked: { $path: "linked" },
+			Static: { $path: "static" },
+		},
+		StarterPlayer: { StarterPlayerScripts: { TS: { $path: "game/client" } } },
+		Workspace: { $className: "Workspace", Model: { $className: "Model" } },
+	};
+	write(path.join(folder, "default.project.json"), { name: "game", tree });
+	write(path.join(folder, "lib", "thing.luau"), "return nil\n");
+	write(path.join(folder, "lib", "settings.json"), "{}");
+	write(path.join(folder, "package", "default.project.json"), { name: "package", tree: { $path: "src" } });
+	write(path.join(folder, "package", "src", "init.luau"), "return nil\n");
+	write(path.join(folder, "elsewhere", "far.luau"), "return nil\n");
+	write(path.join(folder, "elsewhere", "deep", "init.luau"), "return nil\n");
+	write(path.join(folder, "elsewhere", "deep", "deeper.server.luau"), "\n");
+	/* Found only by following a junction. */
+	write(path.join(folder, "elsewhere", "deep", "more.project.json"), { name: "More", tree: { $path: "../../vendor/inner" } });
+	linkFolder(path.join(folder, "elsewhere"), path.join(folder, "linked"));
+	const stat = path.join(folder, "static");
+	write(path.join(stat, "a.luau"), "return nil\n");
+	/* Projects inside a $path: one beside the files, one whose name begins with a dot, and a folder named like one. */
+	write(path.join(stat, "extra.project.json"), { name: "Extra", tree: { $path: "../vendor" } });
+	write(path.join(stat, "hidden", ".dot.project.json"), { name: "Dot", tree: { $className: "Folder", Inner: { $path: "../../vendor/inner" } } });
+	write(path.join(stat, "named.project.json", "inside.luau"), "return nil\n");
+	/* A folder below with a default.project.json, which stands for that folder and everything in it. */
+	write(path.join(stat, "sub", "default.project.json"), { name: "Sub", tree: { $path: "code" } });
+	write(path.join(stat, "sub", "code", "b.luau"), "return nil\n");
+	write(path.join(stat, "sub", "ignored.luau"), "return nil\n");
+	write(path.join(folder, "vendor", "v.luau"), "return nil\n");
+	write(path.join(folder, "vendor", "inner", "i.luau"), "return nil\n");
+	/* Links inside a $path: to a folder, which is searched, and to a file. */
+	linkFolder(path.join(folder, "elsewhere"), path.join(stat, "through"));
+	linkFile(path.join(folder, "lib", "thing.luau"), path.join(stat, "linked.luau"));
+	/* A game that is not a DataModel. */
+	write(path.join(folder, "plain.project.json"), { name: "plain", tree: { $path: "game/shared" } });
+
+	/* What fromPath cannot read. */
+	write(path.join(folder, "broken", "syntax.project.json"), "{ not json");
+	write(path.join(folder, "broken", "invalid.project.json"), { name: 1, tree: {} });
+	write(path.join(folder, "nested", "default.project.json"), { name: "nested", tree: { $path: "src" } });
+	write(path.join(folder, "nested", "src", "inner.project.json"), "{ not json either");
+	write(path.join(folder, "dangling", "default.project.json"), { name: "dangling", tree: { $path: "src" } });
+	write(path.join(folder, "dangling", "src", "ok.luau"), "return nil\n");
+	write(path.join(folder, "gone", "x.luau"), "return nil\n");
+	linkFolder(path.join(folder, "gone"), path.join(folder, "dangling", "src", "link"));
+	fs.rmSync(path.join(folder, "gone"), { recursive: true });
+
+	/* Everything the resolver keeps, and what it says of each file and of what a build writes. */
+	const probes = () => [
+		...listFiles(folder),
+		...["server/main.server.luau", "server/new.luau", "shared/folder3/init.luau", "client/main.client.luau", "client/fresh.client.luau"].map(file => path.join(folder, "game", file)),
+		path.join(stat, "through", "deep", "deeper.server.luau"),
+		path.join(folder, "linked", "far.luau"),
+		path.join(stat, "linked.luau"),
+		path.join(folder, "elsewhere", "far.luau"),
+		path.join(folder, "nowhere", "x.luau"),
+		path.join(folder, "lib", "thing.lua"),
+	];
+	const snapshotOf = resolver => {
+		const kept = Object.fromEntries(
+			Object.keys(resolver)
+				.filter(key => key !== "searchDirectory")
+				.sort()
+				.map(key => [key, resolver[key] instanceof Map ? [...resolver[key]] : resolver[key]]),
+		);
+		const places = probes().map(file => {
+			const rbxPath = resolver.getRbxPathFromFilePath(file);
+			return [relative(file), rbxPath?.join(".") ?? null, rbxPath ? resolver.getNetworkType(rbxPath) : null, rbxPath ? resolver.isIsolated(rbxPath) : null];
+		});
+		return JSON.stringify({ kept, places }, null, "\t");
+	};
+	/* rojo, with fromPath counted: the quicker search falls back on it. */
+	let fromPaths = 0;
+	const counted = (Base = rojo.RojoResolver) => ({
+		...rojo,
+		RojoResolver: class extends Base {
+			static fromPath(file) {
+				fromPaths++;
+				return rojo.RojoResolver.fromPath(file);
+			}
+		},
+	});
+	const outcomeOf = call => {
+		try {
+			return { snapshot: snapshotOf(call()) };
+		} catch (error) {
+			return { error: `${error.constructor.name}: ${error.message}` };
+		}
+	};
+	const firstDifference = (a, b) => {
+		const left = a.split("\n");
+		const right = b.split("\n");
+		const index = left.findIndex((line, at) => line !== right[at]);
+		return `line ${index + 1}: ${left[index]} | ${right[index]}`;
+	};
+
+	const projects = [
+		{ name: "the game", file: path.join(folder, "default.project.json") },
+		{ name: "a project that is not a game", file: path.join(folder, "plain.project.json") },
+		{ name: "a project file that is not JSON", file: path.join(folder, "broken", "syntax.project.json"), throws: true },
+		{ name: "a project file that is not a Rojo project", file: path.join(folder, "broken", "invalid.project.json") },
+		{ name: "a project inside a $path that is not JSON", file: path.join(folder, "nested", "default.project.json"), throws: true },
+		{ name: "a junction to a folder that is gone", file: path.join(folder, "dangling", "default.project.json"), throws: true },
+		{ name: "no project file", file: path.join(folder, "none.project.json"), throws: true },
+	];
+	const problems = [];
+	let compared = 0;
+	const compare = (name, expected, call, fallsBack) => {
+		fromPaths = 0;
+		const found = outcomeOf(call);
+		compared++;
+		if (expected.error !== undefined || found.error !== undefined) {
+			if (expected.error !== found.error) problems.push(`${name}: fromPath ${expected.error ? `threw ${expected.error}` : "read it"}, places.ts ${found.error ? `threw ${found.error}` : "read it"}`);
+		} else if (expected.snapshot !== found.snapshot) {
+			problems.push(`${name}: not what fromPath found, ${firstDifference(expected.snapshot, found.snapshot)}`);
+		}
+		if (fallsBack !== fromPaths > 0) problems.push(`${name}: ${fallsBack ? "did not fall back on fromPath" : "fell back on fromPath, so the quicker search was not what was compared"}`);
+	};
+	const game = path.join(folder, "game");
+	for (const state of ["before a build", "after a build"]) {
+		if (state === "after a build") fill(game, 40);
+		for (const one of projects) {
+			const expected = outcomeOf(() => rojo.RojoResolver.fromPath(one.file));
+			if (one.throws === true && expected.error === undefined) problems.push(`${one.name}: fromPath read it, and this is to be a project it cannot read`);
+			compare(`${one.name}, ${state}`, expected, () => resolverOf(counted(), version, one.file), one.throws === true);
+		}
+	}
+
+	/* Where the quicker search is not for this rojo-resolver, fromPath. */
+	const file = path.join(folder, "default.project.json");
+	const expected = outcomeOf(() => rojo.RojoResolver.fromPath(file));
+	const without = member =>
+		class extends rojo.RojoResolver {
+			constructor() {
+				super();
+				this[member] = undefined;
+			}
+		};
+	const fallbacks = [
+		{ name: "another rojo-resolver", call: () => resolverOf(counted(), "1.1.1", file) },
+		{ name: "no version", call: () => resolverOf(counted(), undefined, file) },
+		{ name: "a resolver without searchDirectory", call: () => resolverOf(counted(without("searchDirectory")), version, file) },
+		{ name: "a resolver without parseConfig", call: () => resolverOf(counted(without("parseConfig")), version, file) },
+		{ name: "a resolver without rbxPath", call: () => resolverOf(counted(without("rbxPath")), version, file) },
+		{
+			name: "a parseConfig that throws",
+			call: () =>
+				resolverOf(
+					counted(
+						class extends rojo.RojoResolver {
+							parseConfig() {
+								throw new TypeError("not the parseConfig of 1.1.0");
+							}
+						},
+					),
+					version,
+					file,
+				),
+		},
+	];
+	for (const one of fallbacks) compare(one.name, expected, one.call, true);
+	if (problems.length > 0) fail(problems.join("\n"));
+	return `${compared} reads of ${projects.length} Rojo projects before and after a build and ${fallbacks.length} where it falls back, each what fromPath gives (${fileLinks === 0 ? "no link to a file: this account may not make one" : `${fileLinks} link to a file`})`;
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "build", needs: [], makes: [built], work: build },
@@ -1207,6 +1435,7 @@ const STAGES = [
 		work: originals,
 	},
 	{ name: "versions", needs: [built, installed], makes: [path.join(out, "versions")], work: versions },
+	{ name: "rojo", needs: [built], makes: [path.join(out, "rojo")], work: () => rojoResolution(path.join(out, "rojo")) },
 	{ name: "generated", needs: [built, installed], makes: [path.join(out, "generated")], work: generated },
 	{ name: "refused", needs: [built, installed], makes: [path.join(out, "refused")], work: refused },
 	{ name: "declared", needs: [built, installed], makes: [path.join(out, "declared")], work: declared },
