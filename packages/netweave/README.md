@@ -10,6 +10,26 @@ This package is the Luau of netweave itself, at commit
 payload be written as a type and a handler as a method, loads the declarations before anything
 else in every script, and reports at build time what would otherwise fail in a running game.
 
+## Why
+
+What netweave does that a game would otherwise write into each RemoteEvent handler:
+
+- On the server, a packet reaches the handler of a `command` only once it fits the channel's
+  schema, came within the sender's rate and was allowed by the policy, and the handler receives it
+  as `nw.Trusted<T>`. A `command` declared without `rate` or `authorize` is a type error.
+- The client's `send` and the server's handler are typed from the same declaration.
+- A refused packet raises nothing. It becomes a record of its channel, player, stage and reason,
+  which a function given to `nw.observe` receives and `nw.diagnostics()` counts.
+- The build stops on a namespace declared where one side cannot load it, on an unreliable channel
+  that can be larger than a packet and on two handlers for one channel, and warns of a channel the
+  program does not use from both ends.
+
+What it asks in return is exact versions of roblox-ts and TypeScript, a transformer in the build and
+`"incremental"` turned off, as
+[Step 1 of the tutorial](https://github.com/Hawakiki/netweave-ts/blob/main/docs/tutorial/step1-install.md)
+and the [known limitations](https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/limitations.md)
+say.
+
 ## Install
 
 <!-- docs:excerpt docs/tutorial/step1-install.md -->

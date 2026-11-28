@@ -92,12 +92,15 @@ fix for netweave#10 in the second table. The issues of the first table are open 
 repository, and a roblox-ts game meets them as a Luau game does. Both tables are in the order of
 the issue numbers.
 
+A row concerns a game that meets what the row describes. The words of netweave's internals a row
+uses, such as `protocol`, hello or the seal, are explained in the issue it links.
+
 | Issue | What happens |
 |---|---|
 | [netweave#2](https://github.com/Hawakiki/netweave/issues/2) | `limits.unreliableBytes` is documented as the largest unreliable payload, and is held against the whole packet: the payload with its version byte and channel id in front, and its length and instance count where it has them. |
 | [netweave#3](https://github.com/Hawakiki/netweave/issues/3) | `t.map` and `t.set` cannot declare how many entries they hold, so the ceiling of a channel that carries one is always worked out for 65535 entries. |
 | [netweave#4](https://github.com/Hawakiki/netweave/issues/4) | A channel with a length prefix can carry at most 16383 bytes in one value. A larger value of a type that declares more, such as an unbounded `t.string`, raises when it is sent. This one was read from the code and not measured. |
-| [netweave#5](https://github.com/Hawakiki/netweave/issues/5) | An instance that does not exist on the receiving side arrives as a hole, and the rest of the same batch is then dropped with `instance count runs past the sidecar`. An honest client can cause it, by sending or being sent an instance the other side does not have. Seen in Studio as well as in the checks. |
+| [netweave#5](https://github.com/Hawakiki/netweave/issues/5) | An Instance the receiving side cannot see, such as a Part in `ServerStorage` sent to a client, is lost together with every packet after it in the same batch, and the receiver's console prints a refusal at `parse`: `instance count runs past the sidecar`. An honest client can cause it, by sending or being sent an instance the other side does not have. Seen in Studio as well as in the checks. |
 | [netweave#6](https://github.com/Hawakiki/netweave/issues/6) | A query that no handler answers is not reported on the server at any stage, though netweave's documentation of `Observer`, the function that [`nw.observe`](../tutorial/step5-refusals.md#the-observer) attaches, says the server has reported it. |
 | [netweave#7](https://github.com/Hawakiki/netweave/issues/7) | `Rejection.bytes` and `Tally.bytes` are documented as the size of the payload, and count from the channel id. |
 | [netweave#9](https://github.com/Hawakiki/netweave/issues/9) | A proposal to widen netweave's faster encoding path to structs that mix flags with numbers. Generating encoders at build time was measured for these packages and put on hold until that issue is decided. |
