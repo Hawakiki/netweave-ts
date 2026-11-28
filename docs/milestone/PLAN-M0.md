@@ -140,6 +140,12 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 에서 만든 tarball 과 같다. 빈 폴더에 `examples/tutorial` 을 꺼내 registry 에서 설치하고 `rbxtsc` 로 빌드하면 exit 0 이고,
 `schema<T>()` 는 `netweaveTypes.struct(...)` 가 된다. 두 이름 모두 npm 의 staged publishing 자리표시 `0.0.0-stage` 가 함께 있다.
 
+2026-11-29 0.1.1 배포(`fa78e92`, did-you-mean·진단 문서 링크·`init`): `@rbxts/netweave@0.1.1`(shasum `ebb8ba49`),
+`rbxts-transformer-netweave@0.1.1`(shasum `5c50988c`), 둘 다 로컬 tarball 과 같다. registry 에서 설치한 `examples/tutorial` 에서 `npx rbxts-transformer-netweave init` 은
+모두 kept 로 exit 0, `rbxtsc` exit 0. `tests/init/template`(create-roblox-ts 2.0.5 템플릿, 최상위 typescript 7.0.2)에서는 init 이 plugins 를
+더하고 incremental 을 끄고 tsBuildInfoFile 을 빼서 `after.jsonc` 와 같아지고, `rbxtsc` exit 0. transformer 는 같은 명령을 두 번 실행해
+409("Cannot publish over previously staged version")가 났지만 첫 실행이 승인되어 올라갔다. `npm view` 는 캐시로 늦게 보여 registry 를 직접 물었다.
+
 `pack` 과 `consumer-macro-pack` 이 `private` 대신 보는 것:
 
 - 두 `package.json` 에 `private` 가 없고, 버전이 `major.minor.patch` 이고, 두 버전이 같다.
