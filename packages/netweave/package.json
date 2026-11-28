@@ -1,6 +1,6 @@
 {
 	"name": "@rbxts/netweave",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "netweave for roblox-ts: typed, rate-limited and authorized networking for Roblox, declared once per channel",
 	"keywords": [
 		"roblox",
