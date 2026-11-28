@@ -4,7 +4,8 @@
 
 	    node tools/check-docs.mjs snippets    every code block of the pages is marked, and is what its mark says
 	    node tools/check-docs.mjs types       tests/docs/types: what the pages say compiles, and what they say does not
-	    node tools/check-docs.mjs reference   the reference pages against the transformer and the declarations, both ways
+	    node tools/check-docs.mjs reference   the reference pages against the transformer and the declarations, both ways,
+	                                          and the link of each diagnostic to a heading of build-diagnostics.md
 	    node tools/check-docs.mjs tutorial    the tutorial, its worked example and its mistakes, followed in empty folders:
 	                                          installed, built, played
 
@@ -443,6 +444,7 @@ function types() {
 */
 const NOT_MESSAGES = new Map([
 	/* ["the text as it is read", "why it is not something a build prints"] */
+	["see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#‹›", "the link under every diagnostic, which referenceLinks holds to the headings of the page"],
 ]);
 
 function transformerMessages() {
@@ -490,10 +492,21 @@ function transformerMessages() {
 	};
 
 	const found = new Map();
+	const calls = [];
 	let sinks = 0;
 	for (const source of sources) {
 		const visit = node => {
 			if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+			const made = madeBy(node);
+			if (made !== undefined) {
+				const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+				const [message, section] = [node.arguments[made.message], node.arguments[made.message + 1]];
+				calls.push({ where: `${relative(source.fileName)}:${line + 1}`, made: node.expression.text, text: message && joined(message)?.trim(), sections: section && sectionsOf(section) });
+			}
+			if (isDiagnostic(node) && !isLinked(node)) {
+				const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+				calls.push({ where: `${relative(source.fileName)}:${line + 1}`, made: "an object literal", text: undefined, sections: undefined, unlinked: true });
+			}
 			const whole = joined(node)?.trim();
 			if (whole !== undefined) {
 				const passed = sinkOf(node);
@@ -521,11 +534,107 @@ function transformerMessages() {
 		if (!found.has(text)) fail(`tools/check-docs.mjs lists "${text}" as not a message (${why}), and the transformer has no such text any more; take it off the list`);
 		found.delete(text);
 	}
-	return found;
+	return { found, calls };
+}
+
+/*
+	The functions that make a diagnostic, each with where its text is among its arguments: the section
+	it links to comes right after the text (diagnostics.ts).
+*/
+const MAKERS = { textDiagnostic: 0, nodeDiagnostic: 1, noteDiagnostic: 1 };
+
+const madeBy = node =>
+	ts.isCallExpression(node) && ts.isIdentifier(node.expression) && Object.hasOwn(MAKERS, node.expression.text) ? { message: MAKERS[node.expression.text] } : undefined;
+
+/* The sections an argument can be: a string, or a condition between strings. Undefined when it is something else. */
+function sectionsOf(node) {
+	if (ts.isParenthesizedExpression(node)) return sectionsOf(node.expression);
+	if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
+	if (ts.isConditionalExpression(node)) {
+		const [yes, no] = [sectionsOf(node.whenTrue), sectionsOf(node.whenFalse)];
+		return yes === undefined || no === undefined ? undefined : [...yes, ...no];
+	}
+	return undefined;
+}
+
+/* `{ category, code, messageText, ... }` written out: a diagnostic, or a chain, made without the three functions. */
+const isDiagnostic = node =>
+	ts.isObjectLiteralExpression(node) && ["category", "code", "messageText"].every(name => node.properties.some(one => one.name !== undefined && ts.isIdentifier(one.name) && one.name.text === name));
+
+/*
+	Whether the text of such a literal is what `linked` makes of it, or the literal is the chain `linked`
+	itself makes: then the link is there.
+*/
+function isLinked(node) {
+	const text = node.properties.find(one => one.name !== undefined && ts.isIdentifier(one.name) && one.name.text === "messageText");
+	if (text !== undefined && ts.isPropertyAssignment(text) && ts.isCallExpression(text.initializer) && ts.isIdentifier(text.initializer.expression) && text.initializer.expression.text === "linked") return true;
+	for (let up = node.parent; up !== undefined; up = up.parent) if (ts.isFunctionDeclaration(up)) return up.name?.text === "linked";
+	return false;
+}
+
+/* The anchor GitHub gives a heading: its text in lower case, without what is not a letter, a digit, a space, - or _, and a space a -. */
+const anchorOf = heading =>
+	heading
+		.replace(/`/g, "")
+		.trim()
+		.toLowerCase()
+		.replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
+		.replace(/ /g, "-");
+
+/* The headings of the page of build diagnostics, by anchor, and the anchor each line of it is under. */
+function headingsOf(file) {
+	const anchors = new Map();
+	const under = [];
+	let current;
+	read(file)
+		.split("\n")
+		.forEach((line, index) => {
+			const heading = /^#{1,6} (.*)$/.exec(line);
+			if (heading) {
+				const base = anchorOf(heading[1]);
+				let anchor = base;
+				for (let n = 1; anchors.has(anchor); n++) anchor = `${base}-${n}`;
+				anchors.set(anchor, index + 1);
+				current = anchor;
+			}
+			under.push(current);
+		});
+	return { anchors, under };
+}
+
+/*
+	Every diagnostic links to a heading of docs/reference/build-diagnostics.md, and one whose text is
+	written where it is made links to the section that lists that text.
+*/
+function referenceLinks(calls, written) {
+	const page = at("docs", "reference", "build-diagnostics.md");
+	const { anchors, under } = headingsOf(page);
+	let links = 0;
+	for (const one of calls) {
+		if (one.unlinked) {
+			fail(`${one.where} writes a diagnostic out whose text is not what linked() in diagnostics.ts makes, so it has no link; make it with textDiagnostic, nodeDiagnostic or noteDiagnostic`);
+			continue;
+		}
+		if (one.sections === undefined) {
+			fail(`${one.where} makes a diagnostic with ${one.made} and no section of ${relative(page)} to link to; pass one, as a string`);
+			continue;
+		}
+		for (const section of one.sections) {
+			links += 1;
+			if (!anchors.has(section)) fail(`${one.where} links to #${section}, and ${relative(page)} has no heading of that anchor`);
+		}
+		const listed = one.text === undefined ? undefined : written.get(one.text);
+		const at_ = listed === undefined ? undefined : /^(.*):(\d+)$/.exec(listed);
+		if (at_ === undefined || at_ === null || at_[1] !== relative(page)) continue;
+		const section = under[Number(at_[2]) - 1];
+		if (!one.sections.includes(section)) fail(`${one.where} links to #${one.sections.join(" or #")}, and ${listed} lists its text under #${section}`);
+	}
+	if (calls.length < 20) stop(`only ${calls.length} diagnostics are made in ${relative(transformerSource)}; this has to learn how they are made now`);
+	return `${links} links of ${calls.length} diagnostics to ${relative(page)}`;
 }
 
 function referenceMessages(all) {
-	const source = transformerMessages();
+	const { found: source, calls } = transformerMessages();
 	const written = new Map();
 	for (const part of all.filter(one => one.kind === "messages" || one.kind === "parts")) {
 		part.lines.forEach((line, index) => {
@@ -542,7 +651,7 @@ function referenceMessages(all) {
 	for (const [text, where] of written) {
 		if (!source.has(text)) fail(`${where} lists "${text}", and the transformer says no such thing; it changed, or it is gone`);
 	}
-	return `${source.size} messages and parts of messages`;
+	return `${source.size} messages and parts of messages; ${referenceLinks(calls, written)}`;
 }
 
 // reference: the vocabulary --------------------------------------------------------------------------

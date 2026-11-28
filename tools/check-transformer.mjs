@@ -332,6 +332,9 @@ function compilerOptions(source, game, more = {}) {
 }
 
 const textOf = diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+const firstLineOf = diagnostic => textOf(diagnostic).split("\n")[0];
+/* The line under each of the transformer's diagnostics, as TypeScript indents the next of a chain. */
+const LINK = /^ {2}see https:\/\/github\.com\/Hawakiki\/netweave-ts\/blob\/main\/docs\/reference\/build-diagnostics\.md#[a-z0-9-]+$/;
 
 // Stages --------------------------------------------------------------------------------------------
 
@@ -484,12 +487,15 @@ function versions() {
 			problems.push(`${one.name}: threw ${error.stack}`);
 			continue;
 		}
-		const texts = diagnostics.map(textOf);
+		/* The message is the first line; the line under it is the link to the reference (diagnostics.ts). */
+		const texts = diagnostics.map(firstLineOf);
 		const matches = (want, text) => (typeof want === "string" ? text.startsWith(want) : want.test(text));
 		if (texts.length !== one.expect.length || !one.expect.every((want, index) => matches(want, texts[index]))) {
-			problems.push(`${one.name}: reported ${texts.length === 0 ? "nothing" : texts.map(text => `"${text}"`).join(", ")}`);
+			problems.push(`${one.name}: reported ${texts.length === 0 ? "nothing" : diagnostics.map(diagnostic => `"${textOf(diagnostic)}"`).join(", ")}`);
 		} else if (diagnostics.some(diagnostic => diagnostic.category !== ts.DiagnosticCategory.Error)) {
 			problems.push(`${one.name}: reported something that is not an error`);
+		} else if (!diagnostics.every(diagnostic => LINK.test(textOf(diagnostic).split("\n")[1] ?? ""))) {
+			problems.push(`${one.name}: reported a diagnostic with no link to the reference under it: ${diagnostics.map(diagnostic => `"${textOf(diagnostic)}"`).join(", ")}`);
 		}
 	}
 	if (problems.length > 0) fail(problems.join("\n"));

@@ -814,3 +814,20 @@ R7 `t.map`/`t.set` 에 길이를 선언할 수 없어 상한이 늘 65535 항목
       실패하는 것을 확인했다.
     - 남은 것: 인라인 `nw.query` 선언에서 키 하나가 틀리면 `returns: t.u8` 에도 TS2741("A query cannot return a top-level optional")이
       난다. `9a1e9bb` 에서도 같아서 이번 변경과 무관하며, 고치지 않았다.
+- **진단마다 문서 링크(0.1.1)**: rustc 의 `--explain` 처럼, 터미널에서 진단을 보고 `docs/reference/build-diagnostics.md` 의 그 절로 바로 간다.
+  - 2026-11-29 한 일(doc-links 워크트리, `c909dcf` 에서):
+    - `diagnostics.ts`: `textDiagnostic`·`nodeDiagnostic`·`noteDiagnostic` 이 절(`Section`, GitHub anchor 의 문자열 union)을 필수 인자로
+      받는다. messageText 를 사슬로 만들어 다음 줄에 `see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#<anchor>`
+      를 단다. TypeScript 가 사슬의 다음을 두 칸 들여 찍으므로 첫 줄(문구)은 그대로이고, `diagnosticsOf` 와 문서 대조는 바뀌지 않는다.
+      호출처 43곳에 절을 줬다. `macros.ts` 의 매크로 거부는 `ofType` 으로 `#macros` 와 `#schemat-a-type-with-no-schema` 를 가르고,
+      `hints.ts` 는 키 안내와 데코레이터 안내를 다른 절로 보낸다. TypeScript 자신의 진단은 그대로이고 그 뒤 안내 줄이 링크를 든다.
+    - 링크는 main 을 가리킨다(태그가 없어 고정하면 404). 대가는 main 의 문서가 사용자의 버전보다 앞설 수 있다는 것(`docs/development.md`).
+    - 검사: `check-docs.mjs reference` 의 `referenceLinks`. 세 함수의 모든 호출에 문자열(또는 문자열 사이 조건식) 절이 있고, 그 anchor 가
+      `build-diagnostics.md` 제목에서 GitHub 규칙으로 만든 것 가운데 있으며, 문구를 그 자리에서 쓰는 진단은 그 문구가 적힌 절로 링크한다.
+      `category`·`code`·`messageText` 를 직접 쓴 객체는 `linked()` 를 거쳐야 한다. 결과는 진단 43개, 링크 44개.
+      `check-transformer.mjs versions` 는 첫 줄로 대조하고, 각 진단 아래에 링크 줄이 있는지도 본다.
+    - 음성 대조(저장소 사본에서 `reference` 만): 없는 anchor(`an-incremental-builds`), 절을 뺀 `textDiagnostic`, 제목 바꿈
+      (`### The constructors`), 다른 절로 링크(`#the-constructor` 에 handler 중복 문구), `linked()` 를 거치지 않은 `noteDiagnostic`.
+      다섯 사본 모두 실패했다.
+    - 튜토리얼의 `docs:prints` 블록(2·3·8단계, 실수 모음)에 링크 줄을 더했다. 1단계의 `docs:shape` 블록(`step1-install.md`)은
+      같은 때 다른 워크트리가 고치는 파일이라 건드리지 않았고, 링크 줄이 빠져 있다(검사하지 않는 블록이다).

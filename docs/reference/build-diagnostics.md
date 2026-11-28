@@ -1,6 +1,7 @@
 # Build errors and warnings
 
 Everything `rbxts-transformer-netweave` can say during a build, with what causes it and what to do.
+Each diagnostic has a link to its section of this page on the line under it.
 
 A diagnostic of the transformer is printed by `rbxtsc` the way its own are, under the code
 `TS netweave`:
@@ -8,16 +9,19 @@ A diagnostic of the transformer is printed by `rbxtsc` the way its own are, unde
 <!-- docs:shape the form of what rbxtsc prints, with made-up places -->
 ```text
 src/shared/net.ts:17:2 - warning TS netweave: combat.equip is declared and nothing uses it
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
 
 17  equip: nw.command({
     ~~~~~
 
 src/server/main.server.ts:4:1 - error TS netweave: nw.configure at the top level of a script runs after ...
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#where-netweave-is-configured
 
 4 nw.configure({ limits: { queueCapacity: 512 } });
   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 error TS netweave: rbxts-transformer-netweave cannot keep its imports right in an incremental build: ...
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#an-incremental-build
 ```
 
 A diagnostic that is about a place shows the line of source with a mark under the part it means.
@@ -517,6 +521,7 @@ src/shared/net.ts:9:33 - error TS2322: Type 'number' is not assignable to type '
                                             ~~~~~
 
 src/shared/net.ts:9:33 - message TS netweave: nw.command has no `rates`. Did you mean `rate`?
+  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-key-a-channel-or-nwconfigure-does-not-have
 
 9  fire: nw.command({ data: schema<Shot>(), rates: 10, authorize: anyone }),
                                             ~~~~~
