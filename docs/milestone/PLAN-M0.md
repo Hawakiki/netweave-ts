@@ -37,7 +37,7 @@ roblox-ts 게임이 `@rbxts/netweave` 를 설치해 7개 채널 클래스를 선
 | D8 | 이름 대조 | `tools/exports.mjs`, `tools/keys.luau` |
 | D9 | 검사 묶음, hook | `scripts/check.ps1`, `scripts/hooks/pre-commit`, `tools/analyze.mjs` |
 | D10 | 툴체인 | `package.json`, `package-lock.json`, `rokit.toml`, `.luaurc`, `stylua.toml`, `.gitignore` |
-| D11 | 개발 워크플로우 | `README.md` |
+| D11 | 개발 워크플로우 | `docs/development.md`(2026-11-28 에 루트 `README.md` 에서 옮김) |
 
 ```
 packages/netweave/     src/ tests/ LICENSE PIN.json   ← 원본 + patches/
@@ -134,7 +134,7 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 
 2026-11-28 결정으로 바꿨다. 두 패키지 모두 `0.1.0` 으로 배포하므로 `private` 를 뺐다. 공개 저장소는
 `https://github.com/Hawakiki/netweave-ts`, 라이선스는 MIT 다. 저장소 생성·push, `@rbxts` 조직 가입, `npm publish` 는
-사용자가 한다. 언제 배포할지는 사용자가 루트 README 의 Release 절차로 정한다.
+사용자가 한다. 언제 배포할지는 사용자가 `docs/development.md` 의 Release 절차로 정한다.
 
 `pack` 과 `consumer-macro-pack` 이 `private` 대신 보는 것:
 
@@ -309,7 +309,7 @@ deferred 신호, 손실·재정렬·throttle, 클라이언트 streaming, 플레�
 않는 패치 반입) 9건 모두 exit 1, 맞지 않는 패치는 사본을 건드리지 않았다.
 
 ### Phase 5 — 마무리
-- [x] `README.md`: 설치, 검사, 사본 갱신, Studio 확인 절차만
+- [x] `README.md`(지금은 `docs/development.md`): 설치, 검사, 사본 갱신, Studio 확인 절차만
 - [x] Studio 확인용 place `tests/studio/`(빌드는 `tools/consumer.mjs studio-*`, 산출물 `tests/studio/studio.rbxl`)
 - [x] Studio 확인(§7 S2, S3)을 사용자가 실행(2026-11-27 통과, §10). S1 은 Phase 1 에서 끝났다
 - [x] **Result** 절 작성(§10). S2, S3 결과는 확인한 뒤 더한다

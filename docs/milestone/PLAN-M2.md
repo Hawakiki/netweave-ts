@@ -346,12 +346,12 @@ Phase 0 이 남긴 물음(세 가지 변환이 한 파일에서 만나는 경우
 | 경쟁 순서 | `studio-handlers-race`(`--race`)도 통과 | 코디네이터 지시. 선언 자동 등록(M1)과 핸들러 결합이 지는 순서에서도 같이 선다 |
 
 루프백 결과: 두 순서 모두 `[M2-S1] RESULT PASS: server 13 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed`
-한 줄(단계가 그 줄이 정확히 하나인지 본다). Studio 에서 할 일은 README 의 Studio 절에 있다: `tests/studio-handlers/studio-handlers.rbxl` 을
+한 줄(단계가 그 줄이 정확히 하나인지 본다). Studio 에서 할 일은 `docs/development.md` 의 Studio 확인 절에 있다: `tests/studio-handlers/studio-handlers.rbxl` 을
 열고, Test → Clients and Servers 를 플레이어 2명으로 시작해, Server Output 의 그 줄을 본다.
 
 ### Phase 5 — 마무리
 - [x] 음성 대조(결합을 생성자 앞에, static 블록을 맨 앞에, H 규칙을 하나씩 끔, N3 통합을 끔, 검사 타입을 `TypedPropertyDescriptor` 로, transformer 없이)
-- [x] README 의 개발 워크플로우와 Studio 절, Result(§10)
+- [x] 개발 워크플로우(지금은 `docs/development.md`)와 그 Studio 확인 절, Result(§10)
 
 **음성 대조**(`scratchpad/m2/neg.mjs`. 각각 한 곳을 바꿔 적은 단계의 exit ≠ 0 을 확인하고 되돌린 뒤, 다음 사례 전에 transformer 와 두
 설치본을 다시 만든다. 25건 모두 기대대로였고, 끝난 뒤 `git status -s`·diff·추적 안 하는 파일의 해시가 같고 `vendor --verify` 통과):

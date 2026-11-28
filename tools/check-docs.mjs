@@ -8,7 +8,8 @@
 	    node tools/check-docs.mjs tutorial    the tutorial, its worked example and its mistakes, followed in empty folders:
 	                                          installed, built, played
 
-	The pages are docs/tutorial, docs/reference, docs/from-luau.md and the README of each package. A fenced
+	The pages are docs/tutorial, docs/reference, docs/from-luau.md, the README of each package and the
+	README of the repository with its Korean translation, README.ko.md. A fenced
 	block in one of them has a mark on the line above it, an HTML comment that says where its text comes
 	from, and a block without one fails:
 
@@ -108,9 +109,11 @@ function listFiles(folder) {
 const REPOSITORY_LINK = /^https:\/\/github\.com\/Hawakiki\/netweave-ts\/(blob|tree)\/main\/([^?\s]+)$/;
 
 const packageReadmes = () => [at("packages", "netweave", "README.md"), at("packages", "netweave-transformer", "README.md")];
+/* The README of the repository and its translation: GitHub shows them and npm does not, so their links may be relative. */
+const rootReadmes = () => [at("README.md"), at("README.ko.md")];
 
 function pages() {
-	const found = [...listFiles(tutorial), ...listFiles(at("docs", "reference")), at("docs", "from-luau.md"), ...packageReadmes()].filter(file => file.endsWith(".md"));
+	const found = [...listFiles(tutorial), ...listFiles(at("docs", "reference")), at("docs", "from-luau.md"), ...packageReadmes(), ...rootReadmes()].filter(file => file.endsWith(".md"));
 	for (const file of found) if (!fs.existsSync(file)) stop(`${relative(file)} is missing, and it is one of the pages`);
 	if (found.length === 0) stop("there are no pages; a run that checks nothing must not pass");
 	return found.sort();

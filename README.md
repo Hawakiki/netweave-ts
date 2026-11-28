@@ -1,168 +1,156 @@
-# netweave-typescript
+English | [한국어](README.ko.md)
 
-netweave(Luau)를 roblox-ts 에서 쓰기 위한 패키지 `@rbxts/netweave` 의 개발 저장소. 계획과 결정은
-`docs/milestone/` 에 있다.
+# netweave-ts
 
-## 설치
+[netweave](https://github.com/Hawakiki/netweave) is a networking library for Roblox, written in
+Luau. A channel is declared once, with its payload, its rate and who may send it, and both sides
+are typed from that declaration. This repository is netweave for roblox-ts, as two packages: the
+library with TypeScript types, and a transformer that runs in the roblox-ts build.
 
-필요한 것: Node(24 에서 확인), PowerShell 7(`pwsh`), git, [rokit](https://github.com/rojo-rbx/rokit).
+Try it first: [Quick start](#quick-start).
 
+## Why
+
+- On the server, the handler of a `command` runs only for a packet that fits the channel's schema,
+  came within the sender's rate and was allowed by the policy, and it receives the value as
+  `nw.Trusted<T>`. A `command` declared without `rate` or `authorize` is a type error.
+- The client's `send` and the server's handler take their types from the same declaration.
+- A refused packet raises no error. It becomes a record of its channel, player, stage and reason,
+  which a function given to `nw.observe` receives and `nw.diagnostics()` counts.
+- The build stops on a namespace that one side cannot load, on an unreliable channel that can be
+  larger than a packet and on two handlers for one channel.
+
+In return the build needs exact versions of roblox-ts and TypeScript, the transformer, and
+`"incremental"` turned off.
+
+## Packages
+
+| Package | What it is | Install as |
+|---|---|---|
+| [`@rbxts/netweave`](https://www.npmjs.com/package/@rbxts/netweave) | The Luau of netweave, which runs in the game, and its types | dependency |
+| [`rbxts-transformer-netweave`](https://www.npmjs.com/package/rbxts-transformer-netweave) | A roblox-ts transformer: it turns payload types into schemas and handler methods into `listen` and `handle` calls, loads the declarations first in every script, and reports mistakes at build time | dev dependency |
+
+The two are released with the same version. Install the same minor version of both, 0.1.x with 0.1.x.
+
+## Quick start
+
+In an empty folder:
+
+<!-- docs:excerpt docs/tutorial/step1-install.md -->
 ```sh
-npm ci                                   # roblox-ts, @rbxts/types (버전 고정)
-rokit install                            # rojo, lune, stylua, luau-lsp (rokit.toml)
-lune setup                               # lune 의 타입, .luaurc 가 가리킨다
-git config core.hooksPath scripts/hooks  # 커밋 전에 검사 전체
+npm init -y
+npm install --save-dev --save-exact roblox-ts@3.0.0 @rbxts/compiler-types@3.0.0-types.0 @rbxts/types@1.0.963
+npm install @rbxts/netweave
+npm install --save-dev rbxts-transformer-netweave
 ```
 
-luau-lsp 검사에는 Roblox 전역 타입 `globalTypes.d.luau` 가 필요하다. 기본 경로는
-`~/workspace-roblox/.luau/globalTypes.d.luau` 이고, 다른 곳에 두면 `NETWEAVE_GLOBAL_TYPES` 환경 변수로 위치를 준다.
+In `compilerOptions` of `tsconfig.json`, `plugins` runs the transformer, and
+`experimentalDecorators` is for `@listen`:
 
-## 검사
-
-```sh
-pwsh scripts/check.ps1               # 전부
-pwsh scripts/check.ps1 -Only studio  # 이름에 studio 가 들어간 단계와 그 앞 단계
-pwsh scripts/check.ps1 -Show         # 통과한 단계의 출력도
-pwsh scripts/check.ps1 -Serial       # 한 번에 한 단계씩, 선언 순서로(단계 하나를 따로 볼 때)
-pwsh scripts/check.ps1 -Jobs 4       # 동시에 최대 4단계(기본: 논리 프로세서 수)
+<!-- docs:excerpt examples/tutorial/tsconfig.json -->
+```json
+"experimentalDecorators": true,
+"plugins": [{ "transform": "rbxts-transformer-netweave" }]
 ```
 
-종료 코드는 실패한 단계 수다. 앞 단계가 실패하면 그 산출물을 읽는 단계는 실행하지 않고 실패한다. 단계별 명령은
-`tools/*.mjs` 머리 주석에 있다.
+Declare the channels in a module that the server and the clients both load, `src/shared/net.ts`.
+`mayEquip` is a policy, written in [Step 3 of the tutorial](docs/tutorial/step3-policies.md).
 
-단계는 동시에 돌고, 순서를 정하는 것은 `Add-Step` 의 세 번째 인자(읽는 산출물을 만드는 단계)뿐이다. 출력은 선언 순서로
-나온다. 단계를 더할 때는 읽는 것을 모두 적고, 다른 단계와 같은 경로에 쓰지 않는다. `tools/check-transformer.mjs` 의 빌드는
-각자 `tests/transformer/out/<빌드>` 와 루트의 `tsconfig.transformer.<빌드>.json`(gitignore)을 쓰고, 자기 단계의 `makes` 밖에
-쓰면 실패한다.
+<!-- docs:excerpt examples/tutorial/src/shared/net.ts -->
+```ts
+import nw from "@rbxts/netweave";
+import { schema } from "@rbxts/netweave/macros";
+import { mayEquip } from "shared/policies";
 
-transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 루트의 tsc 로 `out/` 에 빌드한다. 따로 빌드할
-때는 `node tools/check-transformer.mjs build`. 시험 픽스처는 `tests/transformer/src/`, 기대 진단은 해당 줄 끝의
-`// expect: TS2322` 같은 주석이다.
+// What each channel carries, written as a type. `nw.u8<0, 9>` is a whole number from 0 to 9, sent as one byte.
+export interface Equip {
+	slot: nw.u8<0, 9>;
+}
 
-빌드 진단은 `// expect: netweave <메시지 일부>`, 경고는 `// warn: netweave <메시지 일부>` 로 쓴다(표시 없는 줄에 진단이 나오면
-실패). `macros.d.ts` 에 매크로를 더하면 transformer 의 `MACROS` 에도 더해야 한다(`transformer-contract` 가 양쪽을 맞춘다).
+export interface Loadout {
+	primary: nw.u16;
+}
 
-프로그램 전체를 보는 규칙(선언 위치, configure 순서, unreliable 크기, 안 쓰는 채널)의 픽스처는 `declared`, `limits`,
-`unused` 다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
-`rbxtsc --rojo` 로 프로젝트 파일을 주므로 plugin 항목에도 `"rojo"` 로 같은 파일을 준다(transformer 는 `--rojo` 를 전달받지 못한다).
+// A namespace holds channels. The server and the clients both load this module, so both declare the same ones.
+export const combat = nw.namespace("combat", {
+	// A command goes from a client to the server and changes what the server holds, so it needs a rate and a policy.
+	equip: nw.command({
+		data: schema<Equip>(), // the build turns the type into a schema
+		rate: 5, // one player may send it five times a second
+		authorize: mayEquip, // who may send it
+	}),
 
-핸들러 데코레이터(`@listen`, `@handle`, PLAN-M2)의 픽스처는 `bound`(데코레이터로 쓴 `decorated.ts` 와 손으로 쓴 `hand.ts` 의 Luau 가
-같아야 한다. 결합 수는 `tools/check-transformer.mjs` 의 `ATTACHED`), `unbound`(거부), `heard`(N3·H5 경고), `handlers`(재생하는 게임)다.
-데코레이터를 쓰는 빌드는 `rbxtscDecorated` 가 그 빌드의 옵션에만 `experimentalDecorators` 를 넣는다. 데코레이터의 타입 가드는
-`macros.d.ts` 에 있고, `tools/mutate-types.mjs` 의 `macros: true` 변이가 푼다.
-
-transformer 의 크기 계산(`src/sizes.ts`)은 원본 `codec/Ir.luau` 를 한 번 더 쓴 것이다. `transformer-sizes` 가 두 소비자와 `wire`
-의 재생이 남긴 `signature.txt` 와 채널마다 맞추므로, 원본을 올리거나 스키마 종류를 더하면 이 단계가 알려 준다. 새 모양은
-`tests/transformer/src/wire/shared/net.ts` 의 `shapes` 에 채널로 더한다.
-
-```sh
-pwsh scripts/check.ps1 -Only transformer-race   # S3 경쟁 재현(T6): transformer 있으면 통과, 없으면 실패
-lune run tools/place <place.rbxl> <expected.json> <signature.txt> --race   # 지는 순서로 재생
-lune run tools/place <place.rbxl> <expected.json> <signature.txt> --log    # 통과해도 게임이 찍은 줄을 보임
-pwsh scripts/check.ps1 -Only transformer-watch  # 실제 rbxtsc -w: 선언 모듈을 더하고 경고를 확인
-node tools/build-time.mjs                       # 빌드 시간 기록(500·2000 채널, 검사 묶음 밖, 약 5분)
+	// An event goes from the server to clients. `owner` sends it only to the player it is published for.
+	loadout: nw.event({
+		data: schema<Loadout>(),
+		audience: nw.audience.owner,
+	}),
+});
 ```
 
-`tools/build-time.mjs` 는 `pack` 과 `transformer-build` 의 산출물이 있어야 하고, 게임을 `tests/transformer/out/perf` 에 만든다.
-측정값은 `docs/milestone/PLAN-M1.md` §6 Phase 4 와 §10 에 적는다.
+The server receives `equip` in a method and answers. A server script starts it with `new Loadouts()`.
 
-```sh
-pwsh scripts/check.ps1 -Only transformer      # transformer 빌드와 시험(pack 포함)
-pwsh scripts/check.ps1 -Only consumer-macro   # 매크로 소비자(tests/consumer-macro)
+<!-- docs:excerpt examples/tutorial/src/server/loadouts.ts -->
+```ts
+import nw from "@rbxts/netweave";
+import { listen } from "@rbxts/netweave/macros";
+import { combat, Equip } from "shared/net";
+
+export class Loadouts {
+	// The slot each player has equipped. Only the handler below writes to it.
+	private readonly slots = new Map<Player, number>();
+
+	// @listen makes this method the handler of `equip`. It starts receiving when the game does `new Loadouts()`.
+	@listen(combat.server.equip)
+	private equip(ctx: nw.Ctx, chosen: nw.Trusted<Equip>) {
+		// `ctx.player` is who sent it. `chosen` is Trusted: it fits the schema, came inside the rate, and the policy allowed it.
+		this.slots.set(ctx.player, chosen.slot);
+		print(`${ctx.player.Name} equipped slot ${chosen.slot}`);
+
+		// The answer. `loadout` goes to the owner of what it is published for, so this reaches the sender only.
+		combat.server.loadout.publish(ctx.player, { primary: 100 + chosen.slot });
+	}
+}
 ```
 
-매크로 소비자는 `tests/consumer` 의 게임과 단언을 그대로 쓰고 `tests/consumer-macro/src` 의 파일만 바꿔 끼운다. 파일을
-더하면 `tsconfig.consumer-macro.json` 의 `exclude` 와 `tests/consumer-macro/default.project.json` 의 배치에도 더한다
-(`consumer-macro-compile` 이 셋을 맞춘다). transformer 는 pack 해서 `node_modules/rbxts-transformer-netweave` 에 설치한
-이름으로 부른다. 스키마를 `types.*` 로 직접 쓰는 곳은 `tools/consumer.mjs` 의 `HAND` 에 적힌 것만 허용된다. 게임이 일부러
-어기는 두 규칙(함수 안의 선언, 한도를 넘는 unreliable 채널)은 런타임의 거부를 보려는 것이라, transformer 가 읽지 못하는 꼴
-(`nw["namespace"]`, `unreliable: unread(true)`)로 쓴다.
+The client sends, and hears the answer:
 
-## 사용자 문서
+<!-- docs:excerpt examples/tutorial/src/client/main.client.ts -->
+```ts
+import { combat } from "shared/net";
 
-사용자 문서(영어)는 `docs/tutorial/`(1~9단계, 거래 예제, 실수 모음), `docs/reference/`, `docs/from-luau.md`, 두 패키지의
-`README.md` 다. 예제 프로젝트 `examples/tutorial`(9단계의 결과)과 `examples/trade`(거래 예제)가 먼저이고 문서는 그것을 보여
-준다. `docs-*` 네 단계(`tools/check-docs.mjs`)가 맞춘다:
+// What the server answers an `equip` with arrives here.
+combat.client.loadout.listen(loadout => {
+	print(`equipped primary ${loadout.primary}`);
+});
 
-```sh
-pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transformer-build, consumer-macro-pack)
+// Slot 1 is inside the schema's range and the policy allows it, so the server answers.
+combat.client.equip.send({ slot: 1 });
 ```
 
-- 문서의 코드 블록은 바로 윗줄에 출처 표시(`<!-- docs:file … -->`, `docs:run`, `docs:excerpt <파일>` 등)가 있어야 한다.
-  표시의 종류는 `tools/check-docs.mjs` 머리 주석에 있다. `docs-snippets` 가 블록과 출처를 대조한다. 이 단계는 없는 파일로
-  가는 링크와, 검토 때 단 `<!-- 지적: ... -->` 주석이 남아 있는 것도 막는다.
-- "컴파일되지 않는다"고 보여 주는 줄은 `tests/docs/types/*_reject.ts` 에 `// error: <문구 일부>` 로 쓰고 발췌한다(`docs-types`).
-- `docs-reference`: 빌드 진단 목록 = transformer 소스의 문구(양방향), 어휘 표 = `index.d.ts`·`macros.d.ts` 의 이름(양방향)이고
-  각 행은 `tests/transformer/src/generated/shared` 의 쌍, 고정 버전과 plugin 키, stub 문구, `nw.configure` 의 rules·limits 표 =
-  사본의 `src/api/Config.luau`.
-- `docs-tutorial`: 저장소 밖 임시 폴더에서 페이지를 적힌 대로 따라 한다. 1단계(설치)를 한 번 하고, 2~9단계·거래 예제·실수 모음의
-  사례는 각자 폴더에서 동시에 빌드하고 루프백으로 돌린다(앞 단계까지의 파일로 시작하고 `node_modules` 는 junction 으로 나눠 쓴다).
-  실수 모음의 사례는 소제목 하나가 한 폴더이고, 앞 단계의 파일을 `docs:change`(diff 블록)로 고쳐 만들 수 있다.
-  빌드 출력은 터미널 꼴 그대로 대조하고(`docs:prints among` 은 긴 출력 가운데 그 줄들이 있는지만), 실행 출력은 "앞 단계에 없던 줄"을 순서 없이 대조한다. 튜토리얼은 플레이어 1명
-  (`tools/place.luau --plain --solo`), 거래 예제는 2명이다. 8단계의 채널 크기 표는 transformer 의 계산과 맞춘다. 두 패키지는
-  `pack` 이 만든 tarball 로, 나머지는 문서에 적힌 대로 npm·rokit 으로 설치하므로 npm 캐시나 네트워크가 필요하다. 지은 place 는
-  `examples/tutorial/tutorial.rbxl`, `examples/trade/trade.rbxl` 에 둔다. 문서는 레지스트리에서 이름으로 설치하라고 쓰고,
-  검사가 그 이름을 tarball 경로로 바꿔 끼운다. `examples/*/package.json` 의 두 패키지 버전은 이름으로 설치할 때 npm 이 쓰는
-  `^<버전>` 이어야 한다.
-- 두 패키지 README 는 npm 페이지이기도 하므로 상대 링크를 쓰지 않는다. 저장소 안 링크는
-  `https://github.com/Hawakiki/netweave-ts/blob/main/<경로>`(폴더는 `tree/main/`)로 쓰고, `docs-snippets` 가 그 경로가 있는지 본다.
+The rest of the setup, the whole `tsconfig.json`, the Rojo project and the folder layout, is in
+[Step 1 of the tutorial](docs/tutorial/step1-install.md). From there the
+[tutorial](docs/tutorial/README.md) builds this game step by step, and the finished project is
+[`examples/tutorial`](examples/tutorial).
 
-transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-diagnostics.md` 도, 어휘·매크로를 더하면
-`docs/reference/types.md` 도 고쳐야 통과한다. 튜토리얼의 한 단계는 새 파일을 더하고 앞 단계의 파일은 건드리지 않는다
-(바꿔 쓰는 곳은 3단계의 `policies.ts`, 8단계의 `chat.ts` 둘).
+## Documentation
 
-## Release
+- [Tutorial](docs/tutorial/README.md): nine steps from an empty folder, a worked example for two
+  players, and the mistakes list of the Luau tutorial
+- [Reference](docs/reference/README.md): the type vocabulary, build errors and warnings, settings
+  and versions, known limitations
+- [Coming from Luau](docs/from-luau.md)
 
-두 패키지(`@rbxts/netweave`, `rbxts-transformer-netweave`)는 같은 버전으로 낸다. 배포 전 확인은 `pack`·`consumer-macro-pack`
-단계가 한다(PLAN-M0 D-13). 순서:
+## Status
 
-1. `pwsh scripts/check.ps1` 이 통과한다.
-2. 두 패키지 폴더에서 `npm pack --dry-run` 으로 들어갈 파일을 본다. transformer 는 `out/` 이 있어야 하므로
-   `node tools/check-transformer.mjs build` 를 먼저 한다.
-3. 런타임을 먼저 낸다: `packages/netweave` 에서 `npm publish`. 스코프 패키지라 `publishConfig.access` 가 `public` 이어야
-   하고(없으면 `402 Payment Required`), 처음이면 `npm publish --access public` 로도 된다. `@rbxts` 조직 권한이 필요하다.
-4. 그다음 transformer: `packages/netweave-transformer` 에서 `npm publish`. peer 로 런타임을 가리키므로 런타임이 먼저 있어야
-   설치가 된다.
-5. 버전 올리기: 두 `package.json` 의 `version` 을 함께 올린다. transformer 가 기대는 런타임 약속(어휘 타입, `nw.signature`,
-   선언 모듈 관례)이 바뀌면 minor 를 올리고 transformer 의 `peerDependencies` 범위도 `^0.<새 minor>.0` 으로 바꾼다. 그 밖은
-   patch. `examples/*/package.json` 의 두 버전도 `^<새 버전>` 으로 바꿔야 `docs-tutorial` 이 통과한다.
+Version 0.1.0. `@rbxts/netweave` carries netweave at commit
+[`d9f6185`](https://github.com/Hawakiki/netweave/tree/d9f6185) with one patch, the fix for
+[netweave#10](https://github.com/Hawakiki/netweave/issues/10). What does not work yet is in the
+[known limitations](docs/reference/limitations.md).
 
-## 원본 사본
+## License
 
-`packages/netweave/{src,tests,LICENSE}` 는 netweave 한 커밋에 `packages/netweave/patches/` 를 이름 순으로 적용한
-것이다. 직접 고치지 않는다(`vendor` 단계가 막는다).
+MIT ([`LICENSE`](LICENSE)). The Luau under `packages/netweave/src` is netweave's, under the same
+license.
 
-```sh
-node tools/vendor.mjs --from <netweave clone> --commit <커밋>   # 반입(패치 적용, PIN.json 갱신)
-node tools/vendor.mjs --verify                                  # 사본 = 원본 + 패치인지
-```
-
-패치 추가: 사본을 고친 뒤 `git diff --relative=packages/netweave > packages/netweave/patches/NNNN-이름.patch`
-(맨 위에 이유 한 단락), `git checkout` 으로 사본을 되돌리고 다시 반입한다. 원본을 올릴 때 패치가 안 맞으면
-반입이 멈춘다. 고쳐 쓰거나, 원본이 이미 고쳤으면 지운다.
-
-## Studio 확인
-
-`pwsh scripts/check.ps1 -Only studio` 가 세 place 를 만들고 루프백으로 먼저 돌린다.
-
-M0(S2, S3), transformer 없이 빌드한 place:
-
-1. Studio 에서 `tests/studio/studio.rbxl` 을 연다.
-2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
-3. Server 창 Output 의 `[STUDIO]` 줄을 확인한다. 마지막 줄이 `RESULT PASS` 면 통과다.
-
-M1(M1-S1), 스키마를 매크로로 쓰고 transformer 로 빌드한 place(`tests/studio-macro`). 설정 모듈과 선언 모듈 하나는 어느 파일도
-import 하지 않는다:
-
-1. Studio 에서 `tests/studio-macro/studio-macro.rbxl` 을 연다.
-2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
-3. Server 창 Output 의 `[M1-S1] RESULT PASS: server 9 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed`
-   한 줄이 나오면 통과다. `RESULT FAIL` 이면 그 아래 `[M1-S1] … FAILED` 줄이 이유다.
-
-M2(M2-S1), 받는 코드를 전부 `@listen`·`@handle` 메서드로 쓴 place(`tests/studio-handlers`). 서버는 두 클라이언트의 command 가
-도착해 기다릴 때까지 핸들러 클래스를 만들지 않는다:
-
-1. Studio 에서 `tests/studio-handlers/studio-handlers.rbxl` 을 연다.
-2. Test → Clients and Servers, 플레이어 2명으로 시작한다.
-3. Server 창 Output 의 `[M2-S1] RESULT PASS: server 13 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed`
-   한 줄이 나오면 통과다. `RESULT FAIL` 이면 그 아래 `[M2-S1] … FAILED` 줄이 이유다.
+Working on this repository: [`docs/development.md`](docs/development.md), in Korean.

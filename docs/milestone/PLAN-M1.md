@@ -641,7 +641,7 @@ Phase 3 이 factory 를 직접 불러 만든 순서와 **같은 결과**다: 예
 `[M1-S1] RESULT PASS: server 9 passed, 0 failed; client 1 18 passed, 0 failed; client 2 18 passed, 0 failed` 한 줄을 찍는다(단계가 그
 줄이 정확히 하나인지 본다). 같은 소스를 transformer 없이 빌드하면(`studio-macro-bare`) 서버·Alice·Bob 이 각각
 `ReplicatedStorage.TS.net:4`(macros import 줄)에서 stub 오류로 멈추고, netweave 만 import 하는 스크립트는 namespace 를 찾지 못하며,
-판정 줄은 나오지 않는다. Studio 에서 할 일은 README 의 Studio 절에 있다.
+판정 줄은 나오지 않는다. Studio 에서 할 일은 `docs/development.md` 의 Studio 확인 절에 있다.
 
 정한 것과 이유(M1-S1, 측정):
 
