@@ -66,15 +66,23 @@ local Types = require("./types")
 local View = require("./api/View")
 
 --[[
-	Requiring netweave inside Roblox installs the transport. There is nothing to configure and no
-	step to remember: a game that declared its channels correctly has already said everything the
-	transport needs, and an install call in every game would be a step to forget.
+	Requiring netweave inside a running game installs the transport. There is nothing to configure
+	and no step to remember: a game that declared its channels correctly has already said everything
+	the transport needs, and an install call in every game would be a step to forget.
+
+	Running, and not only inside Roblox (netweave-typescript patch 0002). Studio's Edit DataModel has
+	a `game` and no peer: it answers `IsClient`, so the client link waited 30 seconds for remotes no
+	server would create and then raised, and a unit test runner requiring a module that imports
+	netweave in Edit mode never got it back. There netweave is what it is under lune: channels are
+	declared, schemas exercised, handlers attached, and a send raises that no transport is installed.
+	Edit mode is never running; a playtest and a live server are, and the require there installs as
+	before.
 
 	The guard is a check rather than a `pcall`, so that a genuine failure inside `install` is loud.
 	Under lune there is no `game`, and the whole transport is testable there because Roblox lives
 	behind `Link` and `Recipients` (`tests/transport_runtime.luau`).
 ]]
-if typeof(game) == "Instance" then
+if typeof(game) == "Instance" and game:GetService("RunService"):IsRunning() then
 	Driver.install()
 end
 

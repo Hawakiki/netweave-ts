@@ -87,10 +87,10 @@ TypeScript accepts these, and netweave raises:
 
 ## Open issues of netweave
 
-netweave for roblox-ts runs the Luau of netweave itself, at commit `d9f6185` with one patch, the
-fix for netweave#10 in the second table. The issues of the first table are open in netweave's
-repository, and a roblox-ts game meets them as a Luau game does. Both tables are in the order of
-the issue numbers.
+netweave for roblox-ts runs the Luau of netweave itself, at commit `d9f6185` with two patches, the
+fixes for netweave#10 and netweave#15 in the second table. The issues of the first table are open
+in netweave's repository, and a roblox-ts game meets them as a Luau game does. Both tables are in
+the order of the issue numbers.
 
 A row concerns a game that meets what the row describes. The words of netweave's internals a row
 uses, such as `protocol`, hello or the seal, are explained in the issue it links.
@@ -111,6 +111,7 @@ These are open in netweave and do not reach a roblox-ts game the same way:
 | Issue | In these packages |
 |---|---|
 | [netweave#8](https://github.com/Hawakiki/netweave/issues/8) | netweave's own types let the result of `nw.all` be configured, and calling it always raises. In `@rbxts/netweave` the result cannot be called. |
-| [netweave#10](https://github.com/Hawakiki/netweave/issues/10) | A client that called `nw.protocol()` or `nw.signature()` before its first packet never said hello, so a server on another build decoded its payloads as the wrong channels. `@rbxts/netweave` carries the fix as its one patch (`0001-hello-after-early-seal`). |
+| [netweave#10](https://github.com/Hawakiki/netweave/issues/10) | A client that called `nw.protocol()` or `nw.signature()` before its first packet never said hello, so a server on another build decoded its payloads as the wrong channels. `@rbxts/netweave` carries the fix as a patch (`0001-hello-after-early-seal`). |
 | [netweave#12](https://github.com/Hawakiki/netweave/issues/12) | netweave's Luau types say a replicated client listener always receives a value, and it receives `nil` when a subject goes away. In `@rbxts/netweave` the value is typed with `undefined`, as [Step 6 of the tutorial](../tutorial/step6-replicate.md) shows. |
 | [netweave#13](https://github.com/Hawakiki/netweave/issues/13) | Five places in netweave's own documentation say what its code does not do, two of them in its Step 5: that `authorize` refusals are printed by default, and that an observer replaces the console output. These pages say what the code does: [Step 5 of the tutorial](../tutorial/step5-refusals.md) turns `authorize` on, and an observer is in addition to the console. |
+| [netweave#15](https://github.com/Hawakiki/netweave/issues/15) | Requiring netweave in Studio's Edit mode, where a unit test runner runs, waited 30 seconds for remotes that no server creates and then raised. `@rbxts/netweave` carries the fix as a patch (`0002-no-transport-in-edit-mode`): in Edit mode the require returns at once, channels are declared and handlers attached, and `send`, `invoke`, `publish` and `broadcast` raise `needs a transport, and none is installed`. |

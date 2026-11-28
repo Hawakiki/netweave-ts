@@ -258,7 +258,7 @@ validate 10, policy 9, protocol 9, vocabulary 8, outbound 6, send 6, intent 4, n
 기본값 있는 optional(P42), 키로 쓴 literal(P43), 방향 벡터의 정수 성분(P44). 셋 다 `Type<T>` 가 kind 를 들고 다니지 않아서
 생기고 선언 때 바로 오류가 나므로, `extra_reject.ts` 끝 목록에 적고 소비자에서 런타임이 거부하는지 확인한다.
 
-런타임·원본 문서 쪽(R1 만 패치로 고쳤다. 나머지는 그대로):
+런타임·원본 문서 쪽(R1 과 R9 를 패치로 고쳤다. 나머지는 그대로):
 
 | # | 무엇 | 근거 |
 |---|---|---|
@@ -267,11 +267,12 @@ validate 10, policy 9, protocol 9, vocabulary 8, outbound 6, send 6, intent 4, n
 | R3 | 핸들러가 없는 query 는 서버에서 어느 단계로도 보고되지 않는다. `Observer` 문서는 "서버가 이미 보고했다"고 한다 | 실측: `observe` 와 `diagnostics` 모두 0건 |
 | R4 | `Rejection.bytes`·`Tally.bytes` 는 문서로는 payload 크기인데 실제로는 채널 id 부터다 | 실측: `t.u8` 거부 3건이 6바이트 |
 | R5 | 원본의 타입과 허용 테스트(`api_ok.luau`)는 `nw.all` 이 설정할 수 있는 `Policy` 를 돌려준다고 하는데, 부르면 항상 오류다 | 소비자 단언. 여기서는 타입을 좁혔다(D-6) |
+| R9 | Studio Edit 에서 netweave 를 require 하면 통신 계층을 설치한다. Edit 는 클라이언트로 판정되어 `Link.roblox()` 가 `ReplicatedStorage:WaitForChild("NETWEAVE", 30)` 에서 멈추고, 30초 뒤 `netweave remotes never replicated to the client` 로 raise 한다. netweave 를 불러오는 모듈은 Edit 에서 단위 테스트를 할 수 없다 | 다른 게임 프로젝트(roblox-ts + jest)의 보고. 실측(2026-11-28, Edit DataModel): `IsEdit=true IsRunning=false IsServer=false IsClient=true IsStudio=true`. 그 값으로 흉내 낸 `tools/edit.luau` 에서 yield 를 확인. **패치 0002 로 고침**(아래) |
 
 R2~R5 는 netweave 이슈로 올렸다(2026-11-27, §9): R2 Hawakiki/netweave#5, R3 #6, R4 #7, R5 #8. R2 는 Studio 에서도 같다(§10).
 R1 은 패치 0001 의 고친 방법과 함께 #10 으로 알렸다(2026-11-28). 분석(`reports/port-*.md`) 때 찾은 나머지도 같은 날 올렸다:
 `Protocol.difference` 의 사유 #11, replicate 클라이언트 리스너 타입의 `nil` #12, 문서 어긋남(튜토리얼 5·9단계, WIRE-FORMAT §6) #13,
-원본 시험이 못 잡는 변이 10종 #14.
+원본 시험이 못 잡는 변이 10종 #14. R9 는 패치 0002 의 고친 방법과 함께 #15 으로 알렸다(2026-11-28).
 
 **음성 대조.** 바꾼 것마다 exit 1 을 확인하고 되돌렸다.
 
@@ -307,6 +308,18 @@ deferred 신호, 손실·재정렬·throttle, 클라이언트 streaming, 플레�
 실패하고, 위 `flood` 재현은 먼저 불러도 `protocol` 거부 114줄로 바뀌어 잘못 디코드된 값이 닿지 않는다. 반입 도구의 음성
 대조(사본 수정, 패치 수정, 패치·사본 함께 수정, 패치 제거, 이름이 틀린 파일, PIN 의 두 해시, 수정된 사본 위 반입, 맞지
 않는 패치 반입) 9건 모두 exit 1, 맞지 않는 패치는 사본을 건드리지 않았다.
+
+**R9 패치(2026-11-28).** `patches/0002-no-transport-in-edit-mode.patch`: `netweave.luau` 가 `game` 이 있을 때가 아니라
+`RunService:IsRunning()` 일 때만 `Driver.install()` 을 부른다. Edit 에는 통신할 상대가 없고, Play·Run·라이브 서버는
+`IsRunning` 이 true 라 전처럼 설치한다. 설치하지 않은 Edit 는 lune 과 같다: 스키마, `nw.validate`, `nw.configure`, 정책과
+그 검사, 일곱 클래스 선언, `listen`·`handle`, `nw.observe`, `nw.diagnostics`, `nw.protocol()`·`nw.signature()` 가 동작하고,
+`send`·`invoke`·`publish`·`broadcast` 는 원래 문구 `... needs a transport, and none is installed` 로 raise 한다. 회귀 검사는
+`tools/edit.luau`(check 단계 `edit-mode`): `src` 를 Rojo 처럼 DataModel 에 깔고 위의 Edit 값으로 RunService 를 흉내 내어,
+require 가 yield 없이 끝나는지, `NETWEAVE` 를 만들거나 기다리지 않는지, `WaitForChild`·`Connect`·`task` 를 부르지 않는지,
+위 목록이 동작하고 raise 하는지 본다. 패치 전 사본으로는 "requiring netweave yielded" 와 `WaitForChild("NETWEAVE")` 두 건으로
+실패한다. `IsRunning` 이 놓치는 곳: 플레이테스트를 일시정지한 동안에도 false 이고, 플러그인이 Edit 에서 `RunService:Run()`
+을 부르면 true 가 되어 클라이언트 쪽 기다림이 다시 생긴다. 후자까지 막으려면 `IsServer() or Players.LocalPlayer ~= nil`
+이 더 정확하다(이슈에 적음). Studio 에서는 확인하지 않았다.
 
 ### Phase 5 — 마무리
 - [x] `README.md`(지금은 `docs/development.md`): 설치, 검사, 사본 갱신, Studio 확인 절차만
@@ -385,7 +398,7 @@ Studio (사용자가 실행, 닫기 전 필수):
 | 항목 | 결과 |
 |---|---|
 | 검사 | `pwsh scripts/check.ps1` 34단계, 산출물을 지운 상태에서 30.7초 |
-| 사본 | netweave `d9f6185` + 패치 1건(R1). 되돌리면 원본 해시(`src` `4eb31f70`) |
+| 사본 | netweave `d9f6185` + 패치 1건(R1). 되돌리면 원본 해시(`src` `4eb31f70`). 2026-11-28 에 R9 의 패치 0002 를 더해 2건 |
 | 원본 런타임 테스트 | 18/18 |
 | 타입 테스트 | 거부 153건(원본 24/37/8 + `extra_reject` 84), 허용 7파일 진단 0, 1.2초 |
 | 가드 변이 | 50종 모두 알아챔, 7.9초 |
@@ -396,5 +409,5 @@ Studio (사용자가 실행, 닫기 전 필수):
 | Studio | S1 통과(정정 있음, Phase 1). S2, S3 통과(2026-11-27, Test → Clients and Servers, 플레이어 2명): `RESULT PASS`, server 6·클라이언트 9·9 통과, 서명 `1768025014` 가 루프백과 같다 |
 | R2 의 엔진 동작 | 루프백과 같다: 두 클라이언트 모두 ServerStorage 의 Part 를 담은 `lost` 와 같은 배치의 뒤 패킷 `behind` 가 오지 않고, 클라이언트 Output 에 `studio.lost refused at parse: instance count runs past the sidecar` |
 
-원본과 다른 점: 런타임은 R1 패치 하나. 타입은 원본보다 강하다(D-6: 오타 키, 변성, 불투명 채널, async, `nw.all` 이
+원본과 다른 점: 런타임은 패치 둘(R1, 2026-11-28 에 더한 R9). 타입은 원본보다 강하다(D-6: 오타 키, 변성, 불투명 채널, async, `nw.all` 이
 `Configured`). 원본 쪽 결함 R2~R5 는 고치지 않고 netweave 이슈로 올렸다(#5~#8). 남은 일: 런타임 패키지 이름(배포 전).

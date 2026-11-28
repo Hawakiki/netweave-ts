@@ -66,6 +66,9 @@ try {
 		exit 1
 	}
 	$runtime | ForEach-Object { Add-Step $_.BaseName @("lune", "run", "packages/netweave/tests/$($_.BaseName)") }
+	# The vendored copy required in Studio's Edit mode, as a unit test runner does (patch 0002). It reads the
+	# copy where it is, and no step writes there.
+	Add-Step "edit-mode" @("lune", "run", "tools/edit")
 
 	# The package as it would ship, and a roblox-ts game that plays against it (tools/consumer.mjs).
 	Add-Step "pack" @("node", "tools/consumer.mjs", "pack")

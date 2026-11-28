@@ -4,10 +4,11 @@
 	"tests": "6de3eba57f6512a91bfc7d41ce338809354023d6",
 	"LICENSE": "d9a6edefdc6cc138727af81d3c86f631e6a6f72b",
 	"patches": [
-		"0001-hello-after-early-seal.patch"
+		"0001-hello-after-early-seal.patch",
+		"0002-no-transport-in-edit-mode.patch"
 	],
 	"patched": {
-		"src": "66414a8effe6faef129f49086340ade39727f1e9",
+		"src": "86c63753f4de5eae308ec4fc5806f24a867a6efa",
 		"tests": "6de3eba57f6512a91bfc7d41ce338809354023d6",
 		"LICENSE": "d9a6edefdc6cc138727af81d3c86f631e6a6f72b"
 	}
