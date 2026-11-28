@@ -28,13 +28,27 @@ npm install @rbxts/netweave
 npm install --save-dev rbxts-transformer-netweave
 ```
 
-In `compilerOptions` of `tsconfig.json`:
+Then, in the folder of `tsconfig.json`:
+
+<!-- docs:excerpt docs/tutorial/step1-install.md -->
+```sh
+npx rbxts-transformer-netweave init
+```
+
+It adds these to `compilerOptions`, where they are not there yet:
 
 <!-- docs:excerpt examples/tutorial/tsconfig.json -->
 ```json
 "experimentalDecorators": true,
 "plugins": [{ "transform": "rbxts-transformer-netweave" }]
 ```
+
+It sets `"incremental"` to `false` where it is on, and takes out `"tsBuildInfoFile"`, which
+TypeScript refuses once `incremental` is off. Comments and layout of the file stay as they were, and
+a second run changes nothing. It also holds the installed roblox-ts, TypeScript,
+`@rbxts/compiler-types` and `@rbxts/netweave` against the versions below, and prints the
+`npm install` command for each that is not one of them. It runs no npm itself, and exits with 1
+while something is left to do.
 
 - `plugins` is what runs the transformer. A build without it succeeds, and the game then stops at
   the first line that imports from `@rbxts/netweave/macros`, saying that the transformer did not

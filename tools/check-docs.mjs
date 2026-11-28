@@ -15,6 +15,8 @@
 	from, and a block without one fails:
 
 	    <!-- docs:file src/shared/net.ts -->      a whole file of the tutorial's project, as it is at that step
+	    <!-- docs:written tsconfig.json -->       a whole file as the commands above it left it, which
+	                                              `tutorial` holds against the file in the folder
 	    <!-- docs:change tsconfig.json -->        a mistake made in a file a step gave, as a ```diff block
 	    <!-- docs:run -->                         commands, one a line, which `tutorial` runs in that order;
 	                                              `docs:run fails` when the last of them has to fail
@@ -208,9 +210,9 @@ function isExcerpt(wanted, text) {
 
 // snippets -------------------------------------------------------------------------------------------
 
-const KINDS = new Set(["file", "run", "prints", "play", "excerpt", "stub", "messages", "parts", "shape", "vocabulary", "names", "pins", "plugin-keys", "sizes", "rules", "limits", "change"]);
+const KINDS = new Set(["file", "written", "run", "prints", "play", "excerpt", "stub", "messages", "parts", "shape", "vocabulary", "names", "pins", "plugin-keys", "sizes", "rules", "limits", "change"]);
 /* The marks that are instructions to follow: they belong to the steps of the tutorial, the worked example and the mistakes. */
-const FOLLOWED = new Set(["file", "change", "run", "prints", "play"]);
+const FOLLOWED = new Set(["file", "written", "change", "run", "prints", "play"]);
 
 /* The files of an example that its pages have to give in full. */
 function exampleFiles(example) {
@@ -239,6 +241,10 @@ function pins() {
 	if (manifest["roblox-ts"] !== found.get("roblox-ts")) {
 		stop(`package.json installs roblox-ts ${manifest["roblox-ts"]} and the transformer wants ${found.get("roblox-ts")}`);
 	}
+	/* What `init` installs is the transformer's to say, and this repository is checked with the same. */
+	if (constant("COMPILER_TYPES") !== found.get("@rbxts/compiler-types")) {
+		stop(`package.json installs @rbxts/compiler-types ${found.get("@rbxts/compiler-types")} and the transformer's init asks for ${constant("COMPILER_TYPES")}`);
+	}
 	return found;
 }
 
@@ -260,7 +266,7 @@ function snippets() {
 		if (FOLLOWED.has(part.kind) && !followedPages.has(part.file)) {
 			fail(`${where} is marked docs:${part.kind}, which only a step of the tutorial, its worked example and its mistakes are followed for; mark it docs:excerpt of one of them`);
 		}
-		if (part.kind === "file") {
+		if (part.kind === "file" || part.kind === "written") {
 			if (part.argument === "" || part.argument.includes("..") || path.isAbsolute(part.argument)) fail(`${where} has to name a file inside the project`);
 			if (stepFiles.has(part.file)) latest.set(part.argument, part);
 			if (part.file === tradePage) traded.set(part.argument, part);
@@ -295,8 +301,8 @@ function snippets() {
 			const target = at(...part.argument.split("/"));
 			if (part.argument === "" || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
 				fail(`${where} is an excerpt of ${part.argument || "nothing"}, and there is no such file`);
-			} else if (!relative(target).match(/^(examples|tests\/docs|docs\/tutorial|docs\/reference)\//)) {
-				fail(`${where} is an excerpt of ${part.argument}, which is not the example, tests/docs or a page`);
+			} else if (!relative(target).match(/^(examples|tests\/docs|tests\/init|docs\/tutorial|docs\/reference)\//)) {
+				fail(`${where} is an excerpt of ${part.argument}, which is not the example, tests/docs, tests/init or a page`);
 			} else if (!isExcerpt(part.lines, read(target))) {
 				fail(`${where} is not consecutive lines of ${part.argument} any more; one of the two changed`);
 			}
@@ -448,7 +454,8 @@ const NOT_MESSAGES = new Map([
 ]);
 
 function transformerMessages() {
-	const files = listFiles(transformerSource).filter(file => file.endsWith(".ts") && !file.endsWith(".d.ts"));
+	/* cli.ts is `init`, a program of its own: a build prints none of it, and Step 1 of the tutorial shows what it prints. */
+	const files = listFiles(transformerSource).filter(file => file.endsWith(".ts") && !file.endsWith(".d.ts") && path.basename(file) !== "cli.ts");
 	const sources = files.map(file => ts.createSourceFile(file, read(file), ts.ScriptTarget.ESNext, true));
 
 	const constants = new Map();
@@ -917,6 +924,13 @@ async function follow(folder, parts, env, counts) {
 			fs.writeFileSync(target, `${part.lines.join("\n")}\n`);
 			counts.wrote += 1;
 			last = undefined;
+		} else if (part.kind === "written") {
+			/* A file a command wrote or changed, as the page says it is now. */
+			const target = path.join(folder, ...part.argument.split("/"));
+			const want = `${part.lines.join("\n")}\n`;
+			const got = fs.existsSync(target) ? read(target) : undefined;
+			if (got !== want) stop(`${where} says the commands above it leave ${part.argument} as\n${want}and it is\n${got ?? "(no such file)\n"}`);
+			last = undefined;
 		} else if (part.kind === "change") {
 			/* A mistake made in a file an earlier step gave: the lines the block takes out and puts in, where they are. */
 			const target = path.join(folder, ...part.argument.split("/"));
@@ -1072,7 +1086,7 @@ async function tutorialRun() {
 		const given = new Map();
 		const before = pagesOfSteps.map(step => {
 			const had = new Map(given);
-			for (const part of step.parts) if (part.kind === "file") given.set(part.argument, `${part.lines.join("\n")}\n`);
+			for (const part of step.parts) if (part.kind === "file" || part.kind === "written") given.set(part.argument, `${part.lines.join("\n")}\n`);
 			return had;
 		});
 		const prepare = (name, files) => {

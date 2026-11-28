@@ -831,3 +831,24 @@ R7 `t.map`/`t.set` 에 길이를 선언할 수 없어 상한이 늘 65535 항목
       다섯 사본 모두 실패했다.
     - 튜토리얼의 `docs:prints` 블록(2·3·8단계, 실수 모음)에 링크 줄을 더했다. 1단계의 `docs:shape` 블록(`step1-install.md`)은
       같은 때 다른 워크트리가 고치는 파일이라 건드리지 않았고, 링크 줄이 빠져 있다(검사하지 않는 블록이다).
+- **`npx rbxts-transformer-netweave init`(0.1.1, 2026-11-29)**: 프로젝트 폴더에서 `tsconfig.json` 의 `compilerOptions` 를 맞추고
+  설치된 버전을 대조한다. `packages/netweave-transformer/src/cli.ts`(`bin`, `out/cli.js`). `index.ts` 는 이것을 불러오지 않는다.
+  - 고치는 것: `plugins` 에 `{ "transform": "rbxts-transformer-netweave" }`(있으면 그대로, 다른 transformer 의 목록에는 끝에 더함),
+    `experimentalDecorators: true`, `incremental` 이 켜져 있으면 지우지 않고 `false` 로(상속한 설정이 다시 켜지 못하게).
+    `tsBuildInfoFile` 은 함께 뺀다. `incremental` 이 꺼진 채 남으면 TypeScript 가 TS5069 로 거부한다(실측). `composite` 는 고치지 않고 손으로 하라고 찍는다.
+  - 읽는 법: 의존성을 더하지 않았다. roblox-ts 가 읽는 typescript 로 `parseJsonText` 의 위치를 얻어 그 글자만 바꾼다(주석·들여쓰기·
+    뒤쪽 쉼표·CRLF 유지). 그것이 없으면 프로젝트의 typescript. `npm create roblox-ts`(create-roblox-ts 2.0.5, 2026-11-29 실측)의
+    최상위 typescript 는 7.0.2 라 옛 JS API 가 없고, roblox-ts 밑에 5.5.3 이 따로 깔린다. 바꾼 뒤 TypeScript 로 다시 읽어 결과가
+    맞지 않으면 쓰지 않는다.
+  - 버전: roblox-ts·TypeScript 는 D-8 상수, `@rbxts/compiler-types` 는 `index.ts` 에 새로 둔 `COMPILER_TYPES`(빌드는 검사하지 않음,
+    `check-docs` 가 루트 `package.json` 과 같은지 봄), `@rbxts/netweave` 는 자기 `package.json` 의 peer 범위. TypeScript 는 roblox-ts 가
+    읽는 것을 본다. 어긋나면 고칠 npm 명령을 찍고, npm 은 돌리지 않는다. 남은 일이 있으면 exit 1.
+  - 검사: `transformer-init`(`tests/init` 의 템플릿·주석·다른 plugin fixture 를 기대 파일과 바이트 대조, CRLF 사본, 튜토리얼
+    tsconfig 는 변화 없음, 두 번째 실행은 모두 kept, 다른 버전의 가짜 패키지에서 명령과 exit 1, tsconfig 없음·깨진 tsconfig),
+    `transformer-init-build`(템플릿 tsconfig·Rojo 프로젝트·package.json 에 설치된 init 을 돌리고 매크로를 쓰는 게임을 `rbxtsc` 로
+    빌드). `docs-tutorial` 은 Step 1 에서 init 을 실제로 돌리고 결과 파일을 새 표시 `docs:written` 으로 대조한다.
+  - 음성 대조(cli.ts 를 고친 사본, 그 자리의 결과 확인도 함께 끔): plugins 를 안 더함 → `init-build` 가 `net.luau` 의 stub import 로
+    실패, `init` 은 기대 파일과 달라 실패. incremental 을 그대로 둠 → `init-build` 에서 rbxtsc 가 transformer 의 incremental 오류.
+    `tsBuildInfoFile` 을 남김 → rbxtsc 가 TS5069. 결과 확인은 두고 plugins 만 끔 → init 자신이 "came out wrong" 으로 exit 1 하고 파일을 두었다.
+  - 문서: Step 1 은 roblox-ts 몫 tsconfig 를 쓰고 init 이 netweave 몫을 더하는 흐름, `npm create roblox-ts` 절은 fixture 를 가리킴, 손으로
+    맞추는 법은 `## Details`. 사용자 결정(B+, 2026-11-29): 예제 파일은 그대로, 루트 README Quick start 에 기존 프로젝트용 세 줄.

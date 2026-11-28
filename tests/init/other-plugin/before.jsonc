@@ -1,0 +1,22 @@
+{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"downlevelIteration": true,
+		"module": "commonjs",
+		"moduleResolution": "Node",
+		"noLib": true,
+		"moduleDetection": "force",
+		"strict": true,
+		"target": "ESNext",
+		"typeRoots": ["node_modules/@rbxts", "node_modules/@flamework"],
+		"rootDir": "src",
+		"outDir": "out",
+		"baseUrl": "src",
+		"experimentalDecorators": false,
+		"plugins": [
+			{
+				"transform": "rbxts-transformer-flamework"
+			}
+		]
+	}
+}

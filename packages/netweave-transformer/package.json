@@ -20,6 +20,9 @@
 		"directory": "packages/netweave-transformer"
 	},
 	"main": "out/index.js",
+	"bin": {
+		"rbxts-transformer-netweave": "out/cli.js"
+	},
 	"files": [
 		"out",
 		"LICENSE"

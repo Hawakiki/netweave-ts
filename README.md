@@ -44,14 +44,27 @@ npm install @rbxts/netweave
 npm install --save-dev rbxts-transformer-netweave
 ```
 
-In `compilerOptions` of `tsconfig.json`, `plugins` runs the transformer, and
-`experimentalDecorators` is for `@listen`:
+Write `tsconfig.json` with the options roblox-ts needs, as
+[Step 1 of the tutorial](docs/tutorial/step1-install.md#tsconfigjson) gives them. Then the
+transformer adds `plugins`, which runs it, and `experimentalDecorators`, which `@listen` needs:
 
-<!-- docs:excerpt examples/tutorial/tsconfig.json -->
-```json
-"experimentalDecorators": true,
-"plugins": [{ "transform": "rbxts-transformer-netweave" }]
+<!-- docs:excerpt docs/tutorial/step1-install.md -->
+```sh
+npx rbxts-transformer-netweave init
 ```
+
+In a roblox-ts project you already have, such as one made with `npm create roblox-ts`, run in its
+folder:
+
+<!-- docs:excerpt docs/tutorial/step1-install.md -->
+```sh
+npm install @rbxts/netweave
+npm install --save-dev rbxts-transformer-netweave
+npx rbxts-transformer-netweave init
+```
+
+`init` also turns `"incremental"` off, and prints the `npm install` command for a package whose
+version is not one the transformer runs on.
 
 Declare the channels in a module that the server and the clients both load, `src/shared/net.ts`.
 `mayEquip` is a policy, written in [Step 3 of the tutorial](docs/tutorial/step3-policies.md).

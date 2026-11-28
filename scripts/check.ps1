@@ -135,6 +135,10 @@ try {
 	Add-Step "transformer-handlers-bare" @("node", "tools/check-transformer.mjs", "handlers-bare") "pack"
 	Add-Step "transformer-proxy" @("node", "tools/check-transformer.mjs", "proxy") @("transformer-build", "pack")
 	Add-Step "transformer-proxy-watch" @("node", "tools/check-transformer.mjs", "proxy-watch") @("transformer-build", "pack")
+	# `npx rbxts-transformer-netweave init`: what it makes of each tsconfig.json of tests/init, and the project
+	# of `npm create roblox-ts` through the installed init, built by rbxtsc.
+	Add-Step "transformer-init" @("node", "tools/check-transformer.mjs", "init") @("transformer-build", "pack")
+	Add-Step "transformer-init-build" @("node", "tools/check-transformer.mjs", "init-build") @("pack", "consumer-macro-pack")
 	# The place for the Studio check of PLAN-M2 (M2-S1), played here in both orders before Studio opens it.
 	Add-Step "studio-handlers-compile" @("node", "tools/consumer.mjs", "studio-handlers-compile") @("pack", "consumer-macro-pack")
 	Add-Step "studio-handlers-place" @("node", "tools/consumer.mjs", "studio-handlers-place") "studio-handlers-compile"

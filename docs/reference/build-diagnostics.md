@@ -110,6 +110,9 @@ where they are needed; [Settings and versions](configuration.md) lists the keys.
 transformer does not read is refused, so that a misspelt setting is not one that silently does
 nothing. Take `"type"` out of the entry.
 
+`npx rbxts-transformer-netweave init` adds the entry to a `tsconfig.json` that does not have it
+([Step 1 of the tutorial](../tutorial/step1-install.md)).
+
 ### The Rojo project
 
 <!-- docs:messages -->
@@ -145,6 +148,9 @@ rbxts-transformer-netweave cannot keep its imports right in an incremental build
 
 Error. `incremental` or `composite` is on, and the project has declarations for its scripts to
 load. Take `"incremental": true` out of `tsconfig.json`, or set it to `false`.
+
+`npx rbxts-transformer-netweave init` sets it to `false`, and takes out `"tsBuildInfoFile"`, which
+TypeScript refuses once `incremental` is off.
 
 ### A script left behind in watch mode
 

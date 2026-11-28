@@ -49,6 +49,11 @@
 	                                                     check, built without the transformer: it does not play
 	    node tools/check-transformer.mjs watch           (P) `rbxtsc -w` itself: a module that declares is added,
 	                                                     and each script is warned of until it is compiled again
+	    node tools/check-transformer.mjs init            `npx rbxts-transformer-netweave init` (cli.ts) over the
+	                                                     tsconfig.json files of tests/init, twice, and over
+	                                                     packages of other versions
+	    node tools/check-transformer.mjs init-build      the project of `npm create roblox-ts` through the
+	                                                     installed init, then built by rbxtsc
 
 	A fixture says on the line itself what a build of it reports there: `// expect: TS2322`, or
 	`// expect: netweave <words of the message>` for an error of the transformer and `// warn: netweave
@@ -1934,6 +1939,176 @@ async function proxyWatch() {
 	return "rbxtsc -w: 4 compilations, each of what was saved, and the module left as it is with its comment as it was written in each";
 }
 
+// init (cli.ts) -------------------------------------------------------------------------------------
+
+/*
+	tests/init/<case>/before.jsonc is a tsconfig.json, and after.jsonc what `init` makes of it, byte for
+	byte. template is what `npm create roblox-ts` writes: the files of create-roblox-ts 2.0.5's game
+	template as they are, with a line on top that says so, and the package.json it wrote for a folder
+	named template-game on 2026-11-29. comments is a file with comments of both kinds and trailing
+	commas, other-plugin one with another transformer's entry.
+*/
+const initCases = at("tests", "init");
+const initCli = path.join(built, "cli.js");
+const installedTransformer = at("node_modules", "rbxts-transformer-netweave");
+ELSEWHERE.set(installedTransformer, "consumer.mjs macro-pack");
+
+/* `init`, in `folder`, with the CLI at `cli`: its exit code and what it printed. */
+function runInit(folder, cli = initCli) {
+	const done = spawnSync(process.execPath, [cli, "init"], { cwd: folder, encoding: "utf8" });
+	if (done.error) fail(`node did not start: ${done.error.message}`);
+	return { status: done.status, output: `${done.stdout}${done.stderr}`.trimEnd() };
+}
+
+/* The lines `init` printed under one heading, without the heading. */
+function blockOf(output, heading) {
+	const lines = output.split(/\r?\n/);
+	const start = lines.indexOf(heading);
+	if (start === -1) return [];
+	const end = lines.indexOf("", start);
+	return lines.slice(start + 1, end === -1 ? undefined : end);
+}
+
+/*
+	A tsconfig.json through `init` twice: the first run makes `after` of `before` and exits with 0, as
+	the packages of this repository are the ones it asks for; the second changes nothing and keeps every
+	option.
+*/
+function initTwice(folder, name, before, after) {
+	fs.mkdirSync(folder, { recursive: true });
+	const file = path.join(folder, "tsconfig.json");
+	fs.writeFileSync(file, before);
+	const first = runInit(folder);
+	if (first.status !== 0) fail(`${name}: init exited with ${first.status}\n${first.output}`);
+	const made = fs.readFileSync(file, "utf8");
+	if (made !== after) fail(`${name}: init made\n${made}\nwhere it has to make\n${after}\n${first.output}`);
+	const second = runInit(folder);
+	const again = fs.readFileSync(file, "utf8");
+	const kept = blockOf(second.output, "tsconfig.json");
+	if (second.status !== 0 || again !== after || kept.length === 0 || kept.some(line => !line.trimStart().startsWith("kept "))) {
+		fail(`${name}: a second init has to change nothing, keep every option and exit with 0, and it exited with ${second.status}\n${second.output}`);
+	}
+	return blockOf(first.output, "tsconfig.json").filter(line => line.trimStart().startsWith("changed ")).length;
+}
+
+/* A package.json under node_modules of `folder`, which `init` finds before the ones of this repository. */
+function fakePackage(folder, name, version) {
+	const target = path.join(folder, "node_modules", ...name.split("/"));
+	fs.mkdirSync(target, { recursive: true });
+	fs.writeFileSync(path.join(target, "package.json"), JSON.stringify({ name, version }));
+}
+
+/* What `init` prints of the packages, with `{version}` and `{range}` for this package's version and peer range. */
+const INIT_NEWER = [
+	"packages",
+	"  differs  roblox-ts 2.3.0, which has to be 3.0.0",
+	"  ok       typescript 5.5.3, the one roblox-ts loads",
+	"  differs  @rbxts/compiler-types 3.0.1, which has to be 3.0.0-types.0",
+	"  differs  @rbxts/netweave 0.2.0, newer than {range}, which rbxts-transformer-netweave {version} works with as {range}: install the rbxts-transformer-netweave released with it",
+	"",
+	"To install the versions above, run",
+	"  npm install --save-dev rbxts-transformer-netweave@0.2",
+	"  npm install --save-dev --save-exact roblox-ts@3.0.0 @rbxts/compiler-types@3.0.0-types.0",
+	"",
+	"3 things are left to do by hand.",
+];
+const INIT_OLDER = [
+	"  differs  @rbxts/netweave 0.0.9, which rbxts-transformer-netweave {version} works with as {range}",
+	"",
+	"To install the versions above, run",
+	"  npm install @rbxts/netweave@0.1",
+	"",
+	"One thing is left to do by hand.",
+];
+
+function init() {
+	const folder = own(path.join(out, "init"));
+	const cases = fs.readdirSync(initCases).filter(name => fs.statSync(path.join(initCases, name)).isDirectory());
+	if (cases.length === 0) fail("tests/init holds no case");
+	const said = [];
+	for (const name of cases) {
+		const read = file => fs.readFileSync(path.join(initCases, name, file), "utf8");
+		said.push(`${name} ${initTwice(path.join(folder, name), `tests/init/${name}`, read("before.jsonc"), read("after.jsonc"))}`);
+	}
+	/* Windows line ends stay Windows line ends. */
+	const crlf = text => text.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n");
+	const comments = file => fs.readFileSync(path.join(initCases, "comments", file), "utf8");
+	said.push(`comments with CRLF ${initTwice(path.join(folder, "crlf"), "tests/init/comments with CRLF", crlf(comments("before.jsonc")), crlf(comments("after.jsonc")))}`);
+	/* The tutorial's settings are what init makes, so it has nothing to change in them. */
+	const tutorial = fs.readFileSync(at("examples", "tutorial", "tsconfig.json"), "utf8");
+	said.push(`examples/tutorial ${initTwice(path.join(folder, "tutorial"), "examples/tutorial/tsconfig.json", tutorial, tutorial)}`);
+
+	/* Packages of other versions, where init gives the npm commands and exits with 1. */
+	const commands = [];
+	const { version, peerDependencies } = JSON.parse(fs.readFileSync(path.join(transformer, "package.json"), "utf8"));
+	const fill = lines => lines.map(line => line.replaceAll("{version}", version).replaceAll("{range}", peerDependencies["@rbxts/netweave"]));
+	for (const [name, packages, wanted] of [
+		["newer", [["roblox-ts", "2.3.0"], ["@rbxts/compiler-types", "3.0.1"], ["@rbxts/netweave", "0.2.0"]], INIT_NEWER],
+		["older", [["@rbxts/netweave", "0.0.9"]], INIT_OLDER],
+	]) {
+		const where = path.join(folder, name);
+		for (const [one, given] of packages) fakePackage(where, one, given);
+		fs.writeFileSync(path.join(where, "tsconfig.json"), tutorial);
+		const done = runInit(where);
+		const lines = done.output.split(/\r?\n/);
+		const want = fill(wanted);
+		const found = lines.some((_, index) => want.every((line, offset) => lines[index + offset] === line));
+		if (done.status !== 1 || !found || !lines.at(-1).startsWith(want.at(-1))) fail(`init over packages ${name} than the ones it runs on exited with ${done.status} and printed\n${done.output}\nwhere it has to exit with 1 and print\n${want.join("\n")}`);
+		commands.push(`${lines.filter(line => line.startsWith("  npm ")).length} for packages ${name}`);
+	}
+
+	/* What init does not change: no tsconfig.json, and one TypeScript cannot read, which stays as it was. */
+	const empty = path.join(folder, "none");
+	fs.mkdirSync(empty);
+	const none = runInit(empty);
+	if (none.status !== 1 || !none.output.includes("there is no tsconfig.json here") || fs.existsSync(path.join(empty, "tsconfig.json"))) fail(`init without a tsconfig.json exited with ${none.status} and printed\n${none.output}`);
+	const broken = path.join(folder, "broken");
+	fs.mkdirSync(broken);
+	const wrong = '{\n\t"compilerOptions": {\n\t\t"strict": true\n\t\t"incremental": true\n\t}\n}\n';
+	fs.writeFileSync(path.join(broken, "tsconfig.json"), wrong);
+	const refused = runInit(broken);
+	if (refused.status !== 1 || fs.readFileSync(path.join(broken, "tsconfig.json"), "utf8") !== wrong) fail(`init over a tsconfig.json that does not parse exited with ${refused.status}, and has to leave it and exit with 1\n${refused.output}`);
+	return `options changed: ${said.join(", ")}; npm commands: ${commands.join(", ")}; no tsconfig.json, and one that does not parse, left as they are with exit 1`;
+}
+
+/*
+	The tsconfig.json, Rojo project and package.json of `npm create roblox-ts` (tests/init/template),
+	through the init that a game installs, over tests/init/template/src, built by rbxtsc in the project's
+	folder as `npx rbxtsc` builds it: in silence, and with no import of the stub of the macros, which a
+	build without the transformer has. node_modules is this repository's, through a
+	junction, the way tools/check-docs.mjs gives the tutorial's steps theirs.
+*/
+function initBuild() {
+	const folder = own(path.join(out, "init-build"));
+	fs.mkdirSync(folder, { recursive: true });
+	fs.writeFileSync(path.join(folder, "tsconfig.json"), fs.readFileSync(path.join(initCases, "template", "before.jsonc")));
+	/* roblox-ts takes node_modules from beside the nearest package.json. */
+	for (const file of ["default.project.json", "package.json"]) fs.copyFileSync(path.join(initCases, "template", file), path.join(folder, file));
+	const sources = path.join(initCases, "template", "src");
+	fs.cpSync(sources, path.join(folder, "src"), { recursive: true });
+	const modules = path.join(folder, "node_modules");
+	fs.symlinkSync(at("node_modules"), modules, "junction");
+	try {
+		const done = runInit(folder, path.join(installedTransformer, "out", "cli.js"));
+		if (done.status !== 0) fail(`init exited with ${done.status}\n${done.output}`);
+		/* The build first, and then the file: what has to fail when init leaves something undone is the build. */
+		const build = spawnSync(process.execPath, [cli, "build"], { cwd: folder, encoding: "utf8" });
+		const output = `${build.stdout}${build.stderr}`.replace(/\x1b\[[0-9;]*m/g, "").trimEnd();
+		if (build.status !== 0 || output !== "") fail(`rbxtsc exited with ${build.status} over the template after init, and has to build in silence\n${output}`);
+		const game = path.join(folder, "out");
+		const luau = luauOf(game);
+		const count = listFiles(sources).filter(file => file.endsWith(".ts")).length;
+		if (luau.length !== count) fail(`${count} sources became ${luau.length} Luau files`);
+		/* A build without the transformer goes through as well, and its Luau imports the stub of the macros. */
+		for (const file of luau) if (fs.readFileSync(file, "utf8").includes('"macros"')) fail(`${relative(file)} imports the stub of the macros, so the transformer did not run`);
+		const made = fs.readFileSync(path.join(folder, "tsconfig.json"), "utf8");
+		if (made !== fs.readFileSync(path.join(initCases, "template", "after.jsonc"), "utf8")) fail(`init made a tsconfig.json other than tests/init/template/after.jsonc\n${made}`);
+		return `init exit 0, tsconfig.json is tests/init/template/after.jsonc, rbxtsc built ${luau.length} Luau files in silence, none of which imports the stub of the macros`;
+	} finally {
+		fs.unlinkSync(modules);
+	}
+}
+
 /* In order. `needs` is what has to be there, `makes` what it writes. */
 const STAGES = [
 	{ name: "build", needs: [], makes: [built], work: build },
@@ -1977,6 +2152,8 @@ const STAGES = [
 	{ name: "handlers-bare", needs: [installed], makes: [path.join(out, "handlers-bare")], work: playHandlersBare },
 	{ name: "proxy", needs: [built, installed], makes: ["proxy-bare", "proxy-alone", "proxy-beside", "proxy-alone-decl", "proxy-beside-decl", "proxy-calls"].map(name => path.join(out, name)), work: proxy },
 	{ name: "proxy-watch", needs: [built, installed], makes: [path.join(out, "proxy-watch")], work: proxyWatch },
+	{ name: "init", needs: [built, installed], makes: [path.join(out, "init")], work: init },
+	{ name: "init-build", needs: [installed, installedTransformer], makes: [path.join(out, "init-build")], work: initBuild },
 ];
 
 /* The stage and every later one that reads, however indirectly, what it writes. */

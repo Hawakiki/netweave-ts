@@ -1,0 +1,26 @@
+/*
+    A tsconfig.json written by hand: four spaces, comments of both kinds, and trailing commas, which
+    init keeps as they are.
+*/
+{
+    "compilerOptions": {
+        // what roblox-ts needs
+        "allowSyntheticDefaultImports": true,
+        "downlevelIteration": true,
+        "module": "commonjs",
+        "moduleResolution": "Node",
+        "noLib": true,
+        "moduleDetection": "force",
+        "strict": true,
+        "target": "ESNext",
+        "typeRoots": ["node_modules/@rbxts"], /* both type packages */
+
+        // where the files are
+        "rootDir": "src",
+        "outDir": "out",
+        "incremental": true, // faster, the template says
+        "tsBuildInfoFile": "out/tsconfig.tsbuildinfo", // next to the Luau
+        "baseUrl": "src",
+    },
+    "include": ["src"],
+}

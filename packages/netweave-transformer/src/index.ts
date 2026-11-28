@@ -50,6 +50,11 @@ type Factory = ts.TransformerFactory<ts.SourceFile>;
 
 const TYPESCRIPT = "5.5.3";
 const ROBLOX_TS = "3.0.0";
+/* Not checked by the build: the compiler types this is checked with, which `init` installs beside the two above. */
+const COMPILER_TYPES = "3.0.0-types.0";
+
+/* For cli.ts, whose `init` says what to install. */
+export const VERSIONS = { typescript: TYPESCRIPT, robloxTs: ROBLOX_TS, compilerTypes: COMPILER_TYPES } as const;
 
 /*
 	What a plugin entry may hold once roblox-ts has taken `after`, `afterDeclarations` and `type` out of
@@ -197,30 +202,30 @@ function versionProblem(ts: Ts, caller: string | undefined): ts.Diagnostic | und
 */
 const PEER = "@rbxts/netweave";
 
-interface Version {
+export interface Version {
 	readonly core: readonly [number, number, number];
 	readonly prerelease: boolean;
 }
 
-function versionOf(text: string): Version | undefined {
+export function versionOf(text: string): Version | undefined {
 	const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(text);
 	if (match === null) return undefined;
 	return { core: [Number(match[1]), Number(match[2]), Number(match[3])], prerelease: match[4] !== undefined };
 }
 
-const below = (a: readonly number[], b: readonly number[]): boolean => {
+export const below = (a: readonly number[], b: readonly number[]): boolean => {
 	for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return a[index] < b[index];
 	return false;
 };
 
 /* `^1.2.3`, `^0.2.3` and `^0.0.3`: from that version up to the next major, minor or patch, without prereleases. */
-interface Range {
+export interface Range {
 	readonly text: string;
 	readonly from: readonly [number, number, number];
 	readonly until: readonly [number, number, number];
 }
 
-function rangeOf(text: string): Range | undefined {
+export function rangeOf(text: string): Range | undefined {
 	const match = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(text);
 	if (match === null) return undefined;
 	const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];

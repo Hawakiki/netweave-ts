@@ -42,14 +42,26 @@ npm install @rbxts/netweave
 npm install --save-dev rbxts-transformer-netweave
 ```
 
-`tsconfig.json` 의 `compilerOptions` 에 아래 두 줄을 넣는다. transformer 를 돌리는 것은 `plugins` 이고,
-`experimentalDecorators` 는 `@listen` 에 필요하다.
+`tsconfig.json` 에 roblox-ts 가 요구하는 옵션을 [튜토리얼 1단계](docs/tutorial/step1-install.md#tsconfigjson)대로
+쓴다. 그다음 transformer 가 `plugins` 와 `experimentalDecorators` 를 넣는다. `plugins` 는 transformer 를 돌리고,
+`experimentalDecorators` 는 `@listen` 에 필요하다:
 
-<!-- docs:excerpt examples/tutorial/tsconfig.json -->
-```json
-"experimentalDecorators": true,
-"plugins": [{ "transform": "rbxts-transformer-netweave" }]
+<!-- docs:excerpt docs/tutorial/step1-install.md -->
+```sh
+npx rbxts-transformer-netweave init
 ```
+
+roblox-ts 프로젝트가 이미 있으면, 예를 들어 `npm create roblox-ts` 로 만들었다면, 그 폴더에서:
+
+<!-- docs:excerpt docs/tutorial/step1-install.md -->
+```sh
+npm install @rbxts/netweave
+npm install --save-dev rbxts-transformer-netweave
+npx rbxts-transformer-netweave init
+```
+
+`init` 은 `"incremental"` 도 끄고, transformer 가 돌 수 없는 버전의 패키지가 있으면 그것을 설치할 `npm install` 명령을
+출력한다.
 
 채널은 서버와 클라이언트가 모두 불러오는 모듈 `src/shared/net.ts` 에 선언한다. `mayEquip` 은 정책이고,
 [튜토리얼 3단계](docs/tutorial/step3-policies.md)에서 쓴다.
