@@ -2,7 +2,7 @@ English | [한국어](README.ko.md)
 
 <p align="center"><img src="docs/assets/logo.svg" width="96" alt="netweave"></p>
 
-# netweave-ts
+<h1 align="center">netweave-ts</h1>
 
 [netweave](https://github.com/Hawakiki/netweave) is a networking library for Roblox, written in
 Luau. A channel is declared once, with its payload, its rate and who may send it, and both sides

@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/assets/logo.svg" width="96" alt="netweave"></p>
 
-# netweave-ts
+<h1 align="center">netweave-ts</h1>
 
 [netweave](https://github.com/Hawakiki/netweave)는 Luau 로 쓴 Roblox 네트워킹 라이브러리다. 채널은 한 번 선언하고, 그
 선언에 페이로드, 보내는 빈도, 보낼 수 있는 사람을 적는다. 양쪽의 타입은 이 선언에서 나온다. 이 저장소는 netweave 를
