@@ -1,6 +1,6 @@
 English | [한국어](README.ko.md)
 
-<img src="docs/assets/logo.svg" width="96" alt="netweave">
+<p align="center"><img src="docs/assets/logo.svg" width="96" alt="netweave"></p>
 
 # netweave-ts
 
