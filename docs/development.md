@@ -115,6 +115,9 @@ pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transfo
 - 두 패키지 README 는 npm 페이지이기도 하므로 상대 링크를 쓰지 않는다. 저장소 안 링크는
   `https://github.com/Hawakiki/netweave-ts/blob/main/<경로>`(폴더는 `tree/main/`)로 쓰고, `docs-snippets` 가 그 경로가 있는지 본다.
   루트의 두 README 는 GitHub 에서만 보이므로 상대 링크를 쓴다. 두 파일의 코드 블록은 같은 출처의 발췌라 바이트가 같다.
+- 로고는 `docs/assets/logo.svg`(루트 README 맨 위, 64px 이상)와 `docs/assets/logo-small.svg`(32px 이하: 아바타, 파비콘)다.
+  작은 판은 같은 모양에서 선과 점을 굵게 키운 것이라, 모양을 바꾸면 둘을 함께 바꾼다. 패키지 README 에 넣을 때는 위의 규칙대로
+  절대 주소(`https://raw.githubusercontent.com/Hawakiki/netweave-ts/main/docs/assets/logo.svg`)를 쓴다.
 
 transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-diagnostics.md` 도, 어휘·매크로를 더하면
 `docs/reference/types.md` 도 고쳐야 통과한다. 진단의 링크는 main 의 `build-diagnostics.md` 를 가리킨다(`diagnostics.ts` 의 `PAGE`).

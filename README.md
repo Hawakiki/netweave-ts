@@ -1,5 +1,7 @@
 English | [한국어](README.ko.md)
 
+<img src="docs/assets/logo.svg" width="96" alt="netweave">
+
 # netweave-ts
 
 [netweave](https://github.com/Hawakiki/netweave) is a networking library for Roblox, written in
