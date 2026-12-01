@@ -277,7 +277,7 @@ validate 10, policy 9, protocol 9, vocabulary 8, outbound 6, send 6, intent 4, n
 | R3 | 핸들러가 없는 query 는 서버에서 어느 단계로도 보고되지 않는다. `Observer` 문서는 "서버가 이미 보고했다"고 한다 | 실측: `observe` 와 `diagnostics` 모두 0건 |
 | R4 | `Rejection.bytes`·`Tally.bytes` 는 문서로는 payload 크기인데 실제로는 채널 id 부터다 | 실측: `t.u8` 거부 3건이 6바이트 |
 | R5 | 원본의 타입과 허용 테스트(`api_ok.luau`)는 `nw.all` 이 설정할 수 있는 `Policy` 를 돌려준다고 하는데, 부르면 항상 오류다 | 소비자 단언. 여기서는 타입을 좁혔다(D-6) |
-| R9 | Studio Edit 에서 netweave 를 require 하면 통신 계층을 설치한다. Edit 는 클라이언트로 판정되어 `Link.roblox()` 가 `ReplicatedStorage:WaitForChild("NETWEAVE", 30)` 에서 멈추고, 30초 뒤 `netweave remotes never replicated to the client` 로 raise 한다. netweave 를 불러오는 모듈은 Edit 에서 단위 테스트를 할 수 없다 | 다른 게임 프로젝트(roblox-ts + jest)의 보고. 실측(2026-11-28, Edit DataModel): `IsEdit=true IsRunning=false IsServer=false IsClient=true IsStudio=true`. 그 값으로 흉내 낸 `tools/edit.luau` 에서 yield 를 확인. **패치 0002 로 고침**(아래) |
+| R9 | Studio Edit 에서 netweave 를 require 하면 통신 계층을 설치한다. Edit 는 클라이언트로 판정되어 `Link.roblox()` 가 `ReplicatedStorage:WaitForChild("NETWEAVE", 30)` 에서 멈추고, 30초 뒤 `netweave remotes never replicated to the client` 로 raise 한다. netweave 를 불러오는 모듈은 Edit 에서 단위 테스트를 할 수 없다 | 다른 게임 프로젝트(roblox-ts + jest)의 보고. 실측(2026-11-28, Edit DataModel): `IsEdit=true IsRunning=false IsServer=false IsClient=true IsStudio=true`. 그 값으로 흉내 낸 `tools/edit.luau` 에서 yield 를 확인. **패치 0002 로 고침**(아래). 2026-12-01 사용자가 보고한 게임에서 0.1.x 로 Edit 단위 테스트가 도는 것을 확인 |
 
 R2~R5 는 netweave 이슈로 올렸다(2026-11-27, §9): R2 Hawakiki/netweave#5, R3 #6, R4 #7, R5 #8. R2 는 Studio 에서도 같다(§10).
 R1 은 패치 0001 의 고친 방법과 함께 #10 으로 알렸다(2026-11-28). 분석(`reports/port-*.md`) 때 찾은 나머지도 같은 날 올렸다:
