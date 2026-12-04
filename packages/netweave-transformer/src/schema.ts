@@ -9,6 +9,10 @@
 	index.d.ts refuses at the call, as a type error, every type this refuses (D-6); this walks the same
 	way, with the same words and the same depth, so that whatever the type level lets through by mistake
 	is still refused here rather than compiled into something else.
+
+	Each expression keeps where the part of the type it stands for was written (`Origin`), for a
+	diagnostic that is about the schema and not about the type: it points there, and names the part as
+	its author did (static.ts).
 */
 import type * as ts from "typescript";
 import type { Ts } from "./diagnostics";
@@ -99,6 +103,23 @@ interface Part {
 	readonly fallback: ts.Type | undefined;
 }
 
+/*
+	Where a part of a type was written, and what it is, by the expression it became.
+
+	`node` is the type node that says the part, when one was found: the type of a field where the field
+	is declared, a type argument, the element of `X[]`. It is found by what the node means, so a part
+	reached through a type parameter or an alias has none. `place` is the nearest node a file of the
+	program has that holds the part: `node`, or the place of whatever encloses it, and at the least the
+	type argument of the macro call.
+*/
+export interface Origin {
+	readonly type: ts.Type;
+	readonly node: ts.TypeNode | undefined;
+	readonly place: ts.Node;
+}
+
+type At = Pick<Origin, "node" | "place">;
+
 const join = (path: string, name: string) => (path === "" ? name : name.startsWith("[") ? `${path}${name}` : `${path}.${name}`);
 
 /*
@@ -107,6 +128,8 @@ const join = (path: string, name: string) => (path === "" ? name : name.startsWi
 */
 export class Emitter {
 	private readonly f: ts.NodeFactory;
+	/* By each expression `emit` returned. */
+	readonly origins = new Map<ts.Node, Origin>();
 
 	constructor(
 		private readonly ts: Ts,
@@ -117,8 +140,36 @@ export class Emitter {
 		this.f = ts.factory;
 	}
 
-	schemaOf(type: ts.Type): ts.Expression {
-		return this.emit(type, "", 0, []);
+	/* `written` is the type node `type` was read from: the type argument of the macro call. */
+	schemaOf(type: ts.Type, written: ts.TypeNode): ts.Expression {
+		return this.emit(type, "", 0, [], { node: written, place: written });
+	}
+
+	// Where it was written --------------------------------------------------------------------------
+
+	/* A type node as the place of a part: itself in a file of the program, and `fallback` in a declaration file. */
+	private written(node: ts.TypeNode, fallback: ts.Node): At {
+		return { node, place: node.getSourceFile().isDeclarationFile ? fallback : node };
+	}
+
+	/* What `at` holds that is `type`: itself, one of its type arguments, its element, a member of its union. */
+	private partOf(at: At, type: ts.Type): At {
+		const ts = this.ts;
+		if (at.node === undefined) return at;
+		let node = at.node;
+		while (ts.isParenthesizedTypeNode(node) || (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword)) node = node.type;
+		const inside = ts.isArrayTypeNode(node) ? [node.elementType] : ts.isTypeReferenceNode(node) ? [...(node.typeArguments ?? [])] : ts.isUnionTypeNode(node) ? [...node.types] : [];
+		const found = [node, ...inside].find(one => this.checker.getTypeFromTypeNode(one) === type);
+		return found === undefined ? { node: undefined, place: at.place } : this.written(found, at.place);
+	}
+
+	/* The type a property is declared with, as the place of its value. */
+	private declaredAt(property: ts.Symbol, at: At): At {
+		const ts = this.ts;
+		for (const declaration of property.declarations ?? []) {
+			if ((ts.isPropertySignature(declaration) || ts.isPropertyDeclaration(declaration)) && declaration.type !== undefined) return this.written(declaration.type, at.place);
+		}
+		return { node: undefined, place: at.place };
 	}
 
 	// Building --------------------------------------------------------------------------------------
@@ -203,7 +254,13 @@ export class Emitter {
 
 	// Emitting --------------------------------------------------------------------------------------
 
-	private emit(type: ts.Type, path: string, depth: number, seen: readonly ts.Type[]): ts.Expression {
+	private emit(type: ts.Type, path: string, depth: number, seen: readonly ts.Type[], at: At): ts.Expression {
+		const made = this.shape(type, path, depth, seen, at);
+		this.origins.set(made, { type, ...at });
+		return made;
+	}
+
+	private shape(type: ts.Type, path: string, depth: number, seen: readonly ts.Type[], at: At): ts.Expression {
 		const flags = this.ts.TypeFlags;
 		if (type.flags & flags.Any) throw new Unschemable(path, "is any, which has no schema; name the type");
 		if (type.flags & flags.Unknown) throw new Unschemable(path, "is unknown, which has no schema; name the type");
@@ -221,7 +278,7 @@ export class Emitter {
 			if (parts.some(part => part.fallback !== undefined)) {
 				throw new Unschemable(path, "has a default, so it is never absent; drop the ? or the | undefined");
 			}
-			return this.call("optional", [this.emit(inner, path, depth, seen)]);
+			return this.call("optional", [this.emit(inner, path, depth, seen, this.partOf(at, inner))]);
 		}
 
 		const parts = type.isUnion() ? type.types.map(member => this.split(member)) : [this.split(type)];
@@ -229,7 +286,7 @@ export class Emitter {
 		if (fallbacks.size > 1) throw new Unschemable(path, "has a default on some of its members only");
 		const [fallback] = fallbacks;
 		const bare = parts.map(part => ({ ...part, fallback: undefined }));
-		const schema = type.isUnion() ? this.union(bare, path, depth, seen) : this.single(bare[0]!, path, depth, seen);
+		const schema = type.isUnion() ? this.union(bare, path, depth, seen, at) : this.single(bare[0]!, path, depth, seen, at);
 		if (fallback === undefined) return schema;
 		return this.call("optional", [schema, this.required(fallback, path, "a default")]);
 	}
@@ -242,7 +299,7 @@ export class Emitter {
 		return this.call(member, [min, max]);
 	}
 
-	private single(part: Part, path: string, depth: number, seen: readonly ts.Type[]): ts.Expression {
+	private single(part: Part, path: string, depth: number, seen: readonly ts.Type[], at: At): ts.Expression {
 		const flags = this.ts.TypeFlags;
 		const { base, mark } = part;
 		if (mark !== undefined) {
@@ -267,13 +324,13 @@ export class Emitter {
 			if (VECTORS.has(name)) {
 				const component = args[0]!;
 				if (component.flags & flags.Never) return this.access(name);
-				const at = join(path, "component");
+				const inside = join(path, "component");
 				const parts = this.split(component);
 				const kind = parts.mark?.[0];
 				if (!(kind?.isStringLiteral() && (WIDTHS.has(kind.value) || kind.value === "quantized"))) {
-					throw new Unschemable(at, "is not a number with a width; write nw.f32, nw.i16<-2048, 2048> or nw.Quantized<-1, 1, 0.25>");
+					throw new Unschemable(inside, "is not a number with a width; write nw.f32, nw.i16<-2048, 2048> or nw.Quantized<-1, 1, 0.25>");
 				}
-				return this.call(name, [this.emit(component, at, depth, seen)]);
+				return this.call(name, [this.emit(component, inside, depth, seen, this.partOf(at, component))]);
 			}
 			if (name === "array" && only !== undefined && this.checker.isArrayType(only)) {
 				const element = this.argumentsOf(only)[0]!;
@@ -284,14 +341,14 @@ export class Emitter {
 				}
 				if (min === undefined && max !== undefined) throw new Unschemable(path, "has a maximum and no minimum; give both bounds");
 				const lengths = [min, max].filter((one): one is ts.Expression => one !== undefined);
-				return this.call("array", [this.emit(element, join(path, "[]"), depth + 1, seen), ...lengths]);
+				return this.call("array", [this.emit(element, join(path, "[]"), depth + 1, seen, this.partOf(at, element)), ...lengths]);
 			}
 			if (name === "enum" && only?.isStringLiteral()) return this.call("enum", [this.record([[only.value, this.f.createTrue()]])]);
-			if (name === "union" && only !== undefined) return this.union([part], path, depth, seen);
+			if (name === "union" && only !== undefined) return this.union([part], path, depth, seen, at);
 			throw new Unschemable(path, `is marked ${name === "" ? "with no kind" : `as ${name}`} on a type it does not fit`);
 		}
 
-		if (base.length !== 1) return this.struct(part.type, path, depth, seen);
+		if (base.length !== 1) return this.struct(part.type, path, depth, seen, at);
 		const type = base[0]!;
 		if (type.flags & (flags.StringLiteral | flags.NumberLiteral | flags.BooleanLiteral)) return this.call("literal", [this.required(type, path, "a value")]);
 		if (type.flags & flags.String) return this.access("string");
@@ -301,7 +358,7 @@ export class Emitter {
 		if (type.flags & flags.Number) {
 			throw new Unschemable(path, "is a number without a width; write nw.u8, nw.i16<-300, 300>, nw.f32 or nw.Quantized<0, 1, 0.25>");
 		}
-		if (type.flags & flags.Object) return this.object(type, part.type, path, depth, seen);
+		if (type.flags & flags.Object) return this.object(type, part.type, path, depth, seen, at);
 		throw new Unschemable(path, `is ${this.checker.typeToString(type)}, which has no schema`);
 	}
 
@@ -309,7 +366,7 @@ export class Emitter {
 		return type.isUnion() ? type.types.some(member => member.flags & this.ts.TypeFlags.Undefined) : (type.flags & this.ts.TypeFlags.Undefined) !== 0;
 	}
 
-	private object(type: ts.Type, whole: ts.Type, path: string, depth: number, seen: readonly ts.Type[]): ts.Expression {
+	private object(type: ts.Type, whole: ts.Type, path: string, depth: number, seen: readonly ts.Type[], at: At): ts.Expression {
 		const v = this.vocabulary;
 		if (type === v.color3) return this.access("color3");
 		if (type === v.vector2) return this.access("vector2");
@@ -331,22 +388,23 @@ export class Emitter {
 		if (symbol !== undefined && v.lists.has(symbol)) {
 			const element = this.argumentsOf(type)[0]!;
 			if (this.holdsUndefined(element)) throw new Unschemable(path, "holds optionals and has no exact length; write nw.List<T | undefined, 4>");
-			return this.call("array", [this.emit(element, join(path, "[]"), depth + 1, seen)]);
+			return this.call("array", [this.emit(element, join(path, "[]"), depth + 1, seen, this.partOf(at, element))]);
 		}
 		if (symbol !== undefined && v.maps.has(symbol)) {
 			const [key, value] = this.argumentsOf(type);
-			return this.call("map", [this.key(key!, join(path, "key"), depth, seen), this.emit(value!, join(path, "value"), depth + 1, seen)]);
+			return this.call("map", [this.key(key!, join(path, "key"), depth, seen, this.partOf(at, key!), false), this.emit(value!, join(path, "value"), depth + 1, seen, this.partOf(at, value!))]);
 		}
 		if (symbol !== undefined && v.sets.has(symbol)) {
-			return this.call("set", [this.key(this.argumentsOf(type)[0]!, join(path, "element"), depth, seen)]);
+			const element = this.argumentsOf(type)[0]!;
+			return this.call("set", [this.key(element, join(path, "element"), depth, seen, this.partOf(at, element), true)]);
 		}
 		if (this.checker.getPropertiesOfType(type).some(property => property.name.startsWith("_nominal_"))) {
 			throw new Unschemable(path, "is a Roblox type that netweave has no schema for");
 		}
-		return this.struct(whole, path, depth, seen);
+		return this.struct(whole, path, depth, seen, at);
 	}
 
-	private key(type: ts.Type, path: string, depth: number, seen: readonly ts.Type[]): ts.Expression {
+	private key(type: ts.Type, path: string, depth: number, seen: readonly ts.Type[], at: At, set: boolean): ts.Expression {
 		if (this.holdsUndefined(type)) throw new Unschemable(path, "may be absent, and a Luau table has no nil key");
 		const flags = this.ts.TypeFlags;
 		const fits = (type.isUnion() ? type.types : [type]).every(member =>
@@ -358,10 +416,25 @@ export class Emitter {
 				"is not a number, a string, a boolean, an enum or an instance. Anything else decodes to a fresh value nobody can look up; key by an id or a name.",
 			);
 		}
-		return this.emit(type, path, depth + 1, seen);
+		const made = this.emit(type, path, depth + 1, seen, at);
+		/*
+			One literal is no key: the runtime takes a number, a string, a boolean, an enum or an instance
+			(types/init.luau MAP_KEYS), and raises on `types.literal` where the map is made. What is asked
+			is what was emitted, so every type that becomes one literal is refused: `"drill"`, `5`, `true`,
+			an alias of one, an enum of TypeScript's with one member.
+		*/
+		if (this.ts.isCallExpression(made) && this.ts.isPropertyAccessExpression(made.expression) && made.expression.name.text === "literal") {
+			throw new Unschemable(
+				path,
+				set
+					? "is one value, so a set of it holds one entry at most; write a boolean field instead, or hold a union of names, a number or a string"
+					: "is one value, so a map keyed by it holds one entry at most; write an optional field instead, or key by nw.Enum of the name, a union of names, a number or a string",
+			);
+		}
+		return made;
 	}
 
-	private struct(type: ts.Type, path: string, depth: number, seen: readonly ts.Type[]): ts.Expression {
+	private struct(type: ts.Type, path: string, depth: number, seen: readonly ts.Type[], at: At): ts.Expression {
 		if (seen.includes(type)) throw new Unschemable(path, "is nested more than 8 deep, and a schema cannot be recursive");
 		if (this.checker.getIndexInfosOfType(type).length > 0) throw new Unschemable(path, "has an index signature; a record of any keys is a Map");
 		const properties = this.checker.getPropertiesOfType(type).filter(property => !this.isMarkKey(property));
@@ -370,17 +443,18 @@ export class Emitter {
 			const name = property.name;
 			if (String(property.escapedName).startsWith("__@") || /^\d/.test(name)) throw new Unschemable(path, "has a key that is not a name");
 			const field = this.checker.getTypeOfSymbol(property);
-			const at = join(path, name);
+			const inside = join(path, name);
+			const declared = this.declaredAt(property, at);
 			if (property.flags & this.ts.SymbolFlags.Optional && !this.holdsUndefined(field)) {
-				if (this.split(field).fallback !== undefined) throw new Unschemable(at, "has a default, so it is never absent; drop the ? or the | undefined");
-				return [name, this.call("optional", [this.emit(field, at, depth + 1, [...seen, type])])] as const;
+				if (this.split(field).fallback !== undefined) throw new Unschemable(inside, "has a default, so it is never absent; drop the ? or the | undefined");
+				return [name, this.call("optional", [this.emit(field, inside, depth + 1, [...seen, type], declared)])] as const;
 			}
-			return [name, this.emit(field, at, depth + 1, [...seen, type])] as const;
+			return [name, this.emit(field, inside, depth + 1, [...seen, type], declared)] as const;
 		});
 		return this.call("struct", [this.record(entries)]);
 	}
 
-	private union(parts: readonly Part[], path: string, depth: number, seen: readonly ts.Type[]): ts.Expression {
+	private union(parts: readonly Part[], path: string, depth: number, seen: readonly ts.Type[], at: At): ts.Expression {
 		const flags = this.ts.TypeFlags;
 		const bases = parts.map(part => (part.base.length === 1 ? part.base[0]! : undefined));
 		if (parts.length === 2 && bases.every(one => one !== undefined && one.flags & flags.BooleanLiteral)) return this.access("boolean");
@@ -388,7 +462,7 @@ export class Emitter {
 			const names = bases.map(one => (one as ts.StringLiteralType).value).sort();
 			return this.call("enum", [this.record(names.map(name => [name, this.f.createTrue()] as const))]);
 		}
-		const branches = new Map<string, ts.Type>();
+		const branches = new Map<string, { readonly type: ts.Type; readonly at: At }>();
 		for (const part of parts) {
 			const properties = this.checker.getPropertiesOfType(part.type).filter(property => !this.isMarkKey(property));
 			const tag = properties.find(property => property.name === "tag");
@@ -411,9 +485,16 @@ export class Emitter {
 			const name = this.checker.getTypeOfSymbol(tag);
 			if (!name.isStringLiteral()) throw new Unschemable(path, "has a tag that is not one string literal");
 			if (branches.has(name.value)) throw new Unschemable(path, `has the tag "${name.value}" twice`);
-			branches.set(name.value, this.checker.getTypeOfSymbol(value));
+			branches.set(name.value, { type: this.checker.getTypeOfSymbol(value), at: this.declaredAt(value, at) });
 		}
 		const sorted = [...branches.keys()].sort();
-		return this.call("union", [this.record(sorted.map(tag => [tag, this.emit(branches.get(tag)!, join(path, tag), depth + 1, seen)] as const))]);
+		return this.call("union", [
+			this.record(
+				sorted.map(tag => {
+					const branch = branches.get(tag)!;
+					return [tag, this.emit(branch.type, join(path, tag), depth + 1, seen, branch.at)] as const;
+				}),
+			),
+		]);
 	}
 }

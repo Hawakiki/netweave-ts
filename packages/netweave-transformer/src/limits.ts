@@ -22,7 +22,7 @@ import type * as ts from "typescript";
 import { nodeDiagnostic, type Related } from "./diagnostics";
 import { shortOf } from "./places";
 import type { Channel, Class, Configured, Declared, Model, Reader, Side } from "./program";
-import { array, layoutOf, map, MAX_LENGTH, optional, packetOf, text, Unsized, valuesOf, weightOf, type Layout, type Schema, type Weight } from "./sizes";
+import { array, layoutOf, map, MAX_LENGTH, optional, packetOf, refusedOf, text, Unsized, valuesOf, weightOf, type Costless, type Layout, type Schema, type Unkeyed, type Weight } from "./sizes";
 import type { Schemas } from "./static";
 
 /* Roblox's own ceiling on an unreliable payload, which `limits.unreliableBytes` can only lower: Outbound.luau. */
@@ -30,6 +30,16 @@ const UNRELIABLE_CEILING = 908;
 
 /* The classes that may be unreliable, and the side that sends each. */
 const SENDER: Partial<Record<Class, Side>> = { intent: "client", signal: "client", state: "server", event: "server" };
+
+/*
+	A schema of a channel that the runtime would refuse: the key of the declaration it is under, each
+	part it refuses to declare for what it counts, and each map in it that it refuses to make for its key.
+*/
+export interface Refused {
+	readonly key: string;
+	readonly parts: readonly Costless[];
+	readonly keys: readonly Unkeyed[];
+}
 
 /* A channel as the build measures it. */
 export interface Measured {
@@ -46,6 +56,8 @@ export interface Measured {
 	readonly layouts: { data?: Layout; returns?: Layout; subject?: Layout };
 	/* The schema `layouts.data` is of. */
 	readonly schema: Schema | undefined;
+	/* Its schemas that have no layout because a list or a map in them counts entries that cost nothing (costless.ts), or is keyed by what is not a key (keys.ts). */
+	readonly refused: readonly Refused[];
 	readonly channel: Channel;
 	readonly declared: Declared;
 }
@@ -74,9 +86,15 @@ export function measure(reader: Reader, model: Model, schemas: Schemas): Measure
 			throw error;
 		}
 	};
-	const layout = (expression: ts.Expression | undefined): Layout | undefined => {
-		const schema = expression === undefined ? undefined : schemas.of(expression);
-		return schema === undefined ? undefined : sized(schema);
+	/* The parts of a schema the runtime refuses for what they count or for their key, or none when it has no size for another reason. */
+	const refusals = (schema: Schema): { parts: Costless[]; keys: Unkeyed[] } => {
+		try {
+			const { costless, unkeyed } = refusedOf(schema);
+			return { parts: costless, keys: unkeyed };
+		} catch (error) {
+			if (error instanceof Unsized) return { parts: [], keys: [] };
+			throw error;
+		}
 	};
 	const flag = (expression: ts.Expression | undefined): boolean | undefined => {
 		if (expression === undefined) return false;
@@ -93,12 +111,21 @@ export function measure(reader: Reader, model: Model, schemas: Schemas): Measure
 			const name = `${declared.name}.${channel.key}`;
 			const spec = channel.spec;
 			const layouts: Measured["layouts"] = {};
+			const refused: Refused[] = [];
+			/* The schema a key of the declaration gives, where the class has that key and the build can read it. */
+			const read = (key: string, has = true): Schema | undefined => {
+				const expression = has ? spec?.get(key) : undefined;
+				const schema = expression === undefined ? undefined : schemas.of(expression);
+				const { parts, keys } = schema === undefined ? { parts: [], keys: [] } : refusals(schema);
+				if (parts.length > 0 || keys.length > 0) refused.push({ key, parts, keys });
+				return schema;
+			};
+			const layout = (schema: Schema | undefined): Layout | undefined => (schema === undefined ? undefined : sized(schema));
 			/* A query's request is its `args`, and the runtime calls that layout `data` like any other. */
-			const carried = spec?.get(channel.klass === "query" ? "args" : "data");
-			const schema = carried === undefined ? undefined : schemas.of(carried);
-			const data = schema === undefined ? undefined : sized(schema);
-			const returns = spec === undefined || channel.klass !== "query" ? undefined : layout(spec.get("returns"));
-			const subject = spec === undefined || channel.klass !== "replicate" ? undefined : layout(spec.get("subject"));
+			const schema = read(channel.klass === "query" ? "args" : "data");
+			const data = layout(schema);
+			const returns = layout(read("returns", channel.klass === "query"));
+			const subject = layout(read("subject", channel.klass === "replicate"));
 			if (data !== undefined) layouts.data = data;
 			if (returns !== undefined) layouts.returns = returns;
 			if (subject !== undefined) layouts.subject = subject;
@@ -110,6 +137,7 @@ export function measure(reader: Reader, model: Model, schemas: Schemas): Measure
 				unreliable: spec === undefined ? undefined : flag(spec.get("unreliable")),
 				layouts,
 				schema: data === undefined ? undefined : schema,
+				refused,
 				channel,
 				declared,
 			});
@@ -178,7 +206,7 @@ const TYPED: Readonly<Record<string, string>> = {
 };
 
 /* What a schema is, in the notation it was written in: `nw.u16` in a type, `t.u16` by hand. */
-function nameOf(schema: Schema): string {
+export function nameOf(schema: Schema): string {
 	const written = schema.written;
 	if (written === undefined) return schema.kind;
 	if (!written.typed) return `t.${written.name}`;
@@ -186,7 +214,7 @@ function nameOf(schema: Schema): string {
 }
 
 /* A string, a buffer or an array with a length range, in the notation it was written in. */
-function ranged(schema: Ranged, min: number, max: number): string {
+export function ranged(schema: Ranged, min: number, max: number): string {
 	const typed = schema.written?.typed === true;
 	if (schema.kind === "array") {
 		const lengths = min === max ? `${max}` : `${min}, ${max}`;
@@ -211,10 +239,10 @@ function describe(schema: Schema): string {
 	return schema.kind === "text" || schema.kind === "array" ? ranged(schema, schema.min, schema.max) : nameOf(schema);
 }
 
-const join = (base: string, name: string): string => (base === "" ? name : `${base}.${name}`);
+export const join = (base: string, name: string): string => (base === "" ? name : `${base}.${name}`);
 
 /* How a part is named: by its fields from the payload down, `inventory.items[]` for an array and `tags{}` for a map, and `data` for the payload itself. */
-function pathOf(schema: Schema, base: string): string {
+export function pathOf(schema: Schema, base: string): string {
 	const named = base === "" ? "data" : base;
 	return schema.kind === "array" ? `${named}[]` : schema.kind === "map" ? `${named}{}` : named;
 }
@@ -241,7 +269,7 @@ function rowsOf(schema: Schema): Row[] {
 /* How many of them a breakdown shows before it sums the rest. */
 const SHOWN = 5;
 
-const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+export const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
 /*
 	The lines under the error: the named parts with what each takes, largest first, then the flags of

@@ -61,6 +61,8 @@ export type Section =
 	| "namespace-place"
 	| "configure-place"
 	| "unreliable-size"
+	| "costless-element"
+	| "map-key"
 	| "unused-channel"
 	| "experimental-decorators"
 	| "decorator-place"

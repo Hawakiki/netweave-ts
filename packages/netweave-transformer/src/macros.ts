@@ -10,7 +10,7 @@
 */
 import type * as ts from "typescript";
 import { NAME, nodeDiagnostic, type Ts } from "./diagnostics";
-import { Emitter, Unschemable, vocabularyOf, type Vocabulary } from "./schema";
+import { Emitter, Unschemable, vocabularyOf, type Origin, type Vocabulary } from "./schema";
 import type { Built } from "./static";
 
 export const MACROS_MODULE = "@rbxts/netweave/macros";
@@ -182,7 +182,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 					continue;
 				}
 				compiled.set(call.node, done.typed);
-				built.set(call.node, { expression: done.expression, binding: binding.name });
+				built.set(call.node, { expression: done.expression, binding: binding.name, origins: done.origins });
 			}
 		}
 
@@ -243,16 +243,17 @@ function compileCall(
 	vocabulary: Vocabulary,
 	binding: string,
 	call: Call,
-): { expression: ts.Expression; typed: ts.Expression } | Refused {
+): { expression: ts.Expression; typed: ts.Expression; origins: ReadonlyMap<ts.Node, Origin> } | Refused {
 	const written = call.node.typeArguments;
 	if (written === undefined || written.length === 0) {
 		return { text: `${call.macro} needs its type argument written: ${call.macro}<T>(). One TypeScript infers is not checked where it is written`, ofType: false };
 	}
 	if (written.length > 1) return { text: `${call.macro} takes one type argument, T; the second is T again and is filled in for you`, ofType: false };
 	const node = written[0]!;
+	const emitter = new Emitter(ts, checker, vocabulary, binding);
 	let expression: ts.Expression;
 	try {
-		expression = new Emitter(ts, checker, vocabulary, binding).schemaOf(checker.getTypeFromTypeNode(node));
+		expression = emitter.schemaOf(checker.getTypeFromTypeNode(node), node);
 	} catch (error) {
 		if (error instanceof Unschemable) return { text: error.message, ofType: true };
 		throw error;
@@ -264,5 +265,5 @@ function compileCall(
 	*/
 	const f = ts.factory;
 	const type = f.createImportTypeNode(f.createLiteralTypeNode(f.createStringLiteral(RUNTIME_MODULE)), undefined, f.createIdentifier("Type"), [node]);
-	return { expression, typed: f.createAsExpression(f.createAsExpression(expression, f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)), type) };
+	return { expression, typed: f.createAsExpression(f.createAsExpression(expression, f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)), type), origins: emitter.origins };
 }

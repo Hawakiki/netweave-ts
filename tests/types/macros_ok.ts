@@ -172,6 +172,23 @@ export interface Collections {
 	byPart: Map<Part, nw.u8>;
 }
 export const Collections = schema<Collections>();
+
+// A key of one value is refused (macros_reject.ts M39), and these, each next to it, are keys.
+enum Mode {
+	Primary = "primary",
+	Secondary = "secondary",
+}
+export interface Keys {
+	oneName: Map<nw.Enum<"drill">, nw.u8>;
+	twoNames: Set<"drill" | "saw">;
+	twoMembers: Map<Mode, nw.u8>;
+	either: Set<boolean>;
+	anyText: Map<string, nw.u8>;
+	ranged: Set<nw.u8<5, 5>>;
+}
+export const Keys = schema<Keys>();
+// A template literal type is many values. The types say nothing of it, here or elsewhere; the build refuses it in its own words.
+export const Shaped = schema<Map<`id-${string}`, nw.u8>>();
 const collections: Collections = {
 	loose: [],
 	readonlyLoose: [1],

@@ -17,6 +17,8 @@
 	  - A namespace is declared where both sides cannot load it in time, or twice (X1 to X3).
 	  - A configuration cannot be made to run before the declarations (N1).
 	  - An unreliable channel can be larger than an unreliable packet may be (N2, limits.ts).
+	  - A channel has a list or a map whose entries cost nothing, which netweave raises on when the module loads (costless.ts).
+	  - A channel has a map or a set keyed by what is not a key, which netweave raises on where the map is made (keys.ts).
 	  - A method under `@listen` or `@handle` cannot be attached where the decorator says (H0 to H4, handlers.ts).
 
 	And it warns, without stopping, of a channel the program does not use from both ends (N3, unused.ts).
@@ -33,8 +35,10 @@
 import type * as ts from "typescript";
 import { register, track } from "./declarations";
 import { describe, isError, NAME, once, textDiagnostic, type Severity, type Ts } from "./diagnostics";
+import { checkCostless } from "./costless";
 import { bind, checkBindings, compileHandlers, type Bound, type HandlerPlan } from "./handlers";
 import { hintsOf } from "./hints";
+import { checkKeys } from "./keys";
 import { checkLimits, measure, type Measured } from "./limits";
 import { compileMacros, type FilePlan } from "./macros";
 import { pathOf, placesOf, projectOf } from "./places";
@@ -422,9 +426,10 @@ function wholeOf(
 	if (typeof places === "string") return { diagnostics: [textDiagnostic(`${NAME}: ${places}`, "rojo-project")], imports: new Map(), compiled: undefined };
 
 	const registered = register(program, model, places);
-	const measured = measure(reader, model, new Schemas(reader, built));
+	const schemas = new Schemas(reader, built);
+	const measured = measure(reader, model, schemas);
 	const tracking = track(projectOf(program), model, registered.imports);
-	const diagnostics = [...registered.diagnostics, ...checkLimits(program, reader, measured, registered.configuring), ...tracking.diagnostics];
+	const diagnostics = [...registered.diagnostics, ...checkCostless(measured, schemas), ...checkKeys(measured, schemas), ...checkLimits(program, reader, measured, registered.configuring), ...tracking.diagnostics];
 	const unused = settings.unused.value;
 	const setting = once(unusedLine(settings.unused));
 	diagnostics.push(...checkBindings(program, reader, model, bound, unused, setting));

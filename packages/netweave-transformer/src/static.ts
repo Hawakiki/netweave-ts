@@ -9,22 +9,46 @@
 
 	Each schema keeps how it was written (sizes.ts `Written`), and a struct or a union the names of what
 	it holds: a diagnostic about a channel's size names the parts of a payload with them (PLAN-M4 D-3).
+	And this keeps where each was written and in what words (`Source`), for a diagnostic that points at
+	one part of a schema and says what it is.
 */
 import type * as ts from "typescript";
 import type { Reader } from "./program";
+import type { Origin } from "./schema";
 import * as sizes from "./sizes";
 import type { Schema } from "./sizes";
 
-/* What a compiled macro call stands for: its expression, and the name `types` has in it. */
+/* What a compiled macro call stands for: its expression, the name `types` has in it, and where each part of its type was written. */
 export interface Built {
 	readonly expression: ts.Expression;
 	readonly binding: string;
+	readonly origins: ReadonlyMap<ts.Node, Origin>;
+}
+
+/* Where a schema was written, and in what words. */
+export interface Source {
+	/* What to point at: the `types.*` expression, or the type that says it in schema<T>(). */
+	readonly node: ts.Node;
+	/* As its author wrote it: `t.literal("drill")`, `MachineKind`. */
+	readonly said: string;
+	/* What that is, where the author wrote a name for it: `"drill"`. */
+	readonly is: string | undefined;
+}
+
+/* The most of a type or an expression a message quotes. */
+const QUOTED = 60;
+
+/* Source text on one line, and cut where it runs long. */
+function quoted(text: string): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= QUOTED ? line : `${line.slice(0, QUOTED - 3)}...`;
 }
 
 const VECTORS: Readonly<Record<string, number>> = { vector2: 2, vector3: 3, unitVector3: 3 };
 
 export class Schemas {
 	private readonly known = new Map<ts.Node, Schema | undefined>();
+	private readonly sources = new WeakMap<Schema, Source>();
 
 	constructor(
 		private readonly reader: Reader,
@@ -46,14 +70,41 @@ export class Schemas {
 		return schema;
 	}
 
-	/* `binding` is the name of `types` in an expression the transformer made, and undefined in the program's own. */
-	private read(expression: ts.Expression, binding: string | undefined, depth: number): Schema {
+	/* Where `schema`, or a schema inside one this gave, was written. Undefined for what nobody wrote, as the `true` a set holds. */
+	sourceOf(schema: Schema): Source | undefined {
+		return this.sources.get(schema);
+	}
+
+	/* An expression of the program's own: where it is, as it was passed, and what a name that was passed stands for. */
+	private written(passed: ts.Expression, node: ts.Expression): Source {
+		const said = quoted(this.reader.bare(passed).getText());
+		const is = quoted(node.getText());
+		return { node, said, is: is === said ? undefined : is };
+	}
+
+	/* A part of a macro's type: where the type says it, in the words of the type, and what a name there stands for. */
+	private typed(origin: Origin): Source {
+		const ts = this.reader.ts;
+		const { type, node, place } = origin;
+		/* The value of a literal, a member of an enum included, and otherwise the type as TypeScript prints it where it is used. */
+		const is = quoted(type.isStringLiteral() ? JSON.stringify(type.value) : type.isNumberLiteral() ? String(type.value) : this.reader.checker.typeToString(type, place));
+		if (node === undefined) return { node: place, said: is, is: undefined };
+		const said = quoted(node.getText());
+		/* A name alone stands for something, as `MachineKind` for "drill". Anything longer says what it is. */
+		const name = ts.isTypeReferenceNode(node) && node.typeArguments === undefined;
+		return { node: place, said, is: name && is !== said ? is : undefined };
+	}
+
+	/* `macro` is the compiled call an expression the transformer made is part of, and undefined in the program's own. */
+	private read(expression: ts.Expression, macro: Built | undefined, depth: number): Schema {
 		const ts = this.reader.ts;
 		if (depth > 64) throw new sizes.Unsized();
+		/* The name of `types` in an expression the transformer made. */
+		const binding = macro?.binding;
 		const node = binding === undefined ? this.reader.resolve(expression) : expression;
 
-		const macro = binding === undefined ? this.built.get(node) : undefined;
-		if (macro !== undefined) return this.read(macro.expression, macro.binding, depth + 1);
+		const compiled = macro === undefined ? this.built.get(node) : undefined;
+		if (compiled !== undefined) return this.read(compiled.expression, compiled, depth + 1);
 
 		const nameOf = (callee: ts.Expression): string | undefined => {
 			if (binding === undefined) return this.reader.type(callee);
@@ -62,7 +113,7 @@ export class Schemas {
 		};
 		const inner = (argument: ts.Expression | undefined): Schema => {
 			if (argument === undefined) throw new sizes.Unsized();
-			return this.read(argument, binding, depth + 1);
+			return this.read(argument, macro, depth + 1);
 		};
 		const number = (argument: ts.Expression | undefined): number => {
 			const value = argument === undefined ? undefined : binding === undefined ? this.reader.number(argument) : literal(ts, argument);
@@ -140,7 +191,11 @@ export class Schemas {
 					throw new sizes.Unsized();
 			}
 		};
-		return { ...shape(), written: { name, typed: binding !== undefined } };
+		const schema: Schema = { ...shape(), written: { name, typed: binding !== undefined } };
+		const origin = macro?.origins.get(expression);
+		if (macro === undefined) this.sources.set(schema, this.written(expression, node));
+		else if (origin !== undefined) this.sources.set(schema, this.typed(origin));
+		return schema;
 	}
 }
 

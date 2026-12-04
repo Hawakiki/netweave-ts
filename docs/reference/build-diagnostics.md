@@ -322,6 +322,8 @@ has a default, so it is never absent; drop the ? or the | undefined
 has a default on some of its members only
 may be absent, and a Luau table has no nil key
 is not a number, a string, a boolean, an enum or an instance. Anything else decodes to a fresh value nobody can look up; key by an id or a name.
+is one value, so a map keyed by it holds one entry at most; write an optional field instead, or key by nw.Enum of the name, a union of names, a number or a string
+is one value, so a set of it holds one entry at most; write a boolean field instead, or hold a union of names, a number or a string
 has an index signature; a record of any keys is a Map
 has no fields, and a struct needs one
 has a key that is not a name
@@ -334,6 +336,30 @@ has the tag "‹tag›" twice
 ```
 
 Each says what to write instead. [The type vocabulary](types.md) has the notations.
+
+The two that say `is one value` are about the key of a `Map` and the element of a `Set`, named
+`byKind.key` and `kinds.element`. One literal is no key: `"drill"`, `5`, `true`, a type alias for
+one of those, or an enum of TypeScript's with one member. netweave raises where a map or a set is
+made with such a key, so the module that holds the schema does not load. With
+`type MachineKind = "drill"`, write `Map<nw.Enum<MachineKind>, nw.u8>` in place of
+`Map<MachineKind, nw.u8>`. It stays right when `MachineKind` becomes a union of names. A set of one
+name says only whether the name is there, which a `boolean` field says in one bit. The same key
+written with `t.*` is [a map or a set keyed by what is not a key](#map-key).
+
+These two are type errors as well, so the type error is what the build prints. This is the build of
+a game with `type MachineKind = "drill"` that declares a channel in the namespace `factory` with
+`data: schema<{ kinds: ReadonlySet<MachineKind>; byKind: ReadonlyMap<MachineKind, nw.u8> }>()`:
+
+<!-- docs:build tests/docs/build/one-key -->
+```text
+src/shared/net.ts:7:37 - error TS2344: Type '{ kinds: ReadonlySet<"drill">; byKind: ReadonlyMap<"drill", u8<never, never>>; }' does not satisfy the constraint 'Forbidden<"schema<T>: kinds.element is one value, so a set of it holds one entry at most; write a boolean field instead, or hold a union of names, a number or a string"> | Forbidden<...>'.
+
+7  machines: nw.intent({ data: schema<{ kinds: ReadonlySet<MachineKind>; byKind: ReadonlyMap<MachineKind, nw.u8> }>(), rate: 5 }),
+                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+
+The type has two such places, and TypeScript prints the first in full and the second as
+`Forbidden<...>`. With the set changed, the next build names `byKind.key`.
 
 <a id="namespace-place"></a>
 ## Where a namespace is declared
@@ -524,6 +550,150 @@ each value of
 The build reports this only for a channel whose schema and `unreliable` it can read where they are
 declared. Whatever the build could read, netweave checks every unreliable packet when it is sent,
 and does not send one over the limit.
+
+<a id="costless-element"></a>
+## A list or a map whose entries cost nothing
+
+<!-- docs:messages -->
+```text
+‹channel›: ‹path› is ‹what it holds› on the wire, so ‹bytes› from a peer could claim ‹count› entries. netweave raises on this declaration when its module loads
+```
+
+Error, on a channel of any kind. A list is sent as a count and then its elements. Here an element
+takes no bytes, no flags and no instances, so the count is all the list sends. Two bytes from a
+peer could then claim 65535 entries, and a packet from an honest peer looks the same. netweave
+raises an error where such a channel is declared, so the module that declares it does not load. The
+build says it first.
+
+What costs nothing:
+
+- one literal: `"drill"`, `5`, `true`, a type alias for one of those, or an enum of TypeScript's
+  with one member
+- `nw.Enum` of one name
+- `nw.Str<0, 0>` and `nw.Buf<0, 0>`
+- a struct, a union of one branch or a list of exact length that holds only those
+
+A key that is one literal is refused before any of this, as [no key](#map-key).
+
+A map is refused when its key and its value together cost nothing, and a set when its element
+does. What the message says the list or the map holds is one of:
+
+<!-- docs:parts -->
+```text
+a list of ‹element›, which costs nothing
+a set of ‹element›, which costs nothing
+a map of ‹key› to ‹value›, which together cost nothing
+```
+
+The element is named as it was written. A name alone is followed by what it stands for, in
+brackets. This is
+the build of a game with `type MachineKind = "drill"` that declares
+`machines: nw.intent({ data: schema<{ kinds: MachineKind[] }>(), rate: 5 })` in the namespace
+`factory`:
+
+<!-- docs:build tests/docs/build/costless -->
+```text
+src/shared/net.ts:7:46 - error TS netweave: factory.machines: kinds is a list of MachineKind ("drill"), which costs nothing on the wire, so 2 bytes from a peer could claim 65535 entries. netweave raises on this declaration when its module loads
+  send the count itself, as nw.u16, or give the element something that tells one entry from another; a list of exact length, nw.List<T, 4>, is allowed
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#costless-element
+
+7  machines: nw.intent({ data: schema<{ kinds: MachineKind[] }>(), rate: 5 }),
+                                               ~~~~~~~~~~~~~
+```
+
+The path is written as in the breakdown of [an unreliable channel that can be too
+large](#unreliable-size): `inventory.rows[].kinds`, and `data` for the payload itself. In a schema
+other than the channel's `data` it starts with the key: `args.kinds`, `returns`, `subject`. The
+mark is under the type or the `t.*` call that says the list. A list written once and reached by two
+paths, or by two channels, gets one error for each at that one place.
+
+The line under the message is one of:
+
+<!-- docs:parts -->
+```text
+send the count itself, as ‹an integer›, or give the element something that tells one entry from another; a list of exact length, ‹a list of four›, is allowed
+such a ‹map or set› has one entry at most; give the ‹key or element› something that tells one entry from another
+```
+
+- Send the count. A list of one kind of thing says only how many there are, and `nw.u16` says that
+  in two bytes that are checked as a number.
+- Give the element a second value. `("drill" | "saw")[]` takes a bit for each element, and so does
+  `{ kind?: "drill" }[]`.
+- Give the list an exact length, `nw.List<MachineKind, 4>` or `t.array(x, 4)`. It sends no count,
+  so there is nothing for a peer to claim. A range such as `nw.List<MachineKind, 0, 8>` sends a
+  count and is refused.
+
+The build reports this for a channel in the table of an `nw.namespace` whose name is written as a
+string, and for a schema it can read there: `schema<T>()`, the `t.*` calls, and a `const` of
+either, in the same module or imported by name. It reads the `data` of a channel, the `args` and
+`returns` of a query, and the `subject` of a replicated channel. A schema it cannot read, one a
+function returns or one reached as `all.kinds` through `import * as all`, is left to netweave,
+which raises its own error when the module loads.
+
+<a id="map-key"></a>
+## A map or a set keyed by what is not a key
+
+<!-- docs:messages -->
+```text
+‹channel›: ‹path› is ‹a map or a set and its key›, ‹why›. netweave raises on this ‹t.map or t.set› when its module loads
+```
+
+Error, on a channel of any kind, for a map or a set written with `t.map` or `t.set`. A key of a map
+and an element of a set is a number, a string, a boolean, an enum or an instance. netweave raises an
+error where a map or a set is made with anything else, so the module that makes it does not load.
+The build says it first.
+
+The types of `t.map` and `t.set` refuse most such keys where they are written. They let a literal
+through, because the payload of `t.literal("drill")` is a string like a key's. The parts of the
+message:
+
+<!-- docs:parts -->
+```text
+a map keyed by
+a set of
+which is one value, so the map holds one entry at most
+which is one value, so the set holds one entry at most
+which is not a number, a string, a boolean, an enum or an instance, so nobody can look an entry up by it
+```
+
+The key is named as it was written, and a name alone is followed by what it stands for, in
+brackets. The path is written as for [a list or a map whose entries cost
+nothing](#costless-element), and the mark is under the `t.map` or `t.set` call. This is the build
+of a game that declares
+`counts: nw.intent({ data: t.struct({ byKind: t.map(t.literal("drill"), t.u8) }), rate: 5 })` in the
+namespace `factory`:
+
+<!-- docs:build tests/docs/build/map-key -->
+```text
+src/shared/net.ts:4:47 - error TS netweave: factory.counts: byKind is a map keyed by t.literal("drill"), which is one value, so the map holds one entry at most. netweave raises on this t.map when its module loads
+  write an optional field instead, or key by t.enum of the names, a number or a string
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#map-key
+
+4  counts: nw.intent({ data: t.struct({ byKind: t.map(t.literal("drill"), t.u8) }), rate: 5 }),
+                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+
+The line under the message is one of:
+
+<!-- docs:parts -->
+```text
+write an optional field instead, or key by t.enum of the names, a number or a string
+write a boolean field instead, or hold t.enum of the names, a number or a string
+key by an id or a name, and put the rest in the value
+```
+
+- The first is for a map keyed by a literal. A map with one possible key says only whether the
+  entry is there and what its value is, which `t.optional(t.u8)` as a field says. To keep the map,
+  key it by `t.enum({ drill: true })`, which takes more names later.
+- The second is for a set of a literal. `t.boolean` says whether the one name is there. A set of
+  `t.enum` needs two names or more: a set of one name is [a set whose entries cost
+  nothing](#costless-element).
+- The third is for every other key, one that the types refuse unless it is passed as another type.
+
+`schema<T>()` refuses the same keys where the type is written, as [a type with no
+schema](#no-schema), and that is also a type error. The build reports this one for the schemas it
+reads for [a list or a map whose entries cost nothing](#costless-element), and leaves the rest to
+netweave in the same way.
 
 <a id="unused-channel"></a>
 ## A channel the program does not use from both ends

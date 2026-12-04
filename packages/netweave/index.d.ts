@@ -469,10 +469,40 @@ type FitList<T, E, D extends number> = "length" extends keyof T
 						: Unfit<"", "holds optionals and has no exact length; write nw.List<T | undefined, 4>">
 					: Prefix<"[]", Fit<E, Deeper[D]>>);
 
+/*
+	One literal with no mark on it, which `schema<T>()` writes as `types.literal`: `"drill"`, `5`, `true`,
+	an alias of one, an enum of TypeScript's with one member. `boolean` is two. `string`, `number` and a
+	template literal type are no literal: a record keyed by one has an index signature, which `{}` fits.
+	Stricter than the original's types, which cannot tell a literal from an enum of one name; its runtime
+	refuses a literal as a key all the same (types/init.luau MAP_KEYS).
+*/
+type IsOneLiteral<K> = [K] extends [never]
+	? false
+	: [K] extends [Primitive]
+		? typeof schemaOf extends keyof K
+			? false
+			: typeof fallbackOf extends keyof K
+				? false
+				: IsUnion<K> extends true
+					? false
+					: [K] extends [boolean]
+						? true
+						: {} extends Record<K & (string | number), 1>
+							? false
+							: true
+		: false;
+
 type FitKey<K, Where extends string, D extends number> = undefined extends K
 	? Unfit<Where, "may be absent, and a Luau table has no nil key">
 	: [K] extends [Primitive | Instance]
-		? Prefix<Where, Fit<K, Deeper[D]>>
+		? IsOneLiteral<K> extends true
+			? Unfit<
+					Where,
+					Where extends "element"
+						? "is one value, so a set of it holds one entry at most; write a boolean field instead, or hold a union of names, a number or a string"
+						: "is one value, so a map keyed by it holds one entry at most; write an optional field instead, or key by nw.Enum of the name, a union of names, a number or a string"
+				>
+			: Prefix<Where, Fit<K, Deeper[D]>>
 		: Unfit<
 				Where,
 				"is not a number, a string, a boolean, an enum or an instance. Anything else decodes to a fresh value nobody can look up; key by an id or a name."

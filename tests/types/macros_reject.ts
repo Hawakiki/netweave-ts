@@ -1,4 +1,4 @@
-// netweave:expect 39
+// netweave:expect 45
 /*
 	The types `schema<T>()` refuses where it is written, each with what is wrong and where (PLAN-M1 D-6).
 	tests/types/macros_ok.ts is the positive half. What a type cannot refuse is the transformer's, and
@@ -133,3 +133,25 @@ export function generic<T>() {
 
 // M38. Nor does a struct of an untyped value.
 schema<{ a: unknown }>(); // netweave:reject a is unknown
+
+// M39. One literal is no key: the runtime takes no literal as one, and a map keyed by one value holds one entry.
+type MachineKind = "drill";
+schema<{ byKind: ReadonlyMap<MachineKind, nw.u8> }>(); // netweave:reject schema<T>: byKind.key is one value, so a map keyed by it holds one entry at most; write an optional field instead, or key by nw.Enum of the name, a union of names, a number or a string
+
+// M40. Nor is it an element of a set, in the words of a set.
+schema<{ kinds: ReadonlySet<MachineKind> }>(); // netweave:reject schema<T>: kinds.element is one value, so a set of it holds one entry at most; write a boolean field instead, or hold a union of names, a number or a string
+
+// M41. A number is one value too.
+schema<Map<5, nw.u8>>(); // netweave:reject key is one value
+
+// M42. And true.
+schema<Set<true>>(); // netweave:reject element is one value
+
+// M43. And an enum of TypeScript's with one member.
+enum Tool {
+	Drill = "drill",
+}
+schema<Map<Tool, nw.u8>>(); // netweave:reject key is one value
+
+// M44. Wherever the map is.
+schema<{ rows: { held: Set<"a"> }[] }>(); // netweave:reject rows[].held.element is one value

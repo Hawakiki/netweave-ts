@@ -97,6 +97,11 @@ try {
 	Add-Step "transformer-limits" @("node", "tools/check-transformer.mjs", "limits") @("transformer-build", "pack")
 	# The bound a size error names, against the runtime: a game declared in Luau sends at it and is refused one past it.
 	Add-Step "transformer-limits-play" @("node", "tools/check-transformer.mjs", "limits-play") @("transformer-build", "pack")
+	# A list or a map whose entries cost nothing on the wire, and a map or a set keyed by what is not a key, which the
+	# runtime raises on when the module loads: the build's error for each, and then the same schemas given to the
+	# runtime under lune, to hold the build's rules and the runtime's together.
+	Add-Step "transformer-costless" @("node", "tools/check-transformer.mjs", "costless") @("transformer-build", "pack")
+	Add-Step "transformer-costless-play" @("node", "tools/check-transformer.mjs", "costless-play") @("transformer-build", "pack")
 	Add-Step "transformer-unused" @("node", "tools/check-transformer.mjs", "unused") @("transformer-build", "pack")
 	Add-Step "transformer-partial" @("node", "tools/check-transformer.mjs", "partial") @("transformer-build", "pack")
 	Add-Step "transformer-watch" @("node", "tools/check-transformer.mjs", "watch") @("transformer-build", "pack")

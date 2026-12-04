@@ -30,6 +30,14 @@
 	                                                     under each what takes the bytes and the bound that fits
 	    node tools/check-transformer.mjs limits-play     that bound against the runtime: tests/transformer/edge,
 	                                                     in Luau, sends at it and is refused one past it
+	    node tools/check-transformer.mjs costless        a list or a map that counts entries which cost nothing,
+	                                                     and a map or a set keyed by what is not a key, both of
+	                                                     which the runtime raises on: an error each, where it is
+	                                                     written, and none for the ones that look alike
+	    node tools/check-transformer.mjs costless-play   those rules against the runtime: a game makes a channel
+	                                                     of each schema, map and set of the fixture, and the
+	                                                     runtime raises on the ones the build refused, for the
+	                                                     same reason, and on no other
 	    node tools/check-transformer.mjs unused          (N3) channels not used from both ends: a warning each,
 	                                                     the build goes on, and none for what cannot be followed
 	    node tools/check-transformer.mjs partial         (P) a script a later build does not compile again, though
@@ -1170,6 +1178,273 @@ function playLimits() {
 	}
 	if (problems.length > 0) fail(problems.join("\n"));
 	return `the build names t.string(0, ${length}) for edge.line; declared so in Luau, each client sent its longest value as ${packet} bytes, of a limit of ${limit}; declared t.string(0, ${length + 1}), each was refused: "${reason}"`;
+}
+
+/* The error of a list or a map whose entries cost nothing: the channel, the way to the part, and what a peer could claim. */
+const COSTLESS = /^(\S+): (\S+) is (a list of .+, which costs|a set of .+, which costs|a map of .+ to .+, which together cost) nothing on the wire, so (\d+) bytes? from a peer could claim (\d+) entries\. netweave raises on this declaration when its module loads$/;
+
+/* What the errors of the `costless` fixture have to show between them, so that a case the fixture loses is missed here. */
+const SHOWN_COSTLESS = [
+	{ name: "the report: a list of one kind, written as a type", message: /^factory\.machines: kinds is a list of MachineKind \("drill"\), / },
+	{ name: "a list written with types.*", message: / is a list of t\.literal\("drill"\), / },
+	{ name: "a name written with types.*, and what it stands for", message: / is a list of Kind \(t\.literal\("drill"\)\), / },
+	{ name: "an enum of TypeScript's with one member", message: / is a list of Tool \("drill"\), / },
+	{ name: "a list written where its element is a type parameter", message: /^costless\.reached: held is a list of nw\.Enum<"only">, / },
+	{ name: "a map", message: / is a map of .+ to .+, which together cost nothing / },
+	{ name: "a set", message: / is a set of .+, which costs nothing / },
+	{ name: "a length range that is not exact", message: /, so 1 byte from a peer could claim 8 entries\./ },
+	{ name: "the payload itself", message: /^\S+: data is a list of / },
+	{ name: "a way through a struct, a list and an optional", message: /^\S+: inventory\.rows\[\]\.kinds is a list of / },
+	{ name: "what a query asks", message: /^\S+: args\.kinds is a list of / },
+	{ name: "what a query answers", message: /^\S+: returns is a list of / },
+	{ name: "what a replicated channel names its values with", message: /^\S+: subject is a list of / },
+	{ name: "the count itself, written as a type", under: /^send the count itself, as nw\.u16, .+ a list of exact length, nw\.List<T, 4>, is allowed$/ },
+	{ name: "the count itself, written with types.*", under: /^send the count itself, as t\.u16, .+ a list of exact length, t\.array\(x, 4\), is allowed$/ },
+	{ name: "a map of one entry", under: /^such a map has one entry at most; give the key something that tells one entry from another$/ },
+	{ name: "a set of one entry", under: /^such a set has one entry at most; give the element something that tells one entry from another$/ },
+];
+
+/* The error of a map or a set written with `types.*` whose key is not a key: the channel, the way to the map, the key and why. */
+const KEYED = /^(\S+): (\S+) is (a map keyed by|a set of) (.+), which is (one value, so the (map|set) holds one entry at most|not a number, a string, a boolean, an enum or an instance, so nobody can look an entry up by it)\. netweave raises on this t\.(map|set) when its module loads$/;
+/* What `schema<T>()` says of a key that is one literal, as the build's error and inside the type's. */
+const ONE_VALUE = /schema<T>: (\S+) is one value, so a (map keyed by it|set of it) holds one entry at most; write (an optional|a boolean) field instead, or (key by nw\.Enum of the name, a union of names|hold a union of names), a number or a string/;
+
+/* The same for a key that is no key, between the errors of the fixture. */
+const SHOWN_KEYED = [
+	{ name: "a map keyed by a literal, written with types.*", message: /^keyed\.literalKey: data is a map keyed by t\.literal\("drill"\), which is one value, so the map holds one entry at most\. netweave raises on this t\.map / },
+	{ name: "a set of a literal, written with types.*", message: /^keyed\.literalSet: data is a set of t\.literal\("drill"\), which is one value, so the set holds one entry at most\. netweave raises on this t\.set / },
+	{ name: "a name for the key, and what it stands for", message: / is a map keyed by Kind \(t\.literal\("drill"\)\), which is one value/ },
+	{ name: "a map inside a struct", message: /^keyed\.inside: byKind is a map keyed by / },
+	{ name: "a key the types refuse when it is passed as itself", message: / is a map keyed by t\.vector3, which is not a number, a string, a boolean, an enum or an instance, so nobody can look an entry up by it\. / },
+	{ name: "a literal key with a literal value, refused for its key", message: /^keyed\.bothLiteral: data is a map keyed by t\.literal\("a"\), which is one value/ },
+	{ name: "an optional field in place of a map of one key", under: /^write an optional field instead, or key by t\.enum of the names, a number or a string$/ },
+	{ name: "a boolean field in place of a set of one element", under: /^write a boolean field instead, or hold t\.enum of the names, a number or a string$/ },
+	{ name: "an id or a name in place of a key that is none", under: /^key by an id or a name, and put the rest in the value$/ },
+	{ name: "the build's refusal of a map type keyed by one literal", message: /^schema<T>: byKind\.key is one value, so a map keyed by it holds one entry at most; / },
+	{ name: "the build's refusal of a set type of one literal", message: /^schema<T>: kinds\.element is one value, so a set of it holds one entry at most; / },
+	{ name: "the build's refusal of a number, of true and of an enum of TypeScript's with one member", message: /^schema<T>: (key|element) is one value/, times: 3 },
+	{ name: "the types' refusal of the report, in the same words", code: "2344", message: /Forbidden<"schema<T>: (kinds\.element|byKind\.key) is one value, so a (map keyed by it|set of it) holds one entry at most; / },
+];
+
+/*
+	The maps and sets of shared/keys.ts, each a function of one line, and the channel of shared/keyed.ts
+	that has the same expression as its `data`. The game asks the runtime about the first and the build
+	reads the second, so the two files have to say the same thing under the same name.
+*/
+function keyCases() {
+	const read = file => fs.readFileSync(path.join(fixtures, "costless", "shared", file), "utf8").replaceAll("\r\n", "\n");
+	const [asked, declared] = [read("keys.ts"), read("keyed.ts")];
+	const cases = [...asked.matchAll(/^export const (\w+) = \(\) => (.+);$/gm)].map(([, name, expression]) => ({ name, expression }));
+	const exports = [...asked.matchAll(/^export /gm)].length;
+	if (cases.length < 12 || cases.length !== exports) fail(`shared/keys.ts has ${exports} exports and ${cases.length} of them are \`export const name = () => <a map or a set>;\` on one line; all have to be, and there were 17 when this was written`);
+	const table = /nw\.namespace\("keyed", \{\n([\s\S]*?)\n\}\);/.exec(declared)?.[1] ?? fail('shared/keyed.ts declares no namespace "keyed" as a table');
+	const channels = new Map([...table.matchAll(/^\t(\w+): nw\.signal\(\{ data: (.+), rate: 5 \}\),(?: \/\/ expect: .*)?$/gm)].map(([, key, expression]) => [key, expression]));
+	const problems = [];
+	for (const { name, expression } of cases) {
+		if (!channels.has(name)) problems.push(`shared/keys.ts makes ${name}, and the namespace "keyed" of shared/keyed.ts has no channel ${name} written \`${name}: nw.signal({ data: ..., rate: 5 }),\``);
+		else if (channels.get(name) !== expression) problems.push(`${name} is ${expression} in shared/keys.ts and ${channels.get(name)} in shared/keyed.ts`);
+	}
+	for (const key of channels.keys()) if (!cases.some(one => one.name === key)) problems.push(`keyed.${key} of shared/keyed.ts has no function ${key} in shared/keys.ts, so the runtime is not asked about it`);
+	/* A name both files use has to stand for the same thing in both. */
+	for (const [line] of asked.matchAll(/^const \w+ = .+;$/gm)) if (!declared.split("\n").includes(line)) problems.push(`shared/keys.ts has \`${line}\`, and shared/keyed.ts does not have that line`);
+	if (problems.length > 0) fail(`tests/transformer/src/costless:\n  ${problems.join("\n  ")}`);
+	return cases;
+}
+
+/* What the build says of each channel of the namespace `keyed`: that it declares it, or which of the two refusals it gets. */
+function keyVerdicts(cases, diagnostics) {
+	const verdicts = new Map();
+	for (const { name } of cases) {
+		const mine = diagnostics.filter(one => one.message.startsWith(`keyed.${name}: `));
+		const kinds = mine.map(one => (KEYED.test(one.message) ? "key" : COSTLESS.test(one.message) ? "costless" : `something else: ${one.message}`));
+		verdicts.set(name, kinds.length === 0 ? "declared" : kinds.length === 1 ? kinds[0] : `${kinds.length} errors: ${kinds.join(", ")}`);
+	}
+	return verdicts;
+}
+
+/* The channels the build refuses for what they count, by name, with what it reports of each. */
+function costlessIn(diagnostics) {
+	const refused = new Map();
+	for (const one of diagnostics) {
+		const said = COSTLESS.exec(one.message);
+		if (said) refused.set(said[1], [...(refused.get(said[1]) ?? []), one]);
+	}
+	return refused;
+}
+
+/* The channels of a namespace of the `costless` fixture that carry a schema of shared/schemas.ts, each with the name of that schema. */
+function costlessChannels(file, namespace) {
+	const source = fs.readFileSync(path.join(fixtures, "costless", "shared", file), "utf8").replaceAll("\r\n", "\n");
+	const table = new RegExp(`nw\\.namespace\\("${namespace}", \\{\\n([\\s\\S]*?)\\n\\}\\);`).exec(source)?.[1] ?? fail(`shared/${file} declares no namespace "${namespace}" as a table`);
+	return [...table.matchAll(/^\t(\w+): nw\.\w+\(\{ data: (\w+), rate: 5 \}\),$/gm)].map(([, key, schema]) => ({ key, schema }));
+}
+
+/*
+	A channel with a list or a map whose entries cost nothing, which netweave raises on when its module
+	loads: an error for each, once, at the type or the `types.*` call that says the list, and under it
+	the line its fixture gives. And none for a channel of shared/allowed.ts, each of which looks like a
+	refused one: an exact length, an element that takes a flag, a key or a value that costs something.
+
+	The same for a map or a set keyed by what is not a key, which netweave raises on where the map is
+	made: an error at each such `types.map` and `types.set` of shared/keyed.ts, the build's own refusal
+	of the same key written as a type, and the types' refusal of it. shared/keys.ts has the same maps
+	and sets for the game of `costless-play`, and the two files are held to each other here.
+
+	Then what a line of a fixture cannot say: a list written once and reached two ways is two errors at
+	that one place, and a schema reached through a namespace import, which the build does not follow, is
+	none.
+*/
+function costless() {
+	const { expected, build } = refusing("costless", { unused: "off" });
+	const found = diagnosticsOf(build.output);
+	const problems = [];
+
+	const given = linesAbove("costless");
+	for (const one of found) {
+		/* An error of TypeScript's is held by its line and its code, and by SHOWN_KEYED for its words. */
+		if (one.code !== "netweave") continue;
+		const section = COSTLESS.test(one.message) ? "costless-element" : KEYED.test(one.message) ? "map-key" : ONE_VALUE.test(one.message) && one.message.startsWith("schema<T>: ") ? "no-schema" : undefined;
+		if (section === undefined) {
+			problems.push(`${where(one)} is none of the three errors this fixture is for: ${one.message}`);
+			continue;
+		}
+		/* The refusal of a type has no line under it but the link, and its fixture gives none. */
+		const [lines, want] = [one.under.slice(0, -1), given.get(`${one.file}:${one.line}`) ?? []];
+		if (lines.join("\n") !== want.join("\n")) problems.push(`${where(one)} has under it\n    ${lines.join("\n    ") || "nothing"}\n  where the fixture gives, in the \`// | ...\` lines above it,\n    ${want.join("\n    ") || "nothing"}`);
+		if (section !== "no-schema" && want.length === 0) problems.push(`${where(one)}: the fixture gives no \`// | ...\` line above it`);
+		if (!(one.under.at(-1) ?? "").endsWith(`#${section}`)) problems.push(`${where(one)} does not link to #${section}: ${one.under.at(-1)}`);
+	}
+	for (const shown of [...SHOWN_COSTLESS, ...SHOWN_KEYED]) {
+		const among = found.filter(one => (shown.code ?? "netweave") === one.code);
+		const met = shown.message ? among.filter(one => shown.message.test(one.message)).length : among.filter(one => one.under.some(line => shown.under.test(line))).length;
+		if (met < (shown.times ?? 1)) problems.push(`${met === 0 ? "no error" : `${met} errors`} of the fixture ${met === 1 ? "shows" : "show"} ${shown.name}${shown.times ? `, where ${shown.times} are expected` : ""}`);
+	}
+
+	/* What the build says of each map and set of shared/keys.ts, and that it says of some each of the three things it can. */
+	const keys = keyCases();
+	const keyed = keyVerdicts(keys, found);
+	const keyCounts = { key: 0, costless: 0, declared: 0 };
+	for (const [name, verdict] of keyed) {
+		if (verdict in keyCounts) keyCounts[verdict] += 1;
+		else problems.push(`keyed.${name} gets ${verdict}`);
+	}
+	if (keyCounts.key < 8 || keyCounts.costless < 1 || keyCounts.declared < 5) problems.push(`of the channels of "keyed", ${keyCounts.key} are refused for their key, ${keyCounts.costless} for what they count and ${keyCounts.declared} are not refused, too few of one kind to be the cases this was written for`);
+
+	/* Every channel of the namespace `costless` is refused, and no channel of `allowed`. */
+	const refused = costlessIn(found);
+	const [refusedOnes, allowedOnes] = [costlessChannels("net.ts", "costless"), costlessChannels("allowed.ts", "allowed")];
+	if (refusedOnes.length < 20 || allowedOnes.length < 8) problems.push(`the fixture has ${refusedOnes.length} channels in "costless" and ${allowedOnes.length} over a schema in "allowed", too few to be the cases this was written for`);
+	for (const { key, schema } of [...refusedOnes, ...allowedOnes]) if (key !== schema) problems.push(`the channel ${key} carries the schema ${schema}; each has the name of its schema, which is how costless-play matches what the runtime says`);
+	for (const { key } of refusedOnes) if (!refused.has(`costless.${key}`)) problems.push(`costless.${key} is not refused`);
+	for (const { key } of allowedOnes) if (refused.has(`allowed.${key}`)) problems.push(`allowed.${key} is refused: ${refused.get(`allowed.${key}`)[0].message}`);
+	if (problems.length > 0) fail(`tests/transformer/src/costless:\n  ${problems.join("\n  ")}\n${build.output}`);
+
+	const net = fs.readFileSync(path.join(fixtures, "costless", "shared", "net.ts"), "utf8").replaceAll("\r\n", "\n");
+	const withMore = more => {
+		const text = `${net}\n${more}\n`;
+		const reported = reportedOver("costless", build, { unused: "off" }, { "shared/net.ts": text }).diagnostics.filter(one => one.message.startsWith("more."));
+		return reported.map(one => ({ ...one, text: text.split("\n")[one.line - 1] }));
+	};
+	/* One interface with the list, held by two fields: the list is written once, and each way to it is refused there. */
+	const twice = withMore('interface Row {\n\tkinds: "drill"[];\n}\nexport const more = nw.namespace("more", { rows: nw.signal({ data: schema<{ a: Row; b: Row }>(), rate: 5 }) });');
+	const ways = twice.map(one => COSTLESS.exec(one.message)?.[2]).sort().join(", ");
+	if (twice.length !== 2 || ways !== "a.kinds, b.kinds" || twice.some(one => one.text !== '\tkinds: "drill"[];')) {
+		fail(`a list written once and reached as a.kinds and as b.kinds has to be two errors at the line that writes it, and the build reports\n  ${twice.map(one => `${one.file}:${one.line} ${one.message}`).join("\n  ") || "nothing"}`);
+	}
+	/* What the build does not read it leaves to the runtime, and a schema named through a namespace import is one such (program.ts `resolve`). */
+	const through = withMore('import * as all from "shared/schemas";\nexport const more = nw.namespace("more", { kinds: nw.signal({ data: all.kinds, rate: 5 }) });');
+	if (through.length !== 0) fail(`a schema named \`all.kinds\` through a namespace import was one the build did not read, and it now reports\n  ${through.map(one => one.message).join("\n  ")}\nso this case, and what docs/reference/build-diagnostics.md says the build can read, have to change`);
+
+	return `${expected.length} errors, each once where it is written, with the line its fixture gives under it; ${keys.length} maps and sets of shared/keys.ts each the data of a channel of "keyed", ${keyCounts.key} refused for their key and ${keyCounts.costless} for what they count; ${refusedOnes.length} channels of "costless" refused and ${allowedOnes.length} of "allowed" not; ${SHOWN_COSTLESS.length + SHOWN_KEYED.length} forms shown; a list reached two ways is two errors at one place, and a schema named through a namespace import is not read`;
+}
+
+/* The game of `costless-play`: the `costless` fixture without the modules that declare what the build refuses. */
+const costlessPlay = path.join(out, "costless-play");
+const UNPLAYED = [path.join("shared", "net.ts"), path.join("shared", "keyed.ts")];
+/* What the runtime raises where a map or a set is made with a key it does not take: types/init.luau t.map, t.set. */
+const RAISED_KEY = /a map key is \w+, and a map key has to be something the receiver can look it up by|a set of \w+ cannot be looked up on the other side/;
+/* What the runtime raises for a list and for a map: Ir.luau lowerArray, lowerMap. */
+const RAISED = /t\.array was given an element that costs no bytes, no flags and no instances|t\.map was given a key and a value that together cost no bytes, no flags and no instances/;
+
+/*
+	The build's rule against the runtime's, schema by schema.
+
+	The build says which channels of tests/transformer/src/costless it refuses. The same folder without
+	shared/net.ts and shared/keyed.ts, the modules that declare those, is built by rbxtsc with the
+	transformer, in silence: nothing in it is a channel the build reads and refuses. Played under lune,
+	its server makes a channel of every schema of shared/schemas.ts and prints what the runtime
+	answered. The runtime has to raise its own error for exactly the schemas the build refused, as
+	`data`, and for those also as what a query returns and as the subject of a replicated channel. It
+	declares every channel of shared/allowed.ts, and values of three of them cross the wire.
+
+	The same for a key that is no key. The server calls every function of shared/keys.ts and makes a
+	channel of the map or the set it gets. The build read the same expression as the `data` of a channel
+	of shared/keyed.ts, and what each said has to be the same of the three: the runtime raises where the
+	map is made and the build refuses the key, or the runtime raises where the channel is made and the
+	build refuses what the map counts, or neither says anything.
+*/
+function playCostless() {
+	const build = buildFolder("costless-play");
+	const read = reportedOver("costless", build, { unused: "off" });
+	const refused = costlessIn(read.diagnostics);
+	const other = read.diagnostics.filter(one => !COSTLESS.test(one.message) && !KEYED.test(one.message) && !ONE_VALUE.test(one.message));
+	if (other.length > 0) fail(`the build reports of tests/transformer/src/costless something that is none of the three errors the fixture is for:\n  ${other.map(one => one.message).join("\n  ")}`);
+	const keys = keyCases();
+	const keyed = keyVerdicts(keys, read.diagnostics);
+	const [refusedOnes, allowedOnes] = [costlessChannels("net.ts", "costless"), costlessChannels("allowed.ts", "allowed")];
+
+	const source = own(path.join(costlessPlay, "src"));
+	fs.cpSync(path.join(fixtures, "costless"), source, { recursive: true });
+	for (const file of UNPLAYED) fs.rmSync(path.join(source, file));
+	const game = rbxtsc("costless", "costless-play", { unused: "off" }, [], source);
+	if (game.status !== 0 || diagnosticsOf(game.output).length > 0) fail(`rbxtsc has to build the game, which declares none of the refused channels, in silence; it exited with ${game.status}\n${game.output}`);
+
+	const target = path.join(costlessPlay, "costless-play.rbxl");
+	place(costlessPlay, target);
+	const done = play(target, { server: 9, Alice: 2, Bob: 2 }, path.join(costlessPlay, "signature.txt"), "--log");
+	if (done.status !== 0) fail(`the game did not play through\n${done.output}`);
+
+	const verdicts = new Map();
+	for (const [, name, key, verdict, raised] of done.output.matchAll(/^ {2}\[server\] CASE (\w+) (data|returns|subject) (declared|refused)(?: (.*))?$/gm)) {
+		verdicts.set(`${name} ${key}`, verdict === "declared" ? "declared" : RAISED.test(raised ?? "") ? "refused" : `raised something else: ${raised}`);
+	}
+	const exported = [...fs.readFileSync(path.join(source, "shared", "schemas.ts"), "utf8").matchAll(/^export const (\w+) = /gm)].map(found => found[1]);
+	const problems = [];
+	const counts = { refused: 0, declared: 0 };
+	for (const name of exported) {
+		const [denied, permitted] = [refusedOnes.some(one => one.key === name), allowedOnes.some(one => one.key === name)];
+		if (denied === permitted) {
+			problems.push(`${name} of shared/schemas.ts has to be the data of one channel, costless.${name} or allowed.${name}, for the build to have said something of it`);
+			continue;
+		}
+		const built = refused.has(`${denied ? "costless" : "allowed"}.${name}`) ? "refused" : "declared";
+		counts[built] += 1;
+		const ran = verdicts.get(`${name} data`);
+		if (ran !== built) problems.push(`${name}: the build says ${built}, and the runtime, making a channel of it, ${ran ?? "said nothing"}`);
+		/* Elsewhere in a declaration the runtime has other rules too, so only what the build refuses is held to it there. */
+		for (const key of ["returns", "subject"]) {
+			const there = verdicts.get(`${name} ${key}`);
+			if (built === "refused" && there !== "refused") problems.push(`${name}: the build refuses it, and the runtime, given it as ${key}, ${there ?? "said nothing"}`);
+		}
+	}
+	/* A map or a set as the runtime takes it: made and declared, raised on where it is made, or raised on where a channel is made of it. */
+	const ran = new Map();
+	for (const [, name, verdict, raised] of done.output.matchAll(/^ {2}\[server\] KEY (\w+) (declared|refused)(?: (.*))?$/gm)) {
+		ran.set(name, verdict === "declared" ? "declared" : RAISED_KEY.test(raised ?? "") ? "key" : RAISED.test(raised ?? "") ? "costless" : `raised something else: ${raised}`);
+	}
+	const keyCounts = { key: 0, costless: 0, declared: 0 };
+	for (const { name, expression } of keys) {
+		const [built, played] = [keyed.get(name), ran.get(name)];
+		if (built !== played) problems.push(`${name}, ${expression}: the build says ${built}, and the runtime ${played ?? "said nothing"}`);
+		else if (built in keyCounts) keyCounts[built] += 1;
+		else problems.push(`${name}, ${expression}: ${built}`);
+	}
+	if (ran.size !== keys.length) problems.push(`the game printed ${ran.size} verdicts on a map or a set, where shared/keys.ts makes ${keys.length}`);
+	if (keyCounts.key < 8 || keyCounts.costless < 1 || keyCounts.declared < 5) problems.push(`${keyCounts.key} maps and sets are refused for their key, ${keyCounts.costless} for what they count and ${keyCounts.declared} are declared, too few of one kind to be the cases this was written for`);
+	if (verdicts.size !== exported.length * 3) problems.push(`the game printed ${verdicts.size} verdicts, where shared/schemas.ts exports ${exported.length} schemas and each is tried three ways`);
+	if (counts.refused < 20 || counts.declared < 8) problems.push(`${counts.refused} schemas are refused and ${counts.declared} declared, too few to be the cases this was written for`);
+	if (problems.length > 0) fail(`${problems.join("\n")}\n${done.output}`);
+	return `rbxtsc built the game without the refused declarations in silence; under lune the runtime raised its own error for each of the ${counts.refused} schemas the build refuses, as data, as what a query returns and as a subject, and declared each of the ${counts.declared} the build lets through; of the ${keys.length} maps and sets of shared/keys.ts it raised where the map is made on the ${keyCounts.key} the build refuses for their key, where the channel is made on the ${keyCounts.costless} the build refuses for what it counts, and on none of the other ${keyCounts.declared}; ${done.output.split(/\r?\n/).at(-1)}`;
 }
 
 /*
@@ -2632,6 +2907,8 @@ const STAGES = [
 	{ name: "hints", needs: [built, installed], makes: ["misspelt", "misspelt-bare", "mishandled", "mishandled-bare", "misdeclared", "misdeclared-bare"].map(name => path.join(out, name)), work: hints },
 	{ name: "limits", needs: [built, installed], makes: [path.join(out, "limits")], work: limits },
 	{ name: "limits-play", needs: [built, installed], makes: [limitsPlay], work: playLimits },
+	{ name: "costless", needs: [built, installed], makes: [path.join(out, "costless")], work: costless },
+	{ name: "costless-play", needs: [built, installed], makes: [costlessPlay], work: playCostless },
 	{ name: "unused", needs: [built, installed], makes: [path.join(out, "unused")], work: unused },
 	{ name: "partial", needs: [built, installed], makes: [path.join(out, "partial")], work: partial },
 	{ name: "macros", needs: [built, installed], makes: [path.join(out, "macros")], work: macros },

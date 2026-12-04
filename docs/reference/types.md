@@ -140,7 +140,13 @@ as when it was not sent. A default goes on a number, a string, a boolean or an e
 | `ReadonlySet<"a" \| "b">` | `t.set(t.enum({ a: true, b: true }))` |
 
 `nw.List<T, 3>` is exactly three elements, and the only list whose elements may be optional. A key
-of a map and an element of a set is a number, a string, a boolean, an enum or an instance.
+of a map and an element of a set is a number, a string, a boolean, an enum or an instance. One
+literal, `"drill"` for one, is no key: `Map<"drill", nw.u8>` is refused, and
+`Map<nw.Enum<"drill">, nw.u8>` is a map keyed by an enum of one name.
+
+A list with no exact length whose element costs nothing on the wire, `"drill"[]` for one, is an
+error of the build, and so is a map whose key and value together cost nothing: [A list or a map
+whose entries cost nothing](build-diagnostics.md#costless-element).
 
 ## Structs and unions
 

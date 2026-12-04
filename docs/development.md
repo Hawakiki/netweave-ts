@@ -50,7 +50,21 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 `tests/transformer/edge` 를 그 상한과 하나 큰 상한으로 lune 에서 돌려, 앞은 한도 크기로 보내지고 뒤는 send 단계에서 거부되는지 본다.
 그 게임의 Luau 는 인스턴스 경로로 require 하므로, `luau-lsp-new` 단계(`tools/analyze.mjs`)가 임시 폴더에 같은 배치의 Rojo
 sourcemap 을 만들어 분석한다. 런타임을 require 하지 않는 `shared/check.luau` 는 두 솔버 모두, 나머지 셋은 새 솔버만 본다.
-그 폴더에 `.luau` 파일을 더하면 `tools/analyze.mjs` 의 목록에도 더한다(빠뜨리면 두 단계가 실패한다). `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
+그 폴더에 `.luau` 파일을 더하면 `tools/analyze.mjs` 의 목록에도 더한다(빠뜨리면 두 단계가 실패한다).
+
+비용이 0 인 원소를 세는 리스트·맵(런타임이 선언 시점에 raise 하는 것, `Ir.luau` `lowerArray`/`lowerMap`)의 픽스처는 `costless` 다.
+스키마는 전부 `shared/schemas.ts` 에 export 로만 두고(다른 것은 export 하지 않는다), 거부되는 것은 `shared/net.ts` 의 `costless`
+네임스페이스에, 허용되는 것은 `shared/allowed.ts` 의 `allowed` 네임스페이스에 스키마와 같은 이름의 채널로 선언한다. 오류 아래 줄은
+`limits` 처럼 `// | <줄>` 로 적는다. `costless-play` 는 `shared/net.ts` 와 `shared/keyed.ts` 를 뺀 같은 폴더를 빌드해 lune 에서 돌린다: 서버가
+`shared/schemas.ts` 의 스키마마다 채널을 만들어 보고 `CASE <이름> data|returns|subject declared|refused …` 를 찍으면, 검사가 빌드의
+판정과 이름별로 맞춘다. 규칙 자체는 `sizes.ts` 의 `lower` 한 곳에만 있다(`refusedOf`).
+
+같은 픽스처가 키가 될 수 없는 것을 키로 쓴 맵·셋(런타임이 `t.map`/`t.set` 호출에서 raise 하는 것, `types/init.luau` `MAP_KEYS`)도 본다.
+`shared/keys.ts` 는 `export const 이름 = () => <맵이나 셋>;` 한 줄짜리 함수만 export 하고, `shared/keyed.ts` 의 `keyed` 네임스페이스는
+같은 이름의 채널에 같은 식을 `data` 로 쓴다(검사가 두 파일의 식이 글자 그대로 같은지 본다). 게임은 함수를 불러 채널을 만들어 보고
+`KEY <이름> declared|refused …` 를 찍는다. `schema<T>()` 의 리터럴 키 거부는 타입 단계가 먼저 말하므로(`tests/types/macros_reject.ts`
+M39–M44), 빌드 쪽 문구는 `shared/keyed.ts` 의 `typed` 네임스페이스에서 `// @ts-expect-error` 로 타입 오류를 재운 줄로 본다.
+`index.d.ts` 를 고친 뒤에는 `node tools/consumer.mjs pack` 을 다시 돌려야 픽스처가 새 타입으로 빌드된다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
 `rbxtsc --rojo` 로 프로젝트 파일을 주므로 plugin 항목에도 `"rojo"` 로 같은 파일을 준다(transformer 는 `--rojo` 를 전달받지 못한다).
 
 핸들러 데코레이터(`@listen`, `@handle`, PLAN-M2)의 픽스처는 `bound`(데코레이터로 쓴 `decorated.ts` 와 손으로 쓴 `hand.ts` 의 Luau 가

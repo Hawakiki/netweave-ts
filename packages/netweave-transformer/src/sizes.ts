@@ -6,7 +6,10 @@
 	against what `nw.signature()` prints in a played game.
 
 	A schema the runtime would refuse to declare has no size here either: `Unsized` is thrown, and the
-	caller leaves the channel alone.
+	caller leaves the channel alone. Two of those refusals the build reports itself: an array or a map
+	whose length is counted and whose entries cost nothing (costless.ts), and a map or a set keyed by a
+	kind that is not a key (keys.ts). Both rules are in `lower`, and `refusedOf` gives every part of a
+	schema they refuse with the way to it.
 */
 
 /* What a declaration raises on at run time, or what this does not know how to measure. */
@@ -37,6 +40,39 @@ type Shape =
 	| { readonly kind: "union"; readonly branches: readonly Schema[]; readonly names: readonly string[] };
 
 export type Schema = Shape & { readonly written?: Written };
+
+/* One step into a schema: a field of a struct or a branch of a union by its name, or what an array or a map holds. An optional is no step. */
+export type Step = { readonly name: string } | "element" | "key" | "value";
+
+/*
+	An array or a map the runtime refuses to declare (Ir.luau lowerArray, lowerMap): its length is
+	counted, and what it counts costs no bytes, no flags and no instances, so a peer could claim any
+	number of entries with the count alone.
+*/
+export interface Costless {
+	readonly schema: Extract<Schema, { readonly kind: "array" | "map" }>;
+	/* The way to it from the schema that was measured. */
+	readonly path: readonly Step[];
+	/* The bytes its count takes, and the most entries those bytes can claim. */
+	readonly prefix: number;
+	readonly most: number;
+}
+
+/*
+	A map or a set the runtime refuses to make (types/init.luau t.map, t.set): its key is a kind
+	MAP_KEYS does not have. A literal is one, and so is everything that is a table or may be absent.
+*/
+export interface Unkeyed {
+	readonly schema: Extract<Schema, { readonly kind: "map" }>;
+	/* The way to it from the schema that was measured. */
+	readonly path: readonly Step[];
+}
+
+/* What `lower` refuses in one schema, in the order the schema is written. */
+export interface Refusals {
+	readonly costless: Costless[];
+	readonly unkeyed: Unkeyed[];
+}
 
 /* The longest a string, a buffer, an array or a map may be when nothing says: types/init.luau MAX_LENGTH. */
 export const MAX_LENGTH = 65535;
@@ -108,13 +144,13 @@ export function array(element: Schema, min?: number, max?: number): Schema {
 	return { kind: "array", element, min: low, max: high };
 }
 
-/* What a map key may be: types/init.luau MAP_KEYS. Vectors, tables and optionals may not. */
+/* What a map key may be: types/init.luau MAP_KEYS. Vectors, tables, optionals and literals may not. */
 function isKey(schema: Schema): boolean {
 	return schema.kind === "number" || schema.kind === "text" || schema.kind === "boolean" || schema.kind === "enum" || schema.kind === "instance";
 }
 
+/* A key that is not one is refused in `lower`, with the way to the map, so that the build can say where. */
 export function map(key: Schema, value: Schema): Schema {
-	need(isKey(key));
 	return { kind: "map", key, value };
 }
 
@@ -169,7 +205,8 @@ export function valuesOf(schema: Schema): number {
 	return Infinity;
 }
 
-function lower(schema: Schema): Node {
+/* `path` is the way to `schema` from the one that is measured, and `refused` takes each part of it the runtime would not declare. */
+function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 	switch (schema.kind) {
 		case "boolean":
 			return plain(0, 1);
@@ -190,16 +227,16 @@ function lower(schema: Schema): Node {
 			return { bits: 0, fixed: undefined, instances: 0, ceiling: most, reach: most, most: 0, forks: false };
 		}
 		case "vector": {
-			const each = schema.component === undefined ? 4 : lower(schema.component).ceiling;
+			const each = schema.component === undefined ? 4 : lower(schema.component, path, refused).ceiling;
 			return plain(each * schema.axes);
 		}
 		case "cframe": {
 			/* Named, the rotation is three i16 and a two-bit index; bare, position and an axis-angle vector. */
 			if (schema.component === undefined) return plain(24);
-			return plain(lower(schema.component).ceiling * 3 + 6, 2);
+			return plain(lower(schema.component, path, refused).ceiling * 3 + 6, 2);
 		}
 		case "optional": {
-			const inner = lower(schema.inner);
+			const inner = lower(schema.inner, path, refused);
 			return {
 				bits: 1 + inner.bits,
 				fixed: inner.fixed === 0 ? 0 : undefined,
@@ -211,7 +248,7 @@ function lower(schema: Schema): Node {
 			};
 		}
 		case "array": {
-			const element = lower(schema.element);
+			const element = lower(schema.element, [...path, "element"], refused);
 			if (schema.min === schema.max) {
 				/* An exact length unrolls: its flags join the enclosing bitfield, and nothing is counted. */
 				const count = schema.max;
@@ -225,10 +262,11 @@ function lower(schema: Schema): Node {
 					forks: element.forks,
 				};
 			}
-			need(!carriesNothing(element));
 			/* Each element of a counted array carries its own flags, in whole bytes. */
 			const own = flagBytes(element.bits);
 			const prefix = storage(schema.max - schema.min);
+			/* Refused, and measured all the same, so that one pass finds every such part of a schema. */
+			if (carriesNothing(element)) refused.costless.push({ schema, path, prefix, most: schema.max });
 			return {
 				bits: 0,
 				fixed: undefined,
@@ -240,11 +278,17 @@ function lower(schema: Schema): Node {
 			};
 		}
 		case "map": {
-			const key = lower(schema.key);
-			const value = lower(schema.value);
-			need(!(carriesNothing(key) && carriesNothing(value)));
+			const key = lower(schema.key, [...path, "key"], refused);
+			const value = lower(schema.value, [...path, "value"], refused);
 			const own = flagBytes(key.bits) + flagBytes(value.bits);
 			const prefix = storage(MAX_LENGTH);
+			/*
+				The runtime refuses the key where the map is made, before anything is lowered, so a map with
+				such a key is refused for that alone. Then the same refusal as a counted array, over the key
+				and the value together. A map is always counted.
+			*/
+			if (!isKey(schema.key)) refused.unkeyed.push({ schema, path });
+			else if (carriesNothing(key) && carriesNothing(value)) refused.costless.push({ schema, path, prefix, most: MAX_LENGTH });
 			const entries = Math.min(MAX_LENGTH, valuesOf(schema.key));
 			return {
 				bits: 0,
@@ -258,7 +302,7 @@ function lower(schema: Schema): Node {
 		}
 		case "struct": {
 			need(schema.fields.length > 0);
-			const fields = schema.fields.map(lower);
+			const fields = schema.fields.map((field, index) => lower(field, [...path, { name: schema.names[index]! }], refused));
 			const sum = (pick: (node: Node) => number): number => fields.reduce((total, node) => total + pick(node), 0);
 			return {
 				bits: sum(node => node.bits),
@@ -272,7 +316,7 @@ function lower(schema: Schema): Node {
 		}
 		case "union": {
 			need(schema.branches.length > 0);
-			const branches = schema.branches.map(lower);
+			const branches = schema.branches.map((branch, index) => lower(branch, [...path, { name: schema.names[index]! }], refused));
 			const first = branches[0]!;
 			const widest = (pick: (node: Node) => number): number => Math.max(...branches.map(pick));
 			return {
@@ -289,6 +333,25 @@ function lower(schema: Schema): Node {
 	}
 }
 
+/*
+	Every array and map of `schema` the runtime would refuse: the ones whose entries cost nothing, which
+	it refuses where a channel is made of the schema, and the maps whose key is not a key, which it
+	refuses where the map itself is made.
+*/
+export function refusedOf(schema: Schema): Refusals {
+	const refused: Refusals = { costless: [], unkeyed: [] };
+	lower(schema, [], refused);
+	return refused;
+}
+
+/* What `lower` knows of a schema the runtime declares. One it refuses has no size. */
+function declared(schema: Schema): Node {
+	const refused: Refusals = { costless: [], unkeyed: [] };
+	const node = lower(schema, [], refused);
+	need(refused.costless.length === 0 && refused.unkeyed.length === 0);
+	return node;
+}
+
 /* What one part of a schema takes, wherever in a payload it is. */
 export interface Weight {
 	/* Flags in the bitfield of whatever encloses it. */
@@ -301,7 +364,7 @@ export interface Weight {
 
 /* The same numbers `layoutOf` sums, of one part, so that the parts of a payload add up to it. */
 export function weightOf(schema: Schema): Weight {
-	const node = lower(schema);
+	const node = declared(schema);
 	return { bits: node.bits, bytes: node.reach, varies: node.fixed === undefined };
 }
 
@@ -320,7 +383,7 @@ export interface Layout {
 
 /* Ir.luau `Ir.lower`: the root's flags are a bitfield in front of the payload. */
 export function layoutOf(schema: Schema): Layout {
-	const root = lower(schema);
+	const root = declared(schema);
 	const flags = flagBytes(root.bits);
 	const fixedSize = root.fixed === undefined ? undefined : flags + root.fixed;
 	return {
