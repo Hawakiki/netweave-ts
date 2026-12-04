@@ -4,7 +4,9 @@
 
 	    node tools/check-transformer.mjs build           tsc, into packages/netweave-transformer/out
 	    node tools/check-transformer.mjs contract        the macros the transformer compiles are the ones
-	                                                     macros.d.ts declares, both ways
+	                                                     macros.d.ts declares, both ways; and the keys hints.ts
+	                                                     says a class needs, and takes as a number or a boolean,
+	                                                     are the ones index.d.ts declares, both ways
 	    node tools/check-transformer.mjs load            (a) rbxtsc loads the transformer and runs it on every
 	                                                     file; a script that does not load netweave and every
 	                                                     module are byte for byte a build without it, and a
@@ -19,9 +21,11 @@
 	    node tools/check-transformer.mjs refused         (X4) what the type of schema<T>() cannot refuse, each once
 	    node tools/check-transformer.mjs declared        (X1 to X3, N1) declarations and configurations the build
 	                                                     cannot load in time on both sides, each once
-	    node tools/check-transformer.mjs hints           a misspelt key and a mishandled handler: TypeScript's error
-	                                                     as a build without the transformer words it, and after it
-	                                                     the line of hints.ts, in the message category
+	    node tools/check-transformer.mjs hints           a misspelt key, a mishandled handler, and a declaration
+	                                                     without a key it needs or with a value of the wrong kind:
+	                                                     TypeScript's error as a build without the transformer
+	                                                     words it, and after it the line of hints.ts, in the
+	                                                     message category
 	    node tools/check-transformer.mjs limits          (N2) unreliable channels that can be over the limit
 	    node tools/check-transformer.mjs unused          (N3) channels not used from both ends: a warning each,
 	                                                     the build goes on, and none for what cannot be followed
@@ -747,17 +751,94 @@ function declaredMacros() {
 		.sort();
 }
 
-/* Both ways: a macro declared and not compiled ships the stub, and one compiled and not declared is dead. */
+/*
+	What index.d.ts says of a declaration, for the tables hints.ts words its lines from: for each class
+	the keys its spec requires and the keys that take a number or a boolean, and for nw.configure the
+	kind of each setting, of every rule and of every limit. A key a class forbids is neither: its type
+	is a refusal.
+*/
+function declaredSpecs() {
+	const file = at("packages", "netweave", "index.d.ts");
+	const { config } = ts.readConfigFile(at("tests", "types", "tsconfig.json"), ts.sys.readFile);
+	const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, at("tests", "types"));
+	const program = ts.createProgram([file], { ...options, noEmit: true });
+	const checker = program.getTypeChecker();
+	const module = checker.getSymbolAtLocation(program.getSourceFile(file));
+	if (module === undefined) fail(`${relative(file)} is not a module`);
+	const members = new Map(checker.getExportsOfModule(module).map(symbol => [symbol.name, symbol]));
+	const member = name => members.get(name) ?? fail(`${relative(file)} exports no nw.${name}`);
+
+	const partsOf = type => (type.isUnion() ? type.types : [type]).filter(part => !(part.flags & ts.TypeFlags.Undefined));
+	const kindOf = type => {
+		const parts = partsOf(type);
+		if (parts.every(part => part.flags & ts.TypeFlags.NumberLike)) return "number";
+		if (parts.every(part => part.flags & ts.TypeFlags.BooleanLike)) return "boolean";
+		if (parts.every(part => part.isStringLiteral())) return parts.map(part => part.value).sort().join("|");
+		return undefined;
+	};
+	const kindsOf = type => Object.fromEntries(checker.getPropertiesOfType(type).map(one => [one.name, kindOf(checker.getTypeOfSymbol(one))]));
+
+	const classes = {};
+	for (const name of require(path.join(built, "program.js")).CLASSES) {
+		const [signature] = checker.getTypeOfSymbol(member(name)).getCallSignatures();
+		const spec = signature?.getParameters()[0];
+		if (spec === undefined) fail(`nw.${name} of ${relative(file)} takes no spec`);
+		const properties = checker.getPropertiesOfType(checker.getTypeOfSymbol(spec));
+		const kinds = Object.entries(kindsOf(checker.getTypeOfSymbol(spec))).filter(([, kind]) => kind === "number" || kind === "boolean");
+		classes[name] = { needs: properties.filter(one => !(one.flags & ts.SymbolFlags.Optional)).map(one => one.name), kinds: Object.fromEntries(kinds) };
+	}
+	const settings = kindsOf(checker.getDeclaredTypeOfSymbol(member("Settings")));
+	const rules = kindsOf(checker.getDeclaredTypeOfSymbol(member("Rules")));
+	const limits = kindsOf(checker.getDeclaredTypeOfSymbol(member("Limits")));
+	return { classes, settings, rules, limits };
+}
+
+/*
+	The tables of hints.ts against index.d.ts, both ways: a key a class came to require, or one that came
+	to take a number, would get no line, and one hints.ts still lists would get a line that is not true.
+*/
+function declarationProblems() {
+	const { NEEDS, KINDS, SETTINGS, SEVERITIES } = require(path.join(built, "hints.js"));
+	const declared = declaredSpecs();
+	const problems = [];
+	const sorted = list => [...list].sort().join(", ") || "none";
+	const same = (what, ours, theirs) => {
+		if (sorted(ours) !== sorted(theirs)) problems.push(`${what}: hints.ts has ${sorted(ours)}, and index.d.ts has ${sorted(theirs)}`);
+	};
+	const pairs = kinds => Object.entries(kinds).map(([key, kind]) => `${key} as a ${kind}`);
+	same("the classes NEEDS lists", Object.keys(NEEDS), Object.keys(declared.classes));
+	same("the classes KINDS lists", Object.keys(KINDS), Object.keys(declared.classes));
+	for (const [name, { needs, kinds }] of Object.entries(declared.classes)) {
+		same(`the keys nw.${name} needs`, NEEDS[name] ?? [], needs);
+		same(`the keys of nw.${name} that take a number or a boolean`, pairs(KINDS[name] ?? {}), pairs(kinds));
+	}
+	/* Every rule is a severity and every limit a number, which is all hints.ts says of one, whatever its name. */
+	const severities = sorted(SEVERITIES).replaceAll(", ", "|");
+	const settings = { ...declared.settings, rules: "rules", limits: "limits" };
+	same("the settings of nw.configure", pairs(SETTINGS), pairs(settings));
+	for (const [rule, kind] of Object.entries(declared.rules)) if (kind !== severities) problems.push(`the rule ${rule} of index.d.ts takes ${kind}, and hints.ts says every rule takes ${severities}`);
+	for (const [limit, kind] of Object.entries(declared.limits)) if (kind !== "number") problems.push(`the limit ${limit} of index.d.ts takes ${kind}, and hints.ts says every limit takes a number`);
+	if (Object.keys(declared.rules).length === 0 || Object.keys(declared.limits).length === 0) problems.push("index.d.ts has no rule or no limit, so nothing was compared");
+	const keys = Object.values(declared.classes).reduce((count, one) => count + one.needs.length + Object.keys(one.kinds).length, 0);
+	return { problems, told: `${keys} keys of ${Object.keys(declared.classes).length} classes that hints.ts says a class needs or takes as a number or a boolean, as index.d.ts declares them` };
+}
+
+/*
+	Both ways: a macro declared and not compiled ships the stub, and one compiled and not declared is dead.
+	And what hints.ts says a declaration needs and takes is what index.d.ts declares.
+*/
 function contract() {
 	const compiled = require(transformer).MACROS;
 	if (!Array.isArray(compiled)) fail(`${relative(transformer)} exports no MACROS list`);
 	const declared = declaredMacros();
+	const declarations = declarationProblems();
 	const problems = [
 		...declared.filter(name => !compiled.includes(name)).map(name => `macros.d.ts declares ${name}, which the transformer does not compile`),
 		...compiled.filter(name => !declared.includes(name)).map(name => `the transformer compiles ${name}, which macros.d.ts does not declare`),
+		...declarations.problems,
 	];
 	if (problems.length > 0) fail(problems.join("\n"));
-	return `${declared.join(", ")}: declared and compiled`;
+	return `${declared.join(", ")}: declared and compiled; ${declarations.told}`;
 }
 
 /* A Luau file without its comments, which roblox-ts carries over from the TypeScript. */
@@ -1282,16 +1363,19 @@ async function watch() {
 
 /*
 	The line hints.ts adds after an error of TypeScript's: a key of a declaration or of nw.configure that
-	is misspelt (`misspelt`), and a handler TypeScript cannot resolve the decorator of (`mishandled`). Each
-	error once, worded as a build without the transformer words it, and after it its line, once, in the
-	message category; and none after an error it has nothing to add to. Without the warnings of N3, which
-	`mishandled` would earn on every channel.
+	is misspelt (`misspelt`), a handler TypeScript cannot resolve the decorator of (`mishandled`), and a
+	declaration without a key its class needs or with a value of the wrong kind for a key, written in the
+	call and passed in a variable (`misdeclared`, PLAN-M4 N5). Each error once, worded as a build without
+	the transformer words it, and after it its line, once, in the message category; and none after an
+	error it has nothing to add to. Without the warnings of N3, which `mishandled` would earn on every
+	channel.
 */
 function hints() {
 	const told = [];
 	for (const [fixture, decorated] of [
 		["misspelt", false],
 		["mishandled", true],
+		["misdeclared", false],
 	]) {
 		const build = (name, withIt) => (decorated ? rbxtscDecorated(fixture, name, withIt) : rbxtsc(fixture, name, withIt));
 		const expected = expectedOf(fixture);
@@ -1317,9 +1401,34 @@ function hints() {
 				fail(`${where(one)} is not right after the error of its line\n${withIt.output}`);
 			}
 		}
+		const several = expectUnderNotes(found, withIt);
+		if (fixture === "misdeclared" && several < 2) fail(`tests/transformer/src/misdeclared has ${several} lines that name several keys a channel needs, so nothing holds the lines under one`);
 		told.push(`${fixture} ${notes.length} of ${expected.length - notes.length}`);
 	}
 	return `a line after the errors it has something to add to, in the message category, each once and the error as TypeScript words it (${told.join(", ")})`;
+}
+
+/*
+	What is printed under a line of hints.ts: its link alone. The one exception is the line that names
+	several keys a channel needs, which has a line for each under it, in the order it names them: the
+	key and what it is, in the words the line for that key alone has in the same build. Gives how many
+	such lines there were.
+*/
+function expectUnderNotes(found, build) {
+	const notes = found.filter(one => one.code === "netweave" && one.category === "message");
+	const alone = notes.flatMap(one => /^nw\.\w+ needs (`\w+`: .+)$/.exec(one.message)?.[1] ?? []);
+	let several = 0;
+	for (const one of notes) {
+		const named = /^nw\.\w+ needs ((?:`\w+`, )*`\w+` and `\w+`)$/.exec(one.message);
+		const keys = named ? [...named[1].matchAll(/`(\w+)`/g)].map(key => key[1]) : [];
+		if (named) several += 1;
+		const under = one.under.slice(0, -1);
+		const wanted = keys.map(key => alone.find(line => line.startsWith(`\`${key}\`: `)) ?? `\`${key}\`: (what the key is, which no line of this build says for it alone)`);
+		if (under.join("\n") !== wanted.join("\n")) {
+			fail(`${where(one)} "${one.message}" has to have under it ${wanted.length === 0 ? "its link alone" : `${wanted.join(" | ")} and then its link`}, and has: ${one.under.join(" | ")}\n${build.output}`);
+		}
+	}
+	return several;
 }
 
 // Handlers (PLAN-M2) --------------------------------------------------------------------------------
@@ -2268,7 +2377,7 @@ const STAGES = [
 	{ name: "generated", needs: [built, installed], makes: [path.join(out, "generated")], work: generated },
 	{ name: "refused", needs: [built, installed], makes: [path.join(out, "refused")], work: refused },
 	{ name: "declared", needs: [built, installed], makes: [path.join(out, "declared")], work: declared },
-	{ name: "hints", needs: [built, installed], makes: ["misspelt", "misspelt-bare", "mishandled", "mishandled-bare"].map(name => path.join(out, name)), work: hints },
+	{ name: "hints", needs: [built, installed], makes: ["misspelt", "misspelt-bare", "mishandled", "mishandled-bare", "misdeclared", "misdeclared-bare"].map(name => path.join(out, name)), work: hints },
 	{ name: "limits", needs: [built, installed], makes: [path.join(out, "limits")], work: limits },
 	{ name: "unused", needs: [built, installed], makes: [path.join(out, "unused")], work: unused },
 	{ name: "partial", needs: [built, installed], makes: [path.join(out, "partial")], work: partial },

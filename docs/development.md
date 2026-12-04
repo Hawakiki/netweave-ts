@@ -40,7 +40,7 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 `// expect: TS2322` 같은 주석이다.
 
 빌드 진단은 `// expect: netweave <메시지 일부>`, 경고는 `// warn: netweave <메시지 일부>` 로 쓴다(표시 없는 줄에 진단이 나오면
-실패). `macros.d.ts` 에 매크로를 더하면 transformer 의 `MACROS` 에도 더해야 한다(`transformer-contract` 가 양쪽을 맞춘다).
+실패). `macros.d.ts` 에 매크로를 더하면 transformer 의 `MACROS` 에도 더해야 한다(`transformer-contract` 가 양쪽을 맞춘다). 채널 spec 의 필수 키나 숫자·불리언 키, `nw.configure` 의 rule·limit 을 바꾸면 `hints.ts` 의 `NEEDS`·`KINDS`·`SETTINGS` 도 바꾼다(같은 단계가 `index.d.ts` 와 맞춘다).
 
 프로그램 전체를 보는 규칙(선언 위치, configure 순서, unreliable 크기, 안 쓰는 채널)의 픽스처는 `declared`, `limits`,
 `unused` 다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는

@@ -614,6 +614,99 @@ and names the right one when the two differ only in case (`timeOut` for `timeout
 the closest key by spelling (`rates` for `rate`, `queueCapacitiy` for `queueCapacity`), or lists the
 keys when none is close: at most a third of the letters may differ, and at least one.
 
+<a id="missing-key"></a>
+### A key a channel needs
+
+<!-- docs:messages -->
+```text
+nw.‹class› needs `‹key›`: ‹what the key is›
+nw.‹class› needs ‹keys›
+```
+
+After the error for a channel declared without a key its class needs. TypeScript's error names
+the key on its second line (`Property 'rate' is missing in type …`), between two types written out
+in full. This line names the class and the key, and says what the key is:
+
+<!-- docs:parts -->
+```text
+the schema of the value it carries
+the schema of what the client asks
+the schema of what the server answers
+the schema of the key, and the client keeps one value for each key
+how many times a second one player may send it
+how many seconds the client waits for the answer
+who may send it, as a policy made with nw.policy
+which players it reaches, as in nw.audience.everyone
+where the values are, as in nw.store.of(map)
+```
+
+| Class | Needs |
+| --- | --- |
+| `nw.command` | `data`, `rate`, `authorize` |
+| `nw.intent`, `nw.signal` | `data`, `rate` |
+| `nw.query` | `args`, `returns`, `rate`, `timeout`, `authorize` |
+| `nw.state`, `nw.event` | `data`, `audience` |
+| `nw.replicate` | `subject`, `data`, `audience`, `store` |
+
+When several keys are missing, the line names them all, and each has a line of its own under it:
+
+<!-- docs:shape the form of what rbxtsc prints, with a made-up place -->
+```text
+src/shared/net.ts:9:19 - message TS netweave: nw.command needs `rate` and `authorize`
+  `rate`: how many times a second one player may send it
+  `authorize`: who may send it, as a policy made with nw.policy
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#missing-key
+```
+
+The line is the same when the spec is kept in a variable or spread from one.
+
+<a id="wrong-kind"></a>
+### A value of the wrong kind
+
+<!-- docs:messages -->
+```text
+nw.‹class or configure› takes `‹key›` as ‹kind›, and this is ‹kind›
+nw.‹class or configure› takes `‹key›` as ‹kind›
+```
+
+After the error for a key of a channel or of `nw.configure` whose value is of the wrong kind, such
+as a string where a number goes. TypeScript's error is `Type 'string' is not assignable to type
+'number'` at the key. This line names the key, the kind it takes and the kind that was written.
+A kind is one of these:
+
+<!-- docs:parts -->
+```text
+a number
+a boolean
+a string
+"off", "warn" or "error"
+an object such as { parse: "warn" }
+an object such as { queueCapacity: 512 }
+```
+
+| Where | Key | Takes |
+| --- | --- | --- |
+| `nw.command`, `nw.intent`, `nw.signal`, `nw.query` | `rate`, `burst`, `maxBytes` | a number |
+| `nw.query` | `timeout` | a number |
+| `nw.intent`, `nw.signal`, `nw.state`, `nw.event` | `unreliable` | a boolean |
+| `nw.configure` | `rules.‹rule›` | `"off"`, `"warn"` or `"error"` |
+| `nw.configure` | `limits.‹limit›` | a number |
+| `nw.configure` | `contextGuard` | a boolean |
+| `nw.configure` | `rules`, `limits` | an object |
+
+The line ends after the kind the key takes when the value is not all of one kind, and when a rule
+is given a string that is none of the three.
+
+When the spec or the settings are passed in a variable, TypeScript's error is at the variable, and
+it is a chain that goes into the key (`Types of property 'burst' are incompatible`). The line is
+the same. A rule kept in a variable is the usual case: `{ rules: { parse: "warn" } }` in a `const`
+has `parse` as a `string`, so the line ends with `and this is a string`. Pass the object where
+`nw.configure` is called, or write `as const` after it.
+
+A key that takes a schema, a policy, an audience or a store gets no line, because TypeScript's
+error names the two types. A key the class does not take has its own message
+([A key a channel or nw.configure does not have](#a-key-a-channel-or-nwconfigure-does-not-have)).
+
 <a id="refused-method"></a>
 ### A method the decorator refuses
 

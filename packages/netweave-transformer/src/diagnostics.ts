@@ -68,6 +68,8 @@ export type Section =
 	| "handler-constructor"
 	| "unconstructed-class"
 	| "unknown-key"
+	| "missing-key"
+	| "wrong-kind"
 	| "refused-method";
 
 /*
@@ -152,9 +154,9 @@ export function nodeDiagnostic(node: ts.Node, messageText: string, section: Sect
 	};
 }
 
-/* A line about `of`, placed where `of` is. */
-export function noteDiagnostic(of: ts.Diagnostic, messageText: string, section: Section): ts.Diagnostic {
-	return { category: MESSAGE, code: CODE, messageText: linked(MESSAGE, messageText, section), file: of.file, start: of.start, length: of.length };
+/* A line about `of`, placed where `of` is, with the lines that add to it under it. */
+export function noteDiagnostic(of: ts.Diagnostic, messageText: string, section: Section, more: Pick<More, "notes"> = {}): ts.Diagnostic {
+	return { category: MESSAGE, code: CODE, messageText: linked(MESSAGE, messageText, section, more.notes), file: of.file, start: of.start, length: of.length };
 }
 
 export function describe(error: unknown): string {
