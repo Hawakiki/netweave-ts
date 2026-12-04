@@ -153,6 +153,12 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 exit 0, `rbxtsc` exit 0. 첫 `npm install` 은 npm 이 캐시한 버전 목록 때문에 `notarget` 이었고 `--prefer-online` 으로 받았다. 첫
 `npm publish` 는 로그인이 만료되어 `E404`(PUT)였고, `npm login` 뒤에 올라갔다.
 
+2026-12-04 0.1.3 배포(`a17782a`, 다른 프로젝트의 보고로 런타임이 선언 때 거부하는 목록·집합·맵을 빌드 오류로, `39762d4`):
+`@rbxts/netweave@0.1.3`(shasum `2046066c`), `rbxts-transformer-netweave@0.1.3`(shasum `ba414035`), 둘 다 로컬 tarball 과 같고 registry 에
+보이기까지 약 3분 45초. `index.d.ts` 의 `FitKey` 가 바뀌어 두 패키지를 함께 냈고 peer 는 `^0.1.0` 그대로. 태그 `v0.1.3` 을 push 했고, 그
+태그의 `build-diagnostics.md` 는 200 이며 새 앵커 `costless-element`·`map-key` 가 있다. registry 에서 설치한 `examples/tutorial` 에서 init 은
+exit 0, `rbxtsc` exit 0. 같은 프로젝트에 보고된 선언(`tests/docs/build/costless`)을 넣으면 `rbxtsc` 가 `#costless-element` 오류로 exit 1.
+
 `pack` 과 `consumer-macro-pack` 이 `private` 대신 보는 것:
 
 - 두 `package.json` 에 `private` 가 없고, 버전이 `major.minor.patch` 이고, 두 버전이 같다.
