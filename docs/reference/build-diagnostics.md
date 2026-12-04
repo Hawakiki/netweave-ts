@@ -595,7 +595,7 @@ the build of a game with `type MachineKind = "drill"` that declares
 ```text
 src/shared/net.ts:7:46 - error TS netweave: factory.machines: kinds is a list of MachineKind ("drill"), which costs nothing on the wire, so 2 bytes from a peer could claim 65535 entries. netweave raises on this declaration when its module loads
   send the count itself, as nw.u16, or give the element something that tells one entry from another; a list of exact length, nw.List<T, 4>, is allowed
-  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#costless-element
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.3/docs/reference/build-diagnostics.md#costless-element
 
 7  machines: nw.intent({ data: schema<{ kinds: MachineKind[] }>(), rate: 5 }),
                                                ~~~~~~~~~~~~~
@@ -667,7 +667,7 @@ namespace `factory`:
 ```text
 src/shared/net.ts:4:47 - error TS netweave: factory.counts: byKind is a map keyed by t.literal("drill"), which is one value, so the map holds one entry at most. netweave raises on this t.map when its module loads
   write an optional field instead, or key by t.enum of the names, a number or a string
-  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#map-key
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.3/docs/reference/build-diagnostics.md#map-key
 
 4  counts: nw.intent({ data: t.struct({ byKind: t.map(t.literal("drill"), t.u8) }), rate: 5 }),
                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

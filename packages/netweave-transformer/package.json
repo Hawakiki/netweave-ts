@@ -1,6 +1,6 @@
 {
 	"name": "rbxts-transformer-netweave",
-	"version": "0.1.2",
+	"version": "0.1.3",
 	"description": "The roblox-ts transformer of @rbxts/netweave: schemas written as types, handlers as methods, and build-time checks",
 	"keywords": [
 		"roblox",
