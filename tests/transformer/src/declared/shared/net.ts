@@ -30,3 +30,6 @@ export const twin = nw.namespace("twin", { ping: nw.signal({ data: t.u8, rate: 1
 export function quieter() {
 	nw.configure({ rules: { budget: "off" } });
 }
+
+// X3. Three times: here, and twice in other.ts. Each names the two others.
+export const trio = nw.namespace("trio", { ping: nw.signal({ data: t.u8, rate: 1 }) }); // expect: netweave the namespace "trio" is declared here and in

@@ -204,7 +204,7 @@ export function hintsOf(ts: Ts, program: ts.Program, originals: readonly ts.Diag
 		try {
 			const key = keyHint(ts.flattenDiagnosticMessageText(one.messageText, "\n"));
 			if (key !== undefined) {
-				hints.set(one, noteDiagnostic(one, key, "a-key-a-channel-or-nwconfigure-does-not-have"));
+				hints.set(one, noteDiagnostic(one, key, "unknown-key"));
 				continue;
 			}
 			if (decorated && one.file !== undefined && one.start !== undefined && [METHOD_DECORATOR, PROPERTY_DECORATOR, CLASS_DECORATOR].includes(one.code)) {
@@ -213,7 +213,7 @@ export function hintsOf(ts: Ts, program: ts.Program, originals: readonly ts.Diag
 					call => call.node.getSourceFile().fileName === one.file!.fileName && ts.isDecorator(call.node.parent) && start >= call.node.parent.getStart() && start < call.node.parent.end,
 				);
 				const text = use === undefined ? undefined : handlerHint(ts, (checker ??= program.getTypeChecker()), one.code, use);
-				if (text !== undefined) hints.set(one, noteDiagnostic(one, text, "a-method-the-decorator-refuses"));
+				if (text !== undefined) hints.set(one, noteDiagnostic(one, text, "refused-method"));
 			}
 		} catch {
 			continue;

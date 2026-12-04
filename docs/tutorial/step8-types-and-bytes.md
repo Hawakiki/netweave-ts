@@ -29,19 +29,20 @@ The build stops:
 <!-- docs:prints -->
 ```text
 src/shared/chat.ts:9:2 - error TS netweave: chat.shout is unreliable and a value of it can be 65542 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit. Something in it has no upper bound: a string, a buffer, an array or a map. Bound what it carries, as in nw.Str<0, 64> and nw.List<T, 0, 8>, or leave unreliable out
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#an-unreliable-channel-that-can-be-too-large
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unreliable-size
 
 9  shout: nw.event({ data: schema<Line>(), audience: nw.audience.everyone, unreliable: true }),
    ~~~~~
 
 src/shared/chat.ts:8:2 - warning TS netweave: chat.say is declared and nothing uses it
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
+  "unused" is "warn" by default; "off" turns these off, "error" stops the build on them
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unused-channel
 
 8  say: nw.signal({ data: schema<Line>(), rate: 2 }),
    ~~~
 
 src/shared/chat.ts:9:2 - warning TS netweave: chat.shout is declared and nothing uses it
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unused-channel
 
 9  shout: nw.event({ data: schema<Line>(), audience: nw.audience.everyone, unreliable: true }),
    ~~~~~
@@ -74,13 +75,14 @@ npx rbxtsc
 <!-- docs:prints -->
 ```text
 src/shared/chat.ts:8:2 - warning TS netweave: chat.say is declared and nothing uses it
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
+  "unused" is "warn" by default; "off" turns these off, "error" stops the build on them
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unused-channel
 
 8  say: nw.signal({ data: schema<Line>(), rate: 2 }),
    ~~~
 
 src/shared/chat.ts:9:2 - warning TS netweave: chat.shout is declared and nothing uses it
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unused-channel
 
 9  shout: nw.event({ data: schema<Line>(), audience: nw.audience.everyone, unreliable: true }),
    ~~~~~

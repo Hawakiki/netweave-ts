@@ -5,7 +5,8 @@
 	    node tools/check-docs.mjs snippets    every code block of the pages is marked, and is what its mark says
 	    node tools/check-docs.mjs types       tests/docs/types: what the pages say compiles, and what they say does not
 	    node tools/check-docs.mjs reference   the reference pages against the transformer and the declarations, both ways,
-	                                          and the link of each diagnostic to a heading of build-diagnostics.md
+	                                          and the link of each diagnostic to a fixed name (`<a id>`) of
+	                                          build-diagnostics.md
 	    node tools/check-docs.mjs tutorial    the tutorial, its worked example and its mistakes, followed in empty folders:
 	                                          installed, built, played
 
@@ -33,7 +34,12 @@
 	and a table can be marked the same way: docs:vocabulary, docs:names, docs:pins, docs:plugin-keys,
 	docs:rules, docs:limits and docs:sizes.
 	`snippets` also fails on a link to a file that is not there, on a relative link in the README of a
-	package, which is also its page on npm, and on a review remark left in a page, `<!-- 지적: ... -->`.
+	package, which is also its page on npm, on a picture taken from raw.githubusercontent.com that is no
+	file of this repository, and on a review remark left in a page, `<!-- 지적: ... -->`.
+
+	The link under a diagnostic names the version of the transformer that printed it. A page shows one
+	such link as it was printed once, and `tutorial` reads the version in it as the present one, so a
+	release does not have to edit every block of output (PRINTED_LINK).
 
 	The example comes first. examples/tutorial is the project the tutorial arrives at, and the last
 	docs:file of each path has to be that file byte for byte, so the pages cannot show code that is not
@@ -89,6 +95,16 @@ const LOCAL = new Map([
 	["rbxts-transformer-netweave", { tarball: at("tests", "consumer-macro", "transformer.tgz"), manifest: at("packages", "netweave-transformer", "package.json"), stage: "consumer.mjs macro-pack" }],
 ]);
 
+/*
+	The link under a diagnostic, as a page shows it in printed output: to a fixed name of the page of
+	build diagnostics, at the tag of the version that printed it (diagnostics.ts). SHOWN_LINK reads
+	the tag and the name. PRINTED_LINK takes the link apart around the version, for `tutorial`, which
+	reads whatever version a page shows as the one this checkout packs: the pages then stay as they are
+	when the version goes up.
+*/
+const SHOWN_LINK = /https:\/\/github\.com\/Hawakiki\/netweave-ts\/blob\/([^/\s]+)\/docs\/reference\/build-diagnostics\.md#([A-Za-z0-9_-]+)/g;
+const PRINTED_LINK = /(https:\/\/github\.com\/Hawakiki\/netweave-ts\/blob\/v)\d+\.\d+\.\d+[^/\s]*(\/docs\/reference\/build-diagnostics\.md#)/g;
+
 const problems = [];
 const fail = message => problems.push(message);
 
@@ -110,6 +126,9 @@ function listFiles(folder) {
 
 /* A link into this repository as GitHub serves it: whether it is a folder (tree) or a file (blob), and the path. */
 const REPOSITORY_LINK = /^https:\/\/github\.com\/Hawakiki\/netweave-ts\/(blob|tree)\/main\/([^?\s]+)$/;
+/* A file of this repository as raw.githubusercontent.com serves it from main: what a picture in a package's README is. */
+const RAW = "https://raw.githubusercontent.com/Hawakiki/netweave-ts/";
+const RAW_LINK = /^https:\/\/raw\.githubusercontent\.com\/Hawakiki\/netweave-ts\/main\/([^?#\s]+)$/;
 
 const packageReadmes = () => [at("packages", "netweave", "README.md"), at("packages", "netweave-transformer", "README.md")];
 /* The README of the repository and its translation: GitHub shows them and npm does not, so their links may be relative. */
@@ -359,6 +378,15 @@ function snippets() {
 		const targets = [...text.matchAll(/\]\(([^)\s]+)\)|^\s*\[[^\]]+\]:\s*(\S+)|\b(?:href|src)="([^"]+)"/gm)].map(match => match[1] ?? match[2] ?? match[3]);
 		for (const target of targets) {
 			if (target.startsWith("#")) continue;
+			if (target.startsWith(RAW)) {
+				/* npm shows a README away from the repository, so a picture in it is fetched from here by its whole address. */
+				links += 1;
+				const raw = RAW_LINK.exec(target);
+				const to = raw ? at(...raw[1].split("/")) : undefined;
+				if (to === undefined) fail(`${relative(file)} shows ${target}; a file of this repository is ${RAW}main/<path>`);
+				else if (!fs.existsSync(to) || !fs.statSync(to).isFile()) fail(`${relative(file)} shows ${target}, and this repository has no file ${raw[1]}`);
+				continue;
+			}
 			const whole = REPOSITORY_LINK.exec(target);
 			if (/^[a-z]+:/.test(target) && !whole) continue;
 			links += 1;
@@ -450,7 +478,7 @@ function types() {
 */
 const NOT_MESSAGES = new Map([
 	/* ["the text as it is read", "why it is not something a build prints"] */
-	["see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#‹›", "the link under every diagnostic, which referenceLinks holds to the headings of the page"],
+	["https://github.com/Hawakiki/netweave-ts/blob/‹›/docs/reference/build-diagnostics.md", "the page every diagnostic links to, at the tag of the transformer's version; referenceLinks holds each link to a fixed name of the page"],
 ]);
 
 function transformerMessages() {
@@ -570,12 +598,13 @@ const isDiagnostic = node =>
 
 /*
 	Whether the text of such a literal is what `linked` makes of it, or the literal is the chain `linked`
-	itself makes: then the link is there.
+	itself makes: then the link is there. Or it is another place of a diagnostic, which `relatedTo` makes
+	for the three functions and which is printed under the diagnostic that has the link.
 */
 function isLinked(node) {
 	const text = node.properties.find(one => one.name !== undefined && ts.isIdentifier(one.name) && one.name.text === "messageText");
 	if (text !== undefined && ts.isPropertyAssignment(text) && ts.isCallExpression(text.initializer) && ts.isIdentifier(text.initializer.expression) && text.initializer.expression.text === "linked") return true;
-	for (let up = node.parent; up !== undefined; up = up.parent) if (ts.isFunctionDeclaration(up)) return up.name?.text === "linked";
+	for (let up = node.parent; up !== undefined; up = up.parent) if (ts.isFunctionDeclaration(up)) return up.name?.text === "linked" || up.name?.text === "relatedTo";
 	return false;
 }
 
@@ -610,12 +639,86 @@ function headingsOf(file) {
 }
 
 /*
-	Every diagnostic links to a heading of docs/reference/build-diagnostics.md, and one whose text is
-	written where it is made links to the section that lists that text.
+	The anchors of headings that rbxts-transformer-netweave 0.1.1 links to, on main. It is installed
+	and its links are not ours to change, so these headings stay worded as they are. From 0.1.2 a
+	diagnostic links to a fixed name at the tag of its own version, and a heading may then be worded
+	again in a later one.
+*/
+const HEADINGS_OF_0_1_1 = [
+	"the-wrong-typescript-or-roblox-ts",
+	"the-wrong-rbxtsnetweave",
+	"the-plugins-entry",
+	"the-rojo-project",
+	"an-incremental-build",
+	"a-script-left-behind-in-watch-mode",
+	"the-transformer-itself-failed",
+	"macros",
+	"schemat-a-type-with-no-schema",
+	"where-a-namespace-is-declared",
+	"where-netweave-is-configured",
+	"an-unreliable-channel-that-can-be-too-large",
+	"a-channel-the-program-does-not-use-from-both-ends",
+	"the-option",
+	"where-a-decorator-goes",
+	"one-handler-for-a-channel",
+	"the-constructor",
+	"a-class-nothing-constructs",
+	"a-key-a-channel-or-nwconfigure-does-not-have",
+	"a-method-the-decorator-refuses",
+];
+
+/*
+	The fixed names of the page of build diagnostics: each `<a id="name"></a>` on a line of its own,
+	by name, with the anchor of the heading it stands above. A diagnostic links to a name and not to
+	a heading's anchor, which changes with the heading's words (PLAN-M4 D-6).
+*/
+function namesOf(file, { anchors, under }) {
+	const lines = read(file).split("\n");
+	const names = new Map();
+	lines.forEach((line, index) => {
+		if (!line.includes("<a id")) return;
+		const where = `${relative(file)}:${index + 1}`;
+		const found = /^<a id="([a-z][a-z0-9-]*)"><\/a>$/.exec(line);
+		if (!found) return fail(`${where} has an <a id> that is not a line of its own of the form <a id="a-name"></a>, so it is not read as the name of a section`);
+		const [, name] = found;
+		let below = index + 1;
+		while (below < lines.length && lines[below].trim() === "") below += 1;
+		if (below === lines.length || !/^#{1,6} /.test(lines[below])) return fail(`${where} names "${name}", and what is under it is not a heading; the name goes right above the heading of its section`);
+		if (names.has(name)) return fail(`${where} names "${name}", which ${relative(file)} has above another heading already`);
+		if (anchors.has(name)) return fail(`${where} names "${name}", which is also the anchor of a heading of the page; a link to it could lead to either`);
+		names.set(name, under[below]);
+	});
+	return names;
+}
+
+/* The members of `Section` in diagnostics.ts: the names a diagnostic can link to. */
+function sectionsDeclared() {
+	const file = path.join(transformerSource, "diagnostics.ts");
+	const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.ESNext, true);
+	const alias = source.statements.find(one => ts.isTypeAliasDeclaration(one) && one.name.text === "Section");
+	const members = alias === undefined ? [] : ts.isUnionTypeNode(alias.type) ? alias.type.types : [alias.type];
+	const found = members.map(one => (ts.isLiteralTypeNode(one) && ts.isStringLiteral(one.literal) ? one.literal.text : undefined));
+	if (found.length === 0 || found.includes(undefined)) stop(`${relative(file)} has no type Section that is a union of string literals; this has to learn how the sections are named now`);
+	return found;
+}
+
+/*
+	Every diagnostic links to a fixed name of docs/reference/build-diagnostics.md, the names are the
+	ones `Section` has, and a diagnostic whose text is written where it is made links to the name of the
+	section that lists that text. The headings an installed 0.1.1 links to are still there, and a
+	link shown in a page, as printed output, names a section too.
 */
 function referenceLinks(calls, written) {
 	const page = at("docs", "reference", "build-diagnostics.md");
-	const { anchors, under } = headingsOf(page);
+	const headings = headingsOf(page);
+	const { anchors, under } = headings;
+	const names = namesOf(page, headings);
+	const declared = sectionsDeclared();
+	for (const name of declared) if (!names.has(name)) fail(`Section in diagnostics.ts has "${name}", and ${relative(page)} has no <a id="${name}"></a> above a heading`);
+	for (const name of names.keys()) if (!declared.includes(name)) fail(`${relative(page)} names "${name}", which Section in diagnostics.ts does not have, so no diagnostic links to it`);
+	for (const anchor of HEADINGS_OF_0_1_1) {
+		if (!anchors.has(anchor)) fail(`${relative(page)} has no heading with the anchor #${anchor} any more, and rbxts-transformer-netweave 0.1.1 links to it; word the heading as it was`);
+	}
 	let links = 0;
 	for (const one of calls) {
 		if (one.unlinked) {
@@ -628,16 +731,33 @@ function referenceLinks(calls, written) {
 		}
 		for (const section of one.sections) {
 			links += 1;
-			if (!anchors.has(section)) fail(`${one.where} links to #${section}, and ${relative(page)} has no heading of that anchor`);
+			if (!names.has(section)) fail(`${one.where} links to #${section}, and ${relative(page)} has no <a id="${section}"></a> above a heading`);
 		}
 		const listed = one.text === undefined ? undefined : written.get(one.text);
 		const at_ = listed === undefined ? undefined : /^(.*):(\d+)$/.exec(listed);
 		if (at_ === undefined || at_ === null || at_[1] !== relative(page)) continue;
 		const section = under[Number(at_[2]) - 1];
-		if (!one.sections.includes(section)) fail(`${one.where} links to #${one.sections.join(" or #")}, and ${listed} lists its text under #${section}`);
+		if (!one.sections.some(name => names.get(name) === section)) {
+			const named = [...names].filter(([, anchor]) => anchor === section).map(([name]) => `#${name}`);
+			fail(`${one.where} links to #${one.sections.join(" or #")}, and ${listed} lists its text in the section ${named.join(" or ") || `under #${section}, which has no name`}`);
+		}
 	}
 	if (calls.length < 20) stop(`only ${calls.length} diagnostics are made in ${relative(transformerSource)}; this has to learn how they are made now`);
-	return `${links} links of ${calls.length} diagnostics to ${relative(page)}`;
+
+	/* A page that shows a diagnostic shows its link. Most of those blocks are a form and nothing builds them, so the name is held here. */
+	let shown = 0;
+	for (const file of pages()) {
+		read(file)
+			.split("\n")
+			.forEach((line, index) => {
+				for (const [, tag, name] of line.matchAll(SHOWN_LINK)) {
+					shown += 1;
+					if (!/^v\d+\.\d+\.\d+/.test(tag)) fail(`${relative(file)}:${index + 1} shows a diagnostic's link at ${tag}, and a diagnostic links to the page at the tag of its version, as in blob/v0.1.2/`);
+					if (!names.has(name)) fail(`${relative(file)}:${index + 1} shows a link to #${name}, and ${relative(page)} has no <a id="${name}"></a> above a heading`);
+				}
+			});
+	}
+	return `${links} links of ${calls.length} diagnostics to the ${names.size} fixed names of ${relative(page)}, and ${shown} links shown in the pages`;
 }
 
 function referenceMessages(all) {
@@ -869,6 +989,17 @@ function shownOf(output) {
 	return lines;
 }
 
+/*
+	A line a page shows as printed, with the link under a diagnostic at the version of the transformer
+	this checkout packs, whatever version the page was written at. What the build prints is compared
+	as it is, so a link at another version, or at none, still fails.
+*/
+let packed;
+function atThisVersion(line) {
+	packed ??= JSON.parse(read(LOCAL.get("rbxts-transformer-netweave").manifest)).version;
+	return line.replace(PRINTED_LINK, (_, before, after) => `${before}${packed}${after}`);
+}
+
 /* The lines among them that open a diagnostic. */
 function diagnosticsIn(output) {
 	return shownOf(output).filter(line => /^(\S+:\d+:\d+ - )?(error|warning) TS/.test(line.trim()));
@@ -950,7 +1081,7 @@ async function follow(folder, parts, env, counts) {
 		} else if (part.kind === "prints") {
 			if (last === undefined) stop(`${where} says what commands print, and no commands come before it`);
 			const got = shownOf(last.output);
-			const want = shownOf(part.lines.join("\n"));
+			const want = shownOf(part.lines.join("\n")).map(atThisVersion);
 			if (part.argument === "among") {
 				/* A long output, of which the page shows the lines that matter: they are in it, together and in that order. */
 				const found = got.some((_, index) => want.every((line, offset) => got[index + offset] === line));

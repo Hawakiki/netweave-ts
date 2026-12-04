@@ -124,35 +124,35 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		const visit = (node: ts.Node): void => {
 			if (ts.isTypeNode(node) || ts.isImportDeclaration(node)) return;
 			if (ts.isExportDeclaration(node) && node.exportClause === undefined && isMacrosModule(ts, node.moduleSpecifier)) {
-				diagnostics.push(nodeDiagnostic(node, loads("export *"), "macros"));
+				diagnostics.push(nodeDiagnostic(node, loads("export *"), "macro-use"));
 				return;
 			}
 			if (ts.isExportSpecifier(node)) {
 				const name = node.propertyName ?? node.name;
 				const symbol = checker.getSymbolAtLocation(name);
-				if (isMacro(symbol) || isModule(symbol)) diagnostics.push(nodeDiagnostic(node, loads(`${name.text}, re-exported,`), "macros"));
+				if (isMacro(symbol) || isModule(symbol)) diagnostics.push(nodeDiagnostic(node, loads(`${name.text}, re-exported,`), "macro-use"));
 				return;
 			}
 			/* `macros.schema<T>()`, through `import * as macros`. */
 			if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && isModule(checker.getSymbolAtLocation(node.expression))) {
 				const name = node.name.text;
 				const parent = node.parent;
-				if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name), "macros"));
+				if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name), "macro-use"));
 				else if (ts.isCallExpression(parent) && parent.expression === node) calls.push({ node: parent, macro: name });
-				else diagnostics.push(nodeDiagnostic(node, notCalled(name), "macros"));
+				else diagnostics.push(nodeDiagnostic(node, notCalled(name), "macro-use"));
 				return;
 			}
 			if (ts.isIdentifier(node)) {
 				const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
 				const symbol = shorthand ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
 				if (isModule(symbol)) {
-					diagnostics.push(nodeDiagnostic(node, notValue, "macros"));
+					diagnostics.push(nodeDiagnostic(node, notValue, "macro-use"));
 				} else if (isMacro(symbol)) {
 					const name = target(symbol)?.name ?? node.text;
 					const parent = node.parent;
-					if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name), "macros"));
+					if (!MACROS.includes(name)) diagnostics.push(nodeDiagnostic(node, unknownMacro(name), "macro-use"));
 					else if (ts.isCallExpression(parent) && parent.expression === node) calls.push({ node: parent, macro: name });
-					else diagnostics.push(nodeDiagnostic(node, notCalled(name), "macros"));
+					else diagnostics.push(nodeDiagnostic(node, notCalled(name), "macro-use"));
 				}
 				return;
 			}
@@ -169,7 +169,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 		if (schemas.length > 0) {
 			const found = vocabularyFor();
 			if (typeof found === "string") {
-				for (const call of schemas) diagnostics.push(nodeDiagnostic(call.node, `${NAME} cannot compile ${call.macro}: ${found}`, "the-transformer-itself-failed"));
+				for (const call of schemas) diagnostics.push(nodeDiagnostic(call.node, `${NAME} cannot compile ${call.macro}: ${found}`, "transformer-failure"));
 				continue;
 			}
 
@@ -178,7 +178,7 @@ export function compileMacros(ts: Ts, program: ts.Program, files: readonly ts.So
 			for (const call of schemas) {
 				const done = compileCall(ts, checker, found, binding.name, call);
 				if ("text" in done) {
-					if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done.text, done.ofType ? "schemat-a-type-with-no-schema" : "macros"));
+					if (!explained(call.node)) diagnostics.push(nodeDiagnostic(call.node, done.text, done.ofType ? "no-schema" : "macro-use"));
 					continue;
 				}
 				compiled.set(call.node, done.typed);

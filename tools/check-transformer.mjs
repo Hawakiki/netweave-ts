@@ -59,6 +59,12 @@
 	`// expect: netweave <words of the message>` for an error of the transformer and `// warn: netweave
 	<words>` for a warning. A build has to report each of those exactly once, and nothing else.
 
+	What is printed under a diagnostic of the transformer is held too, wherever one is compared
+	(printedShape): its link to the reference is the last line under it, at the tag of the transformer's
+	version, and a sentence that names another place shows that place as a second code frame (PLAN-M4
+	D-1, D-5). `unused` and `handlers-heard` hold the line of the "unused" setting to the first diagnostic
+	that setting decides (D-4).
+
 	roblox-ts takes node_modules from the folder of its tsconfig.json (PLAN-M0 D-11), so each build
 	writes tsconfig.transformer.<build>.json to the root and deletes it afterwards. Everything else a
 	build writes goes under tests/transformer/out/<build>. The stages follow tools/consumer.mjs: each
@@ -218,22 +224,140 @@ function rbxtsc(fixture, name, withIt, extra = [], source = path.join(fixtures, 
 const sourcesOf = fixture => listFiles(path.join(fixtures, fixture)).filter(file => file.endsWith(".ts"));
 const luauOf = game => listFiles(game).filter(file => file.endsWith(".luau"));
 
-/* What rbxtsc printed, one diagnostic per entry: `file:line:column - error TS2322: ...` or no place at all. */
+/*
+	What rbxtsc printed, one diagnostic per entry: `file:line:column - error TS2322: ...` or no place at all.
+
+	With each, the rest of what was printed of it. `under` is the lines of its chain, which TypeScript
+	prints two spaces in right under the first line: for a diagnostic of the transformer its notes and
+	then its link (diagnostics.ts). `related` is the places of its related information, each printed
+	after the code frame as a second one: the place two spaces in, the frame, and the words that say
+	what the place is four spaces in.
+*/
 function diagnosticsOf(output) {
 	const found = [];
+	let current;
+	let chain = false;
+	let place;
 	for (const line of output.split(/\r?\n/)) {
 		const placed = /^(\S.*?):(\d+):\d+ - (error|warning|suggestion|message) TS(.+?): (.*)$/.exec(line);
 		const placeless = /^(error|warning|suggestion|message) TS(.+?): (.*)$/.exec(line);
-		if (placed) {
-			const [, file, number, category, code, message] = placed;
-			found.push({ file: file.replaceAll("\\", "/"), line: Number(number), category, code: code.trim(), message });
-		} else if (placeless) {
-			const [, category, code, message] = placeless;
-			found.push({ file: "(no file)", line: 0, category, code: code.trim(), message });
+		if (placed || placeless) {
+			const [file, number, category, code, message] = placed ? placed.slice(1) : ["(no file)", 0, ...placeless.slice(1)];
+			current = { file: file.replaceAll("\\", "/"), line: Number(number), category, code: code.trim(), message, under: [], related: [] };
+			found.push(current);
+			[chain, place] = [true, undefined];
+			continue;
+		}
+		if (current === undefined) continue;
+		if (chain) {
+			if (/^ {2}\S/.test(line)) current.under.push(line.slice(2));
+			else chain = false;
+			continue;
+		}
+		const elsewhere = /^ {2}(\S.*?):(\d+):\d+$/.exec(line);
+		if (elsewhere) {
+			place = { file: elsewhere[1].replaceAll("\\", "/"), line: Number(elsewhere[2]), words: undefined };
+			current.related.push(place);
+		} else if (place !== undefined && /^ {4}\S/.test(line)) {
+			/* The line of source comes first and the words last, so the last line of this indent is the words. */
+			place.words = line.slice(4);
 		}
 	}
 	return found;
 }
+
+/* What the transformer's package.json says its version is: the tag its diagnostics link to. */
+const VERSION = JSON.parse(fs.readFileSync(path.join(transformer, "package.json"), "utf8")).version;
+/* The last line under each of the transformer's diagnostics: the page at the tag of its own version, and a fixed name of the page. */
+const LINK = new RegExp(`^see https://github\\.com/Hawakiki/netweave-ts/blob/v${VERSION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/docs/reference/build-diagnostics\\.md#[a-z][a-z0-9-]*$`);
+
+/*
+	The sentences that name another place, the places each names, and the words under the second code
+	frame that shows one (PLAN-M4 D-5). A place is a file, or a file and a line.
+*/
+const ELSEWHERE_SAID = [
+	{ name: "two handlers", sentence: /^(\S+) is given a handler here and at (.+?)\. A channel has one/, places: said => said[2].split(" and "), words: (said, count) => `${count === 1 ? "the other" : "another"} handler of ${said[1]}` },
+	{ name: "two namespaces", sentence: /^the namespace "(.+?)" is declared here and in (.+?)\. A channel id/, places: said => said[2].split(" and "), words: (said, count) => `${count === 1 ? "the other" : "another"} namespace "${said[1]}"` },
+	{ name: "two configurations", sentence: /^(\S+) configures netweave when it loads too/, places: said => [said[1]], words: () => "the other nw.configure" },
+	{ name: "a declaration loaded first", sentence: /^this module configures netweave and loads (\S+), which declares a namespace/, places: said => [said[1]], words: () => "the declaration that runs first" },
+	{ name: "a declaration written first", sentence: /^nw\.configure comes after nw\.namespace\(/, places: (_, one) => [one.file], words: () => "the declaration that runs first" },
+];
+
+/*
+	How each diagnostic of the transformer is printed, whatever it says: the link is the last line under
+	it and no other line is one, and when its sentence names other places, each is shown as a second
+	code frame with the words that say what it is, and nothing else is shown so. Gives the names of the
+	sentences it met, for a stage to hold to what its fixture has.
+*/
+function printedShape(found) {
+	const problems = [];
+	const met = [];
+	for (const one of found.filter(one => one.code === "netweave")) {
+		const links = one.under.filter(line => LINK.test(line)).length;
+		if (links !== 1 || !LINK.test(one.under.at(-1) ?? "")) problems.push(`${where(one)} has to end with its link to the reference, at v${VERSION}, and under it is printed: ${one.under.join(" | ") || "nothing"}`);
+		const rule = ELSEWHERE_SAID.find(other => other.sentence.test(one.message));
+		const shown = one.related.map(place => `${place.file}:${place.line} "${place.words}"`).join(", ") || "nothing";
+		if (rule === undefined) {
+			if (one.related.length > 0) problems.push(`${where(one)} shows ${shown} as a second code frame, and its sentence is not one of those known to name another place: ${one.message}`);
+			continue;
+		}
+		met.push(rule.name);
+		const said = rule.sentence.exec(one.message);
+		const places = rule.places(said, one);
+		const words = rule.words(said, places.length);
+		const left = [...one.related];
+		for (const place of places) {
+			const index = left.findIndex(other => (other.file === place || `${other.file}:${other.line}` === place) && other.words === words);
+			if (index === -1) problems.push(`${where(one)} names ${place} in its sentence, and has to show it as a second code frame with "${words}" under it; it shows ${shown}`);
+			else left.splice(index, 1);
+		}
+		if (left.length > 0) problems.push(`${where(one)} shows ${shown}, which is more than the ${places.length} its sentence names`);
+	}
+	return { problems, met };
+}
+
+/*
+	The stage's fixture has each of `names`, so that a sentence that stopped being printed cannot pass
+	for a second frame that is there; and one of its diagnostics names two other places, which are the
+	words "another" in place of "the other".
+*/
+function expectElsewhere(build, names) {
+	const found = diagnosticsOf(build.output);
+	const { met } = printedShape(found);
+	const missing = names.filter(name => !met.includes(name));
+	const folder = relative(path.dirname(build.project));
+	if (missing.length > 0) fail(`${folder} printed no diagnostic of ${missing.join(", ")}, each of which names another place and shows it\n${build.output}`);
+	if (!found.some(one => one.related.length > 1)) fail(`${folder} printed no diagnostic that shows two other places, so nothing shows three of one name\n${build.output}`);
+	return names.length;
+}
+
+/* The line that says where "unused" stands, by what the plugins entry gives (index.ts unusedLine, PLAN-M4 D-4). */
+const SETTING = {
+	default: '"unused" is "warn" by default; "off" turns these off, "error" stops the build on them',
+	warn: '"unused" is "warn" in the tsconfig plugins entry; "off" turns these off, "error" stops the build on them',
+	error: '"unused" is "error" in the tsconfig plugins entry; "warn" lets the build go on',
+};
+
+/*
+	`under` is, for each diagnostic that "unused" decides and in the order a build reports them, the
+	lines under its message. The first has the line of the setting between its message and its link,
+	and each of the others has its link alone: said once, as the first of them all.
+*/
+function expectSettingLine(under, setting, what) {
+	const problems = [];
+	if (under.length < 2) problems.push(`only ${under.length} diagnostics, so nothing shows that the line is not under every one`);
+	under.forEach((lines, index) => {
+		const wanted = index === 0 ? [SETTING[setting]] : [];
+		const notes = lines.slice(0, -1);
+		if (!LINK.test(lines.at(-1) ?? "") || notes.join("\n") !== wanted.join("\n")) {
+			problems.push(`diagnostic ${index + 1} has to have ${index === 0 ? `the line \`${wanted[0]}\` and then its link` : "its link alone"} under it, and has: ${lines.join(" | ") || "nothing"}`);
+		}
+	});
+	if (problems.length > 0) fail(`${what}:\n  ${problems.join("\n  ")}`);
+}
+
+/* The lines under the message of a diagnostic the factory returned, as diagnosticsOf gives them for one that was printed. */
+const underOf = diagnostic => textOf(diagnostic).split("\n").slice(1).map(line => line.replace(/^ {2}/, ""));
 
 /*
 	The `// expect: <code>`, `// warn: <code>` and `// note: netweave <words>` markers of a fixture. A note
@@ -262,9 +386,9 @@ function expectedOf(fixture) {
 
 const where = one => `${one.file}:${one.line} TS${one.code}`;
 
-/* Each expected diagnostic exactly once, in its category and with its words, and no other. */
+/* Each expected diagnostic exactly once, in its category and with its words, and no other; and each of the transformer's printed as one is. */
 function compare(found, expected, build) {
-	const problems = [];
+	const problems = [...printedShape(found).problems];
 	for (const want of expected) {
 		const count = found.filter(one => where(one) === where(want)).length;
 		if (count !== 1) problems.push(`${where(want)} was reported ${count} times, where it has to be once`);
@@ -338,8 +462,6 @@ function compilerOptions(source, game, more = {}) {
 
 const textOf = diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
 const firstLineOf = diagnostic => textOf(diagnostic).split("\n")[0];
-/* The line under each of the transformer's diagnostics, as TypeScript indents the next of a chain. */
-const LINK = /^ {2}see https:\/\/github\.com\/Hawakiki\/netweave-ts\/blob\/main\/docs\/reference\/build-diagnostics\.md#[a-z0-9-]+$/;
 
 // Stages --------------------------------------------------------------------------------------------
 
@@ -492,14 +614,14 @@ function versions() {
 			problems.push(`${one.name}: threw ${error.stack}`);
 			continue;
 		}
-		/* The message is the first line; the line under it is the link to the reference (diagnostics.ts). */
+		/* The message is the first line; the last line under it is the link to the reference (diagnostics.ts). */
 		const texts = diagnostics.map(firstLineOf);
 		const matches = (want, text) => (typeof want === "string" ? text.startsWith(want) : want.test(text));
 		if (texts.length !== one.expect.length || !one.expect.every((want, index) => matches(want, texts[index]))) {
 			problems.push(`${one.name}: reported ${texts.length === 0 ? "nothing" : diagnostics.map(diagnostic => `"${textOf(diagnostic)}"`).join(", ")}`);
 		} else if (diagnostics.some(diagnostic => diagnostic.category !== ts.DiagnosticCategory.Error)) {
 			problems.push(`${one.name}: reported something that is not an error`);
-		} else if (!diagnostics.every(diagnostic => LINK.test(textOf(diagnostic).split("\n")[1] ?? ""))) {
+		} else if (!diagnostics.every(diagnostic => LINK.test(underOf(diagnostic).at(-1) ?? ""))) {
 			problems.push(`${one.name}: reported a diagnostic with no link to the reference under it: ${diagnostics.map(diagnostic => `"${textOf(diagnostic)}"`).join(", ")}`);
 		}
 	}
@@ -693,12 +815,12 @@ function refusing(fixture, settings = true) {
 	expectFailure(withIt, fixture);
 	const expected = expectedOf(fixture);
 	compare(diagnosticsOf(withIt.output), expected, withIt);
-	return expected;
+	return { expected, build: withIt };
 }
 
 /* (X4) Each use the type cannot refuse is refused by the build, once, on its line. */
 function refused() {
-	return `${refusing("refused").length} refusals, each once where it is`;
+	return `${refusing("refused").expected.length} refusals, each once where it is`;
 }
 
 /*
@@ -706,13 +828,14 @@ function refused() {
 	once, on its line. Without the warnings of N3, which this fixture would earn on every channel.
 */
 function declared() {
-	const expected = refusing("declared", { unused: "off" });
-	return `${expected.length} refusals, each once where it is, and none for a configuration inside a function`;
+	const { expected, build } = refusing("declared", { unused: "off" });
+	const shown = expectElsewhere(build, ["two namespaces", "two configurations", "a declaration loaded first", "a declaration written first"]);
+	return `${expected.length} refusals, each once where it is, and none for a configuration inside a function; the other place of ${shown} kinds of them shown as a second code frame`;
 }
 
 /* (N2) Each unreliable channel that can be over its side's limit, once, at its key. */
 function limits() {
-	const expected = refusing("limits", { unused: "off" });
+	const { expected } = refusing("limits", { unused: "off" });
 	return `${expected.length} channels over the limit, each once; none for one at the limit, a map of few keys, or what the build cannot read`;
 }
 
@@ -720,23 +843,35 @@ function limits() {
 	(N3) The build goes through, and warns once at each channel the program does not use from both
 	ends, and at no other: not at one used in a way it cannot follow. Then the same program with the
 	setting that makes those errors, and the one that turns them off.
+
+	(PLAN-M4 D-4) The first of them that rbxtsc prints, and no other, has the line that says where the
+	setting stands: by default as it is printed, and with "warn" and "error" written as the factory
+	reports them.
 */
 function unused() {
 	const withIt = rbxtsc("unused", "unused", true);
 	const expected = expectWarnings(withIt, "unused");
+	expectSettingLine(diagnosticsOf(withIt.output).map(one => one.under), "default", `tests/transformer/src/unused, as rbxtsc prints it\n${withIt.output}`);
 
 	const factory = loadTransformer().default;
 	const call = callerIn("unused", "3.0.0");
 	const options = compilerOptions(path.join(fixtures, "unused"), withIt.game);
 	const program = ts.createProgram(sourcesOf("unused"), options);
 	const reported = setting => ts.transform([], [call(factory, program, { transform: "x", rojo: relative(withIt.project), unused: setting }, { ts })], options).diagnostics ?? [];
+	const said = found => found.map(one => `${ts.DiagnosticCategory[one.category]} ${textOf(one)}`).join("\n");
 	const asErrors = reported("error");
 	if (asErrors.length !== expected.length || asErrors.some(one => one.category !== ts.DiagnosticCategory.Error)) {
-		fail(`with "unused": "error", ${expected.length} errors are expected, and it reported\n${asErrors.map(one => `${ts.DiagnosticCategory[one.category]} ${textOf(one)}`).join("\n")}`);
+		fail(`with "unused": "error", ${expected.length} errors are expected, and it reported\n${said(asErrors)}`);
 	}
+	expectSettingLine(asErrors.map(underOf), "error", `tests/transformer/src/unused with "unused": "error"\n${said(asErrors)}`);
+	const written = reported("warn");
+	if (written.length !== expected.length || written.some(one => one.category !== ts.DiagnosticCategory.Warning)) {
+		fail(`with "unused": "warn", ${expected.length} warnings are expected, and it reported\n${said(written)}`);
+	}
+	expectSettingLine(written.map(underOf), "warn", `tests/transformer/src/unused with "unused": "warn"\n${said(written)}`);
 	const off = reported("off");
 	if (off.length > 0) fail(`with "unused": "off" it still reported\n${off.map(textOf).join("\n")}`);
-	return `${expected.length} warnings, each once at its channel, and the game is built; the same ${expected.length} as errors with "unused": "error", none with "off"`;
+	return `${expected.length} warnings, each once at its channel, and the game is built; the same ${expected.length} as errors with "unused": "error", none with "off"; the line of the setting under the first alone, by default and with "warn" and "error" written`;
 }
 
 /*
@@ -1257,6 +1392,8 @@ function unbound() {
 	expectFailure(withIt, "unbound");
 	const expected = expectedOf("unbound");
 	compare(diagnosticsOf(withIt.output), expected, withIt);
+	/* (PLAN-M4 D-5) The other handler of a channel that has two, and each of the others of one that has three, as a second code frame. */
+	expectElsewhere(withIt, ["two handlers"]);
 
 	const plain = rbxtscDecorated("bound", "unbound-plain", { unused: "off" }, [], {});
 	expectFailure(plain, "bound");
@@ -1270,7 +1407,7 @@ function unbound() {
 	if (theirs < ATTACHED.server + ATTACHED.client) fail(`TypeScript refused ${theirs} decorators of the bound fixture, which has ${ATTACHED.server + ATTACHED.client} of netweave's\n${plain.output}`);
 	const own = expected.filter(one => one.code === "netweave" && one.category === "error").length;
 	const notes = expected.filter(one => one.category === "message").length;
-	return `${own} refusals of the build's and ${expected.length - own - notes} of TypeScript's, each once where it is, and ${notes} lines after TypeScript's; without experimentalDecorators, one diagnostic that names it`;
+	return `${own} refusals of the build's and ${expected.length - own - notes} of TypeScript's, each once where it is, and ${notes} lines after TypeScript's; the other handlers of a channel shown as second code frames; without experimentalDecorators, one diagnostic that names it`;
 }
 
 /*
@@ -1279,10 +1416,16 @@ function unbound() {
 	never arrives, and of a class whose handlers attach in a constructor nothing calls. It warns of no
 	channel for being heard by a decorator alone, and of no class that is static, constructed or handed
 	on. Then the same program with the setting that makes those errors, and the one that turns them off.
+
+	(PLAN-M4 D-4) The class is the first of them that is printed, so it is the one with the line that
+	says where the setting stands, and no channel after it has the line.
 */
 function heard() {
 	const withIt = rbxtscDecorated("heard", "heard", true);
 	const expected = expectWarnings(withIt, "heard");
+	const printed = diagnosticsOf(withIt.output);
+	if (!printed[0].message.includes("has handlers")) fail(`the class nothing constructs is not the first warning of tests/transformer/src/heard, so nothing shows the line of the setting under one\n${withIt.output}`);
+	expectSettingLine(printed.map(one => one.under), "default", `tests/transformer/src/heard, as rbxtsc prints it\n${withIt.output}`);
 
 	const factory = loadTransformer().default;
 	const call = callerIn("heard", "3.0.0");
@@ -1296,7 +1439,7 @@ function heard() {
 	const off = reported("off");
 	if (off.length > 0) fail(`with "unused": "off" it still reported\n${off.map(textOf).join("\n")}`);
 	const classes = expected.filter(one => one.words.includes("has handlers")).length;
-	return `${expected.length - classes} channels and ${classes} class warned of, each once; none for a channel a decorator hears and something sends; errors with "unused": "error", none with "off"`;
+	return `${expected.length - classes} channels and ${classes} class warned of, each once; none for a channel a decorator hears and something sends; the line of the setting under the class, which is printed first, and under no channel; errors with "unused": "error", none with "off"`;
 }
 
 const handlers = path.join(out, "handlers");

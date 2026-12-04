@@ -325,8 +325,8 @@ const MUTATIONS = [
 	},
 	{
 		name: "query returns an optional",
-		find: "readonly returns: undefined extends nw.PayloadOf<R>\n",
-		replace: "readonly returns: undefined extends never\n",
+		find: "\t\t: undefined extends nw.PayloadOf<R>\n",
+		replace: "\t\t: undefined extends never\n",
 		quiet: ["P5"],
 	},
 	// The schema vocabulary and schema<T>() (PLAN-M1 D-6)

@@ -1,4 +1,6 @@
-# @rbxts/netweave
+<p align="center"><img src="https://raw.githubusercontent.com/Hawakiki/netweave-ts/main/docs/assets/logo.svg" width="96" alt="netweave"></p>
+
+<h1 align="center">@rbxts/netweave</h1>
 
 [netweave](https://github.com/Hawakiki/netweave) for roblox-ts: a networking library for Roblox in
 which a channel is declared once, with its payload, its rate and who may send it, and both sides

@@ -102,7 +102,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 			textDiagnostic(
 				`@listen and @handle of ${MACROS_MODULE} need "experimentalDecorators": true in compilerOptions of tsconfig.json: ` +
 					"roblox-ts compiles the decorators TypeScript calls experimental, and has no types for the others",
-				"the-option",
+				"experimental-decorators",
 			),
 		);
 		return { diagnostics, bound, plans };
@@ -147,7 +147,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 	for (const use of uses) {
 		const found = placed(use);
 		if (typeof found !== "string") bound.push(found);
-		else if (!explained(ts.isDecorator(use.node.parent) ? use.node.parent : use.node)) diagnostics.push(nodeDiagnostic(use.node, found, "where-a-decorator-goes"));
+		else if (!explained(ts.isDecorator(use.node.parent) ? use.node.parent : use.node)) diagnostics.push(nodeDiagnostic(use.node, found, "decorator-place"));
 	}
 
 	// H3, H4: the constructor the handlers attach at the end of ---------------------------------------
@@ -172,7 +172,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 						base,
 						`${name} has no constructor of its own, and its handlers attach at the end of one. The build writes one for a class that extends a plain name; ` +
 							`for ${base.getText()} write it yourself: constructor(...) { super(...); }`,
-						"the-constructor",
+						"handler-constructor",
 					),
 				);
 			}
@@ -182,7 +182,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 			if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
 			if (ts.isReturnStatement(node)) {
 				diagnostics.push(
-					nodeDiagnostic(node, `the constructor of ${name} returns here, and its handlers attach at the end of the constructor, which this never reaches. Leave a constructor of a class with @listen or @handle by its end`, "the-constructor"),
+					nodeDiagnostic(node, `the constructor of ${name} returns here, and its handlers attach at the end of the constructor, which this never reaches. Leave a constructor of a class with @listen or @handle by its end`, "handler-constructor"),
 				);
 				return;
 			}
@@ -201,7 +201,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 						root,
 						`${root.text} means something else inside the constructor of ${name}, where a parameter or a local of that name hides this one, ` +
 							`and the constructor is where @${one.macro} attaches. Rename the one in the constructor`,
-						"the-constructor",
+						"handler-constructor",
 					),
 				);
 			}
@@ -225,7 +225,7 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 								base,
 								`${name} attaches its handlers at the end of its own constructor, which is before a class that extends it has its fields: a packet that was waiting ` +
 									`would be handled by an object half made. Hold a ${name} instead of extending it`,
-								"the-constructor",
+								"handler-constructor",
 							),
 						);
 					}
@@ -253,8 +253,18 @@ export function compileHandlers(ts: Ts, program: ts.Program, files: readonly ts.
 	constructed (H5). Both are about channels and classes this can follow: a namespace held in a `const`
 	with its table written out, as for N3, and a class nothing takes as a value. What it cannot follow
 	it says nothing of.
+
+	H5 is as loud as `unused` says, and `setting` gives the line that says so, for the first diagnostic
+	of the build that the setting decides (index.ts).
 */
-export function checkBindings(program: ts.Program, reader: Reader, model: Model, bound: readonly Bound[], unused: Severity | "off"): ts.Diagnostic[] {
+export function checkBindings(
+	program: ts.Program,
+	reader: Reader,
+	model: Model,
+	bound: readonly Bound[],
+	unused: Severity | "off",
+	setting: () => readonly string[] = () => [],
+): ts.Diagnostic[] {
 	const ts = reader.ts;
 	const diagnostics: ts.Diagnostic[] = [];
 	if (bound.length === 0) return diagnostics;
@@ -282,21 +292,23 @@ export function checkBindings(program: ts.Program, reader: Reader, model: Model,
 
 	interface Attached {
 		readonly at: ts.Node;
+		/* What another handler's diagnostic shows of this one: where it starts, without the handler's body. */
+		readonly shown: ts.Node;
 		readonly name: string;
 		readonly decorated: boolean;
 	}
 	const attached = new Map<Channel, Attached[]>();
-	const attach = (view: ts.Expression, at: ts.Node, decorated: boolean): void => {
+	const attach = (view: ts.Expression, at: ts.Node, shown: ts.Node, decorated: boolean): void => {
 		const found = channelOf(view);
 		if (found === undefined) return;
-		attached.set(found.channel, [...(attached.get(found.channel) ?? []), { at, name: `${found.declared.name}.${found.channel.key}`, decorated }]);
+		attached.set(found.channel, [...(attached.get(found.channel) ?? []), { at, shown, name: `${found.declared.name}.${found.channel.key}`, decorated }]);
 	};
-	for (const one of bound) attach(one.view, one.decorator.expression, true);
+	for (const one of bound) attach(one.view, one.decorator.expression, one.decorator.expression, true);
 	for (const file of model.files) {
 		const visit = (node: ts.Node): void => {
 			if (ts.isTypeNode(node) || ts.isImportDeclaration(node)) return;
 			if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && (node.expression.name.text === "listen" || node.expression.name.text === "handle")) {
-				attach(node.expression.expression, node, false);
+				attach(node.expression.expression, node, node.expression, false);
 			}
 			ts.forEachChild(node, visit);
 		};
@@ -305,13 +317,17 @@ export function checkBindings(program: ts.Program, reader: Reader, model: Model,
 	for (const all of attached.values()) {
 		if (all.length < 2 || !all.some(one => one.decorated)) continue;
 		for (const one of all) {
-			const others = all.filter(other => other !== one).map(other => `${shortOf(program, other.at.getSourceFile())}:${lineOf(other.at)}`);
+			const others = all.filter(other => other !== one);
+			const places = others.map(other => `${shortOf(program, other.at.getSourceFile())}:${lineOf(other.at)}`);
+			const text = others.length === 1 ? `the other handler of ${one.name}` : `another handler of ${one.name}`;
 			diagnostics.push(
 				nodeDiagnostic(
 					one.at,
-					`${one.name} is given a handler here and at ${others.join(" and ")}. A channel has one, and the second to attach raises when it runs; ` +
+					`${one.name} is given a handler here and at ${places.join(" and ")}. A channel has one, and the second to attach raises when it runs; ` +
 						"keep one and fan out inside it",
-					"one-handler-for-a-channel",
+					"one-handler",
+					"error",
+					{ related: others.map(other => ({ node: other.shown, text })) },
 				),
 			);
 		}
@@ -348,8 +364,9 @@ export function checkBindings(program: ts.Program, reader: Reader, model: Model,
 				klass.name!,
 				`${name} has handlers that attach when it is constructed, and nothing in the program constructs it: ` +
 					`write new ${name}(...) where the game starts, or make the methods static`,
-				"a-class-nothing-constructs",
+				"unconstructed-class",
 				unused,
+				{ notes: setting() },
 			),
 		);
 	}

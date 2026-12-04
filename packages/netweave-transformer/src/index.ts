@@ -32,7 +32,7 @@
 */
 import type * as ts from "typescript";
 import { register, track } from "./declarations";
-import { describe, isError, NAME, textDiagnostic, type Severity, type Ts } from "./diagnostics";
+import { describe, isError, NAME, once, textDiagnostic, type Severity, type Ts } from "./diagnostics";
 import { bind, checkBindings, compileHandlers, type Bound, type HandlerPlan } from "./handlers";
 import { hintsOf } from "./hints";
 import { checkLimits, measure, type Measured } from "./limits";
@@ -92,7 +92,7 @@ function applying(ts: Ts | undefined, run: () => Outcome): Factory {
 		try {
 			outcome = run();
 		} catch (error) {
-			outcome = { diagnostics: [textDiagnostic(`${NAME} failed: ${describe(error)}`, "the-transformer-itself-failed")], ...NOTHING };
+			outcome = { diagnostics: [textDiagnostic(`${NAME} failed: ${describe(error)}`, "transformer-failure")], ...NOTHING };
 		}
 		for (const one of outcome.diagnostics) (context as Context).addDiagnostic(one);
 		return file => {
@@ -184,7 +184,7 @@ function versionProblem(ts: Ts, caller: string | undefined): ts.Diagnostic | und
 	return textDiagnostic(
 		`${NAME} needs TypeScript ${TYPESCRIPT} and roblox-ts ${ROBLOX_TS} exactly, and this build runs ` +
 			`TypeScript ${typescript} and roblox-ts ${robloxTs.seen}. Install those versions, or the version of ${NAME} made for these.`,
-		"the-wrong-typescript-or-roblox-ts",
+		"wrong-compiler",
 	);
 }
 
@@ -309,42 +309,63 @@ function libraryProblems(ts: Ts, program: ts.Program): ts.Diagnostic[] {
 		const fix = newer
 			? `install the ${NAME} released with it, npm install --save-dev ${NAME}@${version.prerelease ? text : series(version.core)}`
 			: `install the ${PEER} it works with, npm install ${PEER}@${series(range.from)}`;
-		problems.push(textDiagnostic(`${NAME} ${own.version} works with ${PEER} ${range.text}, and this build uses ${text}: ${fix}`, "the-wrong-rbxtsnetweave"));
+		problems.push(textDiagnostic(`${NAME} ${own.version} works with ${PEER} ${range.text}, and this build uses ${text}: ${fix}`, "wrong-netweave"));
 	}
 	return problems;
 }
 
 // The plugin entry ---------------------------------------------------------------------------------
 
-interface Settings {
-	readonly problems: ts.Diagnostic[];
-	readonly rojo: string | undefined;
-	readonly unused: Severity | "off";
+/* A setting of the plugins entry: its value, and whether the entry gives it or it is the default. */
+interface Setting<T> {
+	readonly value: T;
+	readonly written: boolean;
 }
 
+interface Settings {
+	readonly problems: ts.Diagnostic[];
+	/* Undefined when the entry does not give it. */
+	readonly rojo: string | undefined;
+	readonly unused: Setting<Severity | "off">;
+}
+
+const UNUSED_DEFAULT: Setting<Severity | "off"> = { value: "warn", written: false };
+
 function settingsOf(config: unknown): Settings {
-	if (config === undefined) return { problems: [], rojo: undefined, unused: "warn" };
+	if (config === undefined) return { problems: [], rojo: undefined, unused: UNUSED_DEFAULT };
 	if (typeof config !== "object" || config === null) {
-		return { problems: [textDiagnostic(`${NAME}: its tsconfig plugins entry is not an object`, "the-plugins-entry")], rojo: undefined, unused: "warn" };
+		return { problems: [textDiagnostic(`${NAME}: its tsconfig plugins entry is not an object`, "plugins-entry")], rojo: undefined, unused: UNUSED_DEFAULT };
 	}
 	const known = KEYS.map(key => `"${key}"`).join(", ");
 	const problems: ts.Diagnostic[] = [];
 	for (const key of Object.keys(config)) {
-		if (!KEYS.includes(key)) problems.push(textDiagnostic(`${NAME} does not know "${key}" in its tsconfig plugins entry; it knows ${known}`, "the-plugins-entry"));
+		if (!KEYS.includes(key)) problems.push(textDiagnostic(`${NAME} does not know "${key}" in its tsconfig plugins entry; it knows ${known}`, "plugins-entry"));
 	}
 	const rojo: unknown = (config as Record<string, unknown>)["rojo"];
 	if (rojo !== undefined && typeof rojo !== "string") {
-		problems.push(textDiagnostic(`${NAME}: "rojo" in its tsconfig plugins entry has to be the path of a Rojo project file`, "the-plugins-entry"));
+		problems.push(textDiagnostic(`${NAME}: "rojo" in its tsconfig plugins entry has to be the path of a Rojo project file`, "plugins-entry"));
 	}
 	const unused: unknown = (config as Record<string, unknown>)["unused"];
 	if (unused !== undefined && !UNUSED.includes(unused as string)) {
-		problems.push(textDiagnostic(`${NAME}: "unused" in its tsconfig plugins entry has to be "off", "warn" or "error"`, "the-plugins-entry"));
+		problems.push(textDiagnostic(`${NAME}: "unused" in its tsconfig plugins entry has to be "off", "warn" or "error"`, "plugins-entry"));
 	}
 	return {
 		problems,
 		rojo: typeof rojo === "string" ? rojo : undefined,
-		unused: unused === "off" || unused === "error" ? unused : "warn",
+		unused: unused === "off" || unused === "warn" || unused === "error" ? { value: unused, written: true } : UNUSED_DEFAULT,
 	};
+}
+
+/*
+	The line under the first diagnostic of a build that "unused" decides, and under no other (PLAN-M4
+	D-4): which setting it comes from, and what the other values do. Under every one of them it would be
+	the same line over and over.
+*/
+function unusedLine(unused: Setting<Severity | "off">): string {
+	if (!unused.written) return `"unused" is "warn" by default; "off" turns these off, "error" stops the build on them`;
+	return unused.value === "error"
+		? `"unused" is "error" in the tsconfig plugins entry; "warn" lets the build go on`
+		: `"unused" is "warn" in the tsconfig plugins entry; "off" turns these off, "error" stops the build on them`;
 }
 
 // The program --------------------------------------------------------------------------------------
@@ -398,14 +419,16 @@ function wholeOf(
 		return { diagnostics: [], imports: new Map(), compiled: undefined };
 	}
 	const places = placesOf(ts, program, caller, settings.rojo);
-	if (typeof places === "string") return { diagnostics: [textDiagnostic(`${NAME}: ${places}`, "the-rojo-project")], imports: new Map(), compiled: undefined };
+	if (typeof places === "string") return { diagnostics: [textDiagnostic(`${NAME}: ${places}`, "rojo-project")], imports: new Map(), compiled: undefined };
 
 	const registered = register(program, model, places);
 	const measured = measure(reader, model, new Schemas(reader, built));
 	const tracking = track(projectOf(program), model, registered.imports);
 	const diagnostics = [...registered.diagnostics, ...checkLimits(program, reader, measured, registered.configuring), ...tracking.diagnostics];
-	diagnostics.push(...checkBindings(program, reader, model, bound, settings.unused));
-	if (settings.unused !== "off") diagnostics.push(...checkUnused(reader, model, places, settings.unused, new Set(bound.map(one => one.view))));
+	const unused = settings.unused.value;
+	const setting = once(unusedLine(settings.unused));
+	diagnostics.push(...checkBindings(program, reader, model, bound, unused, setting));
+	if (unused !== "off") diagnostics.push(...checkUnused(reader, model, places, unused, new Set(bound.map(one => one.view)), setting));
 	return { diagnostics, imports: registered.imports, compiled: tracking.compiled };
 }
 
@@ -469,11 +492,11 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 		/* `"type": "raw"` passes the transformation context first and wants a file transformer back. */
 		const first: unknown = program;
 		if (typeof first === "object" && first !== null && "addDiagnostic" in first && typeof first.addDiagnostic === "function") {
-			first.addDiagnostic(textDiagnostic(WRONG_TYPE, "the-plugins-entry"));
+			first.addDiagnostic(textDiagnostic(WRONG_TYPE, "plugins-entry"));
 			return ((file: ts.SourceFile) => file) as unknown as Factory;
 		}
 		const ts = extras?.ts;
-		if (typeof ts !== "object" || ts === null) return reporting(() => [textDiagnostic(WRONG_TYPE, "the-plugins-entry")]);
+		if (typeof ts !== "object" || ts === null) return reporting(() => [textDiagnostic(WRONG_TYPE, "plugins-entry")]);
 
 		const caller = callerOf(factory);
 		const version = versionProblem(ts, caller);
@@ -516,6 +539,6 @@ export default function factory(program: ts.Program, config?: unknown, extras?: 
 			};
 		};
 	} catch (error) {
-		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`, "the-transformer-itself-failed")]);
+		return reporting(() => [textDiagnostic(`${NAME} failed: ${describe(error)}`, "transformer-failure")]);
 	}
 }

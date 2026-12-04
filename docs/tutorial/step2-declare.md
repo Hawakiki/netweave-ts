@@ -64,21 +64,24 @@ The build succeeds, and prints two warnings:
 <!-- docs:prints -->
 ```text
 src/shared/net.ts:17:2 - warning TS netweave: combat.equip is declared and nothing uses it
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
+  "unused" is "warn" by default; "off" turns these off, "error" stops the build on them
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unused-channel
 
 17  equip: nw.command({
     ~~~~~
 
 src/shared/net.ts:24:2 - warning TS netweave: combat.loadout is declared and nothing uses it
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unused-channel
 
 24  loadout: nw.event({
     ~~~~~~~
 ```
 
 They come from the transformer, and they are expected: nothing sends either channel yet, and
-nothing listens. They stay through Step 3 and go away in Step 4. `"unused": "error"` in the plugins
-entry would make them errors ([Settings and versions](../reference/configuration.md#the-plugins-entry)).
+nothing listens. They stay through Step 3 and go away in Step 4. `"unused"` in the plugins entry
+decides how loud they are, and the line under the first of them says what it is set to:
+`"unused": "error"` would make them errors
+([Settings and versions](../reference/configuration.md#the-plugins-entry)).
 
 The path at the start of each is from the folder the command ran in. Run from `src/shared`, the
 same build prints `net.ts:17:2`.

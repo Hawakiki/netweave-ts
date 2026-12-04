@@ -148,7 +148,7 @@ export function checkLimits(program: ts.Program, reader: Reader, measured: reado
 				one.channel.at,
 				`${one.name} is unreliable and a value of it can be ${packet} bytes on the wire, over the ${limit} an unreliable packet may be${set}. ` +
 					`netweave does not send a packet over the limit.${unbounded} Bound what it carries, as in nw.Str<0, 64> and nw.List<T, 0, 8>, or leave unreliable out`,
-				"an-unreliable-channel-that-can-be-too-large",
+				"unreliable-size",
 			),
 		);
 	}

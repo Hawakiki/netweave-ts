@@ -32,4 +32,5 @@ export const net = nw.namespace("unbound", {
 	x: one(),
 	y: one(),
 	z: one(),
+	three: one(),
 });

@@ -169,9 +169,16 @@ interface LooseSpec<D extends AnyType> extends InboundSpec {
 
 interface QuerySpec<A extends AnyType, R extends AnyType> extends InboundSpec {
 	readonly args: A;
-	readonly returns: undefined extends nw.PayloadOf<R>
-		? Forbidden<"A query cannot return a top-level optional: invoke reports failure as undefined, so the two would be one answer. Wrap it in a struct.">
-		: R;
+	/*
+		The first condition is true only when the payload is any. That is what R is while TypeScript words
+		an error for another key of the same spec, and a refusal of `returns` there would be a second error
+		about a key that is right.
+	*/
+	readonly returns: 0 extends 1 & nw.PayloadOf<R>
+		? R
+		: undefined extends nw.PayloadOf<R>
+			? Forbidden<"A query cannot return a top-level optional: invoke reports failure as undefined, so the two would be one answer. Wrap it in a struct.">
+			: R;
 	/** Seconds until the caller gives up. Required, because a request that never resolves is a leaked thread. */
 	readonly timeout: number;
 	/** Who may. A read is how an exploit finds what to write, so a query is authorized like a command. */

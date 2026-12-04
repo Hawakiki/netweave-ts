@@ -1,7 +1,7 @@
 # Build errors and warnings
 
 Everything `rbxts-transformer-netweave` can say during a build, with what causes it and what to do.
-Each diagnostic has a link to its section of this page on the line under it.
+Each diagnostic ends with a link to its section of this page.
 
 A diagnostic of the transformer is printed by `rbxtsc` the way its own are, under the code
 `TS netweave`:
@@ -9,23 +9,35 @@ A diagnostic of the transformer is printed by `rbxtsc` the way its own are, unde
 <!-- docs:shape the form of what rbxtsc prints, with made-up places -->
 ```text
 src/shared/net.ts:17:2 - warning TS netweave: combat.equip is declared and nothing uses it
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-channel-the-program-does-not-use-from-both-ends
+  "unused" is "warn" by default; "off" turns these off, "error" stops the build on them
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unused-channel
 
 17  equip: nw.command({
     ~~~~~
 
-src/server/main.server.ts:4:1 - error TS netweave: nw.configure at the top level of a script runs after ...
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#where-netweave-is-configured
+src/server/combat.ts:9:3 - error TS netweave: combat.fire is given a handler here and at src/server/audit.ts:6. A channel has one, ...
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#one-handler
 
-4 nw.configure({ limits: { queueCapacity: 512 } });
-  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+9  @listen(combat.server.fire)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  src/server/audit.ts:6:1
+    6 combat.server.fire.listen(ctx => record(ctx));
+      ~~~~~~~~~~~~~~~~~~~~~~~~~
+    the other handler of combat.fire
 
 error TS netweave: rbxts-transformer-netweave cannot keep its imports right in an incremental build: ...
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#an-incremental-build
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#incremental-build
 ```
 
 A diagnostic that is about a place shows the line of source with a mark under the part it means.
 The path is from the folder `rbxtsc` ran in. One that is about the whole build has no place.
+
+Under the message come the lines that add to it, and last the link. The link names the version of
+the transformer that printed it, so it opens this page as it was at that release.
+
+A diagnostic that speaks of a second place shows that place as well, in a second frame under the
+first, with a few words under it that say what it is. The place is in the message too.
 
 - An error stops the build, and nothing is written. Together with its own errors the
   transformer then prints every error TypeScript has for the program, each once, because roblox-ts
@@ -42,6 +54,7 @@ In the messages below, `‹...›` stands for a part that changes: a name, a fil
 
 ## Versions and the plugins entry
 
+<a id="wrong-compiler"></a>
 ### The wrong TypeScript or roblox-ts
 
 <!-- docs:messages -->
@@ -62,6 +75,7 @@ none (the transformer was called from ‹file›, which is not part of roblox-ts
 Both mean that something other than `rbxtsc` loaded the transformer. It runs only inside a
 roblox-ts build.
 
+<a id="wrong-netweave"></a>
 ### The wrong @rbxts/netweave
 
 <!-- docs:messages -->
@@ -94,6 +108,7 @@ updated `@rbxts/netweave` alone meets this one. A build that imports nothing fro
 is not checked, and neither is one whose import resolves to a folder that has no `package.json` of
 `@rbxts/netweave`.
 
+<a id="plugins-entry"></a>
 ### The plugins entry
 
 <!-- docs:messages -->
@@ -113,6 +128,7 @@ nothing. Take `"type"` out of the entry.
 `npx rbxts-transformer-netweave init` adds the entry to a `tsconfig.json` that does not have it
 ([Step 1 of the tutorial](../tutorial/step1-install.md)).
 
+<a id="rojo-project"></a>
 ### The Rojo project
 
 <!-- docs:messages -->
@@ -139,6 +155,7 @@ The first two are about where the project file is: it is looked for next to `tsc
 `tsconfig.json` without `rootDir` (or `rootDirs`) and `outDir`. The last two mean the transformer
 was not loaded by a roblox-ts it can use; reinstall roblox-ts at the pinned version.
 
+<a id="incremental-build"></a>
 ### An incremental build
 
 <!-- docs:messages -->
@@ -152,6 +169,7 @@ load. Take `"incremental": true` out of `tsconfig.json`, or set it to `false`.
 `npx rbxts-transformer-netweave init` sets it to `false`, and takes out `"tsBuildInfoFile"`, which
 TypeScript refuses once `incremental` is off.
 
+<a id="stale-script"></a>
 ### A script left behind in watch mode
 
 <!-- docs:messages -->
@@ -169,6 +187,7 @@ now also ‹modules›
 no longer ‹modules›
 ```
 
+<a id="transformer-failure"></a>
 ### The transformer itself failed
 
 <!-- docs:messages -->
@@ -197,6 +216,7 @@ its range of `@rbxts/netweave`. Install the transformer again.
 its package.json, ‹file›, does not give its version and the range of @rbxts/netweave it works with in the form ^1.2.3
 ```
 
+<a id="macro-use"></a>
 ## Macros
 
 `schema`, `listen` and `handle` of `@rbxts/netweave/macros` exist only for the build to replace.
@@ -232,6 +252,7 @@ Errors. Write `schema<Equip>()`, with the type between the brackets and nothing 
 type TypeScript would have to infer from where it is used, `const s: nw.Type<Equip> = schema()`, is
 refused.
 
+<a id="no-schema"></a>
 ## `schema<T>`: a type with no schema
 
 <!-- docs:messages -->
@@ -314,6 +335,7 @@ has the tag "‹tag›" twice
 
 Each says what to write instead. [The type vocabulary](types.md) has the notations.
 
+<a id="namespace-place"></a>
 ## Where a namespace is declared
 
 Every script has to load every declaration before the first packet moves. The build arranges
@@ -353,8 +375,16 @@ itself: not in a function or a condition, with the name as a string between quot
 the namespace "‹name›" is declared here and in ‹file and line›. A channel id is the namespace and the key, so two namespaces of one name collide; rename one
 ```
 
-Error, on each of the two declarations. Rename one.
+Error, on each of the two declarations. Rename one. The second frame shows the other declaration,
+or each of the others when there are more than two:
 
+<!-- docs:parts -->
+```text
+the other namespace "‹name›"
+another namespace "‹name›"
+```
+
+<a id="configure-place"></a>
 ## Where netweave is configured
 
 A module that calls `nw.configure` at its top level is loaded by the build before every module that
@@ -377,6 +407,16 @@ Errors.
 - The third and fourth: the configuring module declares, or imports a module that declares, before
   it configures. Keep `nw.configure` in a module that imports no declaration.
 
+The second shows the call in the other module in a second frame, and the third and fourth show
+the declaration:
+
+<!-- docs:parts -->
+```text
+the other nw.configure
+the declaration that runs first
+```
+
+<a id="unreliable-size"></a>
 ## An unreliable channel that can be too large
 
 <!-- docs:messages -->
@@ -402,6 +442,7 @@ The build reports this only for a channel whose schema and `unreliable` it can r
 declared. Whatever the build could read, netweave checks every unreliable packet when it is sent,
 and does not send one over the limit.
 
+<a id="unused-channel"></a>
 ## A channel the program does not use from both ends
 
 <!-- docs:messages -->
@@ -413,7 +454,16 @@ and does not send one over the limit.
 ‹channel› is listened to on its ‹server or client› view only from code that runs on the ‹other side›, where it never arrives
 ```
 
-Warnings by default. `"unused"` in the plugins entry makes them errors, or turns them off.
+Warnings by default. `"unused"` in the plugins entry makes them errors, or turns them off. The
+first diagnostic of a build that this setting decides has one more line, which says what the
+setting is and what its other values do. It is one of:
+
+<!-- docs:parts -->
+```text
+"unused" is "warn" by default; "off" turns these off, "error" stops the build on them
+"unused" is "warn" in the tsconfig plugins entry; "off" turns these off, "error" stops the build on them
+"unused" is "error" in the tsconfig plugins entry; "warn" lets the build go on
+```
 
 A use is `combat.server.equip.listen(...)`, `combat.client.equip.send(...)` and the like, written
 on the constant that holds the namespace, or the same view under `@listen` or `@handle`. A
@@ -428,6 +478,7 @@ key counts as used in every way.
 
 ## Handlers: `@listen` and `@handle`
 
+<a id="experimental-decorators"></a>
 ### The option
 
 <!-- docs:messages -->
@@ -438,6 +489,7 @@ key counts as used in every way.
 Error, once for the build, next to an error of TypeScript's own on each decorator. Set
 `"experimentalDecorators": true`.
 
+<a id="decorator-place"></a>
 ### Where a decorator goes
 
 <!-- docs:messages -->
@@ -467,6 +519,7 @@ a parameter
 not one
 ```
 
+<a id="one-handler"></a>
 ### One handler for a channel
 
 <!-- docs:messages -->
@@ -476,8 +529,16 @@ not one
 
 Error, on each of the places. A channel has one handler. Keep one, and call the other code from
 it. The build reports this when at least one of the handlers is under a decorator; two `listen`
-calls written by hand are reported by netweave when the second one runs.
+calls written by hand are reported by netweave when the second one runs. The second frame shows
+the other handler, or each of the others when there are more than two:
 
+<!-- docs:parts -->
+```text
+the other handler of ‹channel›
+another handler of ‹channel›
+```
+
+<a id="handler-constructor"></a>
 ### The constructor
 
 A method that is not `static` attaches at the end of its class's constructor.
@@ -501,6 +562,7 @@ Errors.
 - The fourth: a class with such handlers cannot be extended. Give the other class a field that
   holds one. A class whose handlers are all `static` can be extended.
 
+<a id="unconstructed-class"></a>
 ### A class nothing constructs
 
 <!-- docs:messages -->
@@ -509,7 +571,10 @@ Errors.
 ```
 
 Warning by default, with the unused channels: `"unused"` in the plugins entry makes it an error or
-turns it off. The handlers of the class never attach, because nothing does `new`. The build says
+turns it off, and when this is the first diagnostic of the build that the setting decides, it has
+the line that says so
+([A channel the program does not use from both ends](#a-channel-the-program-does-not-use-from-both-ends)).
+The handlers of the class never attach, because nothing does `new`. The build says
 nothing when the class is passed somewhere as a value, since what receives it may construct it.
 
 ## A line after an error of TypeScript's
@@ -527,12 +592,13 @@ src/shared/net.ts:9:33 - error TS2322: Type 'number' is not assignable to type '
                                             ~~~~~
 
 src/shared/net.ts:9:33 - message TS netweave: nw.command has no `rates`. Did you mean `rate`?
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#a-key-a-channel-or-nwconfigure-does-not-have
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unknown-key
 
 9  fire: nw.command({ data: schema<Shot>(), rates: 10, authorize: anyone }),
                                             ~~~~~
 ```
 
+<a id="unknown-key"></a>
 ### A key a channel or nw.configure does not have
 
 <!-- docs:messages -->
@@ -548,6 +614,7 @@ and names the right one when the two differ only in case (`timeOut` for `timeout
 the closest key by spelling (`rates` for `rate`, `queueCapacitiy` for `queueCapacity`), or lists the
 keys when none is close: at most a third of the letters may differ, and at least one.
 
+<a id="refused-method"></a>
 ### A method the decorator refuses
 
 <!-- docs:messages -->

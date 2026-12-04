@@ -27,3 +27,12 @@ export class Once {
 	@listen(net.server.o)
 	static once(_ctx: nw.Ctx) {}
 }
+
+/* Three handlers of one channel: each names the two others. */
+export class Thrice {
+	@listen(net.server.three) // expect: netweave unbound.three is given a handler here and at tests/transformer/src/unbound/server/twice.ts:37 and tests/transformer/src/unbound/server/twice.ts:38
+	static thrice(_ctx: nw.Ctx) {}
+}
+
+net.server.three.listen(() => {}); // expect: netweave unbound.three is given a handler here and at tests/transformer/src/unbound/server/twice.ts:33 and tests/transformer/src/unbound/server/twice.ts:38
+net.server.three.listen(() => {}); // expect: netweave unbound.three is given a handler here and at tests/transformer/src/unbound/server/twice.ts:33 and tests/transformer/src/unbound/server/twice.ts:37

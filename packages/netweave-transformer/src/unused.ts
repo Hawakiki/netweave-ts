@@ -34,8 +34,19 @@ interface Use {
 	readonly runs: ReadonlySet<Side>;
 }
 
-/* `decorated` is the views `@listen` and `@handle` are given (PLAN-M2): each is a `listen` or a `handle` where it is written. */
-export function checkUnused(reader: Reader, model: Model, places: Places, severity: Severity, decorated: ReadonlySet<ts.Node> = new Set()): ts.Diagnostic[] {
+/*
+	`decorated` is the views `@listen` and `@handle` are given (PLAN-M2): each is a `listen` or a `handle` where it is written.
+	`setting` gives the line that says which setting these come from, for the first diagnostic of the build
+	that the setting decides (index.ts).
+*/
+export function checkUnused(
+	reader: Reader,
+	model: Model,
+	places: Places,
+	severity: Severity,
+	decorated: ReadonlySet<ts.Node> = new Set(),
+	setting: () => readonly string[] = () => [],
+): ts.Diagnostic[] {
 	const ts = reader.ts;
 
 	/* The declarations whose every channel and every use can be found: held in a `const`, with a literal table. */
@@ -121,7 +132,7 @@ export function checkUnused(reader: Reader, model: Model, places: Places, severi
 			} else if (!sent && !stored) {
 				message = `${name} is listened to and nothing sends it`;
 			}
-			if (message !== undefined) diagnostics.push(nodeDiagnostic(channel.at, message, "a-channel-the-program-does-not-use-from-both-ends", severity));
+			if (message !== undefined) diagnostics.push(nodeDiagnostic(channel.at, message, "unused-channel", severity, { notes: setting() }));
 		}
 	}
 	return diagnostics;

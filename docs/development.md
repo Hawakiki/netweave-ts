@@ -101,12 +101,16 @@ pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transfo
 - "컴파일되지 않는다"고 보여 주는 줄은 `tests/docs/types/*_reject.ts` 에 `// error: <문구 일부>` 로 쓰고 발췌한다(`docs-types`).
 - `docs-reference`: 빌드 진단 목록 = transformer 소스의 문구(양방향), 어휘 표 = `index.d.ts`·`macros.d.ts` 의 이름(양방향)이고
   각 행은 `tests/transformer/src/generated/shared` 의 쌍, 고정 버전과 plugin 키, stub 문구, `nw.configure` 의 rules·limits 표 =
-  사본의 `src/api/Config.luau`. transformer 진단마다 붙는 링크도 본다: anchor 가 `build-diagnostics.md` 의 제목(GitHub 의 anchor
-  규칙)이고, 링크 없는 진단이 없으며, 문구를 그 자리에서 쓰는 진단은 그 문구가 적힌 절로 링크한다.
+  사본의 `src/api/Config.luau`. transformer 진단마다 붙는 링크도 본다: 링크는 `build-diagnostics.md` 의 절 제목 바로 위에 둔
+  `<a id="…"></a>` 이름이고(`diagnostics.ts` 의 `Section` 과 양방향), 링크 없는 진단이 없으며, 문구를 그 자리에서 쓰는 진단은
+  그 문구가 적힌 절의 이름으로 링크한다. 0.1.1 이 링크하는 제목 anchor 가 남아 있는지, 문서의 출력 블록에 적힌 진단 링크가
+  이 이름 중 하나인지도 본다.
 - `docs-tutorial`: 저장소 밖 임시 폴더에서 페이지를 적힌 대로 따라 한다. 1단계(설치)를 한 번 하고, 2~9단계·거래 예제·실수 모음의
   사례는 각자 폴더에서 동시에 빌드하고 루프백으로 돌린다(앞 단계까지의 파일로 시작하고 `node_modules` 는 junction 으로 나눠 쓴다).
   실수 모음의 사례는 소제목 하나가 한 폴더이고, 앞 단계의 파일을 `docs:change`(diff 블록)로 고쳐 만들 수 있다.
-  빌드 출력은 터미널 꼴 그대로 대조하고(`docs:prints among` 은 긴 출력 가운데 그 줄들이 있는지만), 실행 출력은 "앞 단계에 없던 줄"을 순서 없이 대조한다. 튜토리얼은 플레이어 1명
+  빌드 출력은 터미널 꼴 그대로 대조하고(`docs:prints among` 은 긴 출력 가운데 그 줄들이 있는지만), 실행 출력은 "앞 단계에 없던 줄"을 순서 없이 대조한다.
+  출력 블록의 진단 링크에 적힌 버전(`blob/v0.1.2/…`)은 지금 transformer 의 버전으로 읽고 대조하므로, 버전을 올릴 때 블록을
+  고치지 않는다. 튜토리얼은 플레이어 1명
   (`tools/place.luau --plain --solo`), 거래 예제는 2명이다. 8단계의 채널 크기 표는 transformer 의 계산과 맞춘다. 두 패키지는
   `pack` 이 만든 tarball 로, 나머지는 문서에 적힌 대로 npm·rokit 으로 설치하므로 npm 캐시나 네트워크가 필요하다. 지은 place 는
   `examples/tutorial/tutorial.rbxl`, `examples/trade/trade.rbxl` 에 둔다. 문서는 레지스트리에서 이름으로 설치하라고 쓰고,
@@ -117,12 +121,19 @@ pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transfo
   루트의 두 README 는 GitHub 에서만 보이므로 상대 링크를 쓴다. 두 파일의 코드 블록은 같은 출처의 발췌라 바이트가 같다.
 - 로고는 `docs/assets/logo.svg`(루트 README 맨 위, 64px 이상)와 `docs/assets/logo-small.svg`(32px 이하: 아바타, 파비콘)다.
   작은 판은 같은 모양에서 선과 점을 굵게 키운 것이라, 모양을 바꾸면 둘을 함께 바꾼다. 패키지 README 에 넣을 때는 위의 규칙대로
-  절대 주소(`https://raw.githubusercontent.com/Hawakiki/netweave-ts/main/docs/assets/logo.svg`)를 쓴다.
+  절대 주소(`https://raw.githubusercontent.com/Hawakiki/netweave-ts/main/docs/assets/logo.svg`)를 쓴다. `docs-snippets` 가 그
+  경로의 파일이 저장소에 있는지 본다.
 
 transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-diagnostics.md` 도, 어휘·매크로를 더하면
-`docs/reference/types.md` 도 고쳐야 통과한다. 진단의 링크는 main 의 `build-diagnostics.md` 를 가리킨다(`diagnostics.ts` 의 `PAGE`).
-버전 태그가 아직 없어 태그로 고정하면 404 가 나기 때문이고, 그 대가로 main 의 문서가 사용자가 쓰는 버전보다 앞설 수 있다.
-`build-diagnostics.md` 의 제목을 바꾸면 `diagnostics.ts` 의 `Section` 과 호출처의 anchor 도 바꾼다. 튜토리얼의 한 단계는 새 파일을 더하고 앞 단계의 파일은 건드리지 않는다
+`docs/reference/types.md` 도 고쳐야 통과한다. 진단 아래에 덧붙는 줄(`notes`)과 문장이 말하는 다른 위치(`related`)는
+`textDiagnostic`·`nodeDiagnostic` 의 마지막 인자로 주고, 그 문구도 `build-diagnostics.md` 에 `docs:parts` 로 적는다.
+
+진단의 링크는 transformer 자기 버전의 태그에 있는 `build-diagnostics.md` 를 가리킨다(`blob/v<버전>/…`, `diagnostics.ts` 의
+`PAGE`). 배포할 때마다 `v<버전>` 태그를 push 해야 하고(아래 Release), 빠뜨리면 그 버전의 링크가 모두 404 다. 링크의 `#` 뒤는
+절 제목 위의 `<a id>` 이름이다. 절을 더하면 `<a id>` 와 `diagnostics.ts` 의 `Section` 에 같은 이름을 더한다. 0.1.1 은 main 의
+제목 anchor 로 링크하므로 그때 있던 제목은 문구를 바꾸지 않는다(`tools/check-docs.mjs` 의 `HEADINGS_OF_0_1_1`).
+
+튜토리얼의 한 단계는 새 파일을 더하고 앞 단계의 파일은 건드리지 않는다
 (바꿔 쓰는 곳은 3단계의 `policies.ts`, 8단계의 `chat.ts` 둘).
 
 ## Release
@@ -142,7 +153,10 @@ transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-di
    없다). npm 11 은 처음 내는 이름에 staged publishing 의 자리표시 `0.0.0-stage` 를 먼저 만들고, 실제 버전은 그 뒤에
    올라간다(0.1.0 은 약 1분 30초 뒤). 그 사이의 `npm view` 는 `latest` 를 `0.0.0-stage` 로 보여 준다. 자리표시는 prerelease 라
    `^` 범위에 걸리지 않으므로 그대로 둔다.
-5. 버전 올리기: 두 `package.json` 의 `version` 을 함께 올린다. transformer 가 기대는 런타임 약속(어휘 타입, `nw.signature`,
+5. 태그를 올린다: 배포한 커밋에 `git tag v<버전>`(예: `v0.1.2`)을 달고 `git push origin v<버전>` 으로 push 한다. transformer 의
+   진단 링크가 이 태그의 `build-diagnostics.md` 를 가리키므로, 태그가 없으면 그 버전의 링크가 모두 404 다. push 한 뒤 진단
+   링크 하나를 브라우저로 열어 그 절로 이동하는지 본다.
+6. 버전 올리기: 두 `package.json` 의 `version` 을 함께 올린다. transformer 가 기대는 런타임 약속(어휘 타입, `nw.signature`,
    선언 모듈 관례)이 바뀌면 minor 를 올리고 transformer 의 `peerDependencies` 범위도 `^0.<새 minor>.0` 으로 바꾼다. 그 밖은
    patch. `examples/*/package.json` 의 두 버전도 `^<새 버전>` 으로 바꿔야 `docs-tutorial` 이 통과한다.
 

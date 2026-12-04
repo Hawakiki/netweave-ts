@@ -279,7 +279,7 @@ A transformer works with the `@rbxts/netweave` of its own minor version, and rea
 <!-- docs:shape what a build prints with transformer 0.1.1 and @rbxts/netweave 0.2.0, a version not yet released -->
 ```text
 error TS netweave: rbxts-transformer-netweave 0.1.1 works with @rbxts/netweave ^0.1.0, and this build uses 0.2.0: install the rbxts-transformer-netweave released with it, npm install --save-dev rbxts-transformer-netweave@0.2
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#the-wrong-rbxtsnetweave
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#wrong-netweave
 ```
 
 `npx rbxts-transformer-netweave init` says the same before a build: it holds the installed

@@ -1,4 +1,4 @@
-// netweave:expect 86
+// netweave:expect 87
 /*
 	What must not type-check here and has no case in the original's rejection files: what Luau's
 	analyzer accepts in silence, what only TypeScript can get wrong, and every class by name where the
@@ -334,6 +334,10 @@ export const v3 = nw.signal(v3Spec); // netweave:reject Forbidden<"nw.signal has
 // V4. On a query.
 const v4Spec = { args: X, returns: X, rate: 1, timeout: 1, authorize: allow, timeOut: 5 };
 export const v4 = nw.query(v4Spec); // netweave:reject Forbidden<"nw.query has no `timeOut`. Did you mean `timeout`? It takes args, returns, rate, burst, maxBytes, timeout, authorize —
+
+// V4b. On a query, written inline. TypeScript words that error with R left as any, and `returns`, which is
+// right, must not be refused beside it (TS2741): the line has the one error, at the key.
+export const v4b = nw.query({ args: X, returns: X, rate: 1, timeOut: 1, authorize: allow }); // netweave:reject Forbidden<"nw.query has no `timeOut`. Did you mean `timeout`?
 
 // V5. On a state.
 const v5Spec = { data: X, audience: everyone, Unreliable: true };

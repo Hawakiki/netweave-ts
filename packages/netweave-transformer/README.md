@@ -1,4 +1,6 @@
-# rbxts-transformer-netweave
+<p align="center"><img src="https://raw.githubusercontent.com/Hawakiki/netweave-ts/main/docs/assets/logo.svg" width="96" alt="netweave"></p>
+
+<h1 align="center">rbxts-transformer-netweave</h1>
 
 The build half of [`@rbxts/netweave`](https://github.com/Hawakiki/netweave-ts/blob/main/packages/netweave/README.md): a roblox-ts transformer.
 
