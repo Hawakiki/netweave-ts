@@ -25,6 +25,27 @@ Try it first: [Quick start](#quick-start).
 In return the build needs exact versions of roblox-ts and TypeScript, the transformer, and
 `"incremental"` turned off.
 
+## What a mistake looks like
+
+`aim` is declared unreliable, and its `text` is a `string` with no upper bound. The build stops, and
+prints what takes the bytes and the longest bound that fits:
+
+<!-- docs:build tests/docs/build/oversize -->
+```text
+src/shared/net.ts:5:2 - error TS netweave: combat.aim is unreliable and a value of it can be 65544 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit
+  text     string, no upper bound   up to 65537
+  target   nw.u16                   2
+  frame                             5
+  text fits up to nw.Str<0, 900>, which makes the packet 908 bytes; or leave unreliable out
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unreliable-size
+
+5  aim: nw.intent({ data: schema<{ text: string; target: nw.u16 }>(), rate: 20, unreliable: true }),
+   ~~~
+```
+
+Every error and warning of the build, with what to do about it, is in
+[Build errors and warnings](docs/reference/build-diagnostics.md).
+
 ## Packages
 
 | Package | What it is | Install as |

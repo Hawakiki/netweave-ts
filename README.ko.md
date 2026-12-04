@@ -23,6 +23,26 @@ roblox-ts 에서 쓰게 하는 패키지 두 개다. 하나는 TypeScript 타입
 
 그 대신 빌드에는 정해진 버전의 roblox-ts 와 TypeScript, transformer, 그리고 꺼 둔 `"incremental"` 이 필요하다.
 
+## 실수하면 이렇게 보인다
+
+`aim` 을 unreliable 로 선언했고, 그 `text` 는 상한이 없는 `string` 이다. 빌드는 멈추고, 무엇이 바이트를 차지하는지와
+들어가는 가장 큰 상한을 출력한다:
+
+<!-- docs:build tests/docs/build/oversize -->
+```text
+src/shared/net.ts:5:2 - error TS netweave: combat.aim is unreliable and a value of it can be 65544 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit
+  text     string, no upper bound   up to 65537
+  target   nw.u16                   2
+  frame                             5
+  text fits up to nw.Str<0, 900>, which makes the packet 908 bytes; or leave unreliable out
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unreliable-size
+
+5  aim: nw.intent({ data: schema<{ text: string; target: nw.u16 }>(), rate: 20, unreliable: true }),
+   ~~~
+```
+
+빌드가 내는 오류와 경고 전부와 각각 고치는 방법은 [빌드 오류와 경고](docs/reference/build-diagnostics.md)에 있다.
+
 ## 패키지
 
 | 패키지 | 내용 | 설치 |

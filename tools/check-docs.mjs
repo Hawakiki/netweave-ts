@@ -8,7 +8,7 @@
 	                                          and the link of each diagnostic to a fixed name (`<a id>`) of
 	                                          build-diagnostics.md
 	    node tools/check-docs.mjs tutorial    the tutorial, its worked example and its mistakes, followed in empty folders:
-	                                          installed, built, played
+	                                          installed, built, played; and the builds a page shows with docs:build
 
 	The pages are docs/tutorial, docs/reference, docs/from-luau.md, the README of each package and the
 	README of the repository with its Korean translation, README.ko.md. A fenced
@@ -26,6 +26,8 @@
 	    <!-- docs:play server -->                 what the game prints on the server that it did not print a step
 	                                              earlier, or `client`; `first` and `second` for a game of two players
 	    <!-- docs:excerpt <file> -->              consecutive lines of a file of this repository
+	    <!-- docs:build <folder> -->              everything `npx rbxtsc` prints for the sources of a folder of
+	                                              tests/docs/build, in a project set up as Step 1 says
 	    <!-- docs:stub -->                        what the stub of the macros raises (packages/netweave/macros.luau)
 	    <!-- docs:messages -->, <!-- docs:parts -->
 	                                              diagnostics of the transformer, one a line, and parts of them
@@ -40,6 +42,13 @@
 	The link under a diagnostic names the version of the transformer that printed it. A page shows one
 	such link as it was printed once, and `tutorial` reads the version in it as the present one, so a
 	release does not have to edit every block of output (PRINTED_LINK).
+
+	A page that is not followed, the README or a page of the reference, shows a build with docs:build.
+	The folder it names holds sources only, under src. `tutorial` puts them in a project that has what
+	Step 1 installed and wrote, builds it once, and holds every block that names the folder against all
+	that was printed. `snippets` fails on a folder of tests/docs/build that no page shows. It also holds
+	the marked blocks of README.ko.md to those of README.md, in order and byte for byte: the translation
+	shows the same code and the same output.
 
 	The example comes first. examples/tutorial is the project the tutorial arrives at, and the last
 	docs:file of each path has to be that file byte for byte, so the pages cannot show code that is not
@@ -84,6 +93,8 @@ const tradePlace = path.join(tradeExample, "trade.rbxl");
 /* The mistakes: each section of the page that gives a file makes one, in the finished game of the tutorial. */
 const mistakesPage = path.join(tutorial, "mistakes.md");
 const runtimeConfig = at("packages", "netweave", "src", "api", "Config.luau");
+/* The builds a page shows with docs:build: each folder here is the sources of one. */
+const BUILDS = "tests/docs/build";
 
 /* What stands in for a part of a message that changes: ‹the name of the channel›. */
 const HOLE = /‹[^‹›]*›/g;
@@ -229,7 +240,7 @@ function isExcerpt(wanted, text) {
 
 // snippets -------------------------------------------------------------------------------------------
 
-const KINDS = new Set(["file", "written", "run", "prints", "play", "excerpt", "stub", "messages", "parts", "shape", "vocabulary", "names", "pins", "plugin-keys", "sizes", "rules", "limits", "change"]);
+const KINDS = new Set(["file", "written", "run", "prints", "play", "excerpt", "build", "stub", "messages", "parts", "shape", "vocabulary", "names", "pins", "plugin-keys", "sizes", "rules", "limits", "change"]);
 /* The marks that are instructions to follow: they belong to the steps of the tutorial, the worked example and the mistakes. */
 const FOLLOWED = new Set(["file", "written", "change", "run", "prints", "play"]);
 
@@ -239,6 +250,24 @@ function exampleFiles(example) {
 	return listFiles(example)
 		.filter(file => !made.some(folder => file.startsWith(folder)) && !file.endsWith(".rbxl") && !file.endsWith(".rbxl.lock"))
 		.map(file => path.relative(example, file).replaceAll("\\", "/"));
+}
+
+/* The folders a page can show the build of, as a mark names them: by their path from the root. */
+function shownFolders() {
+	const folder = at(...BUILDS.split("/"));
+	if (!fs.existsSync(folder)) return [];
+	return fs
+		.readdirSync(folder, { withFileTypes: true })
+		.filter(entry => entry.isDirectory())
+		.map(entry => `${BUILDS}/${entry.name}`)
+		.sort();
+}
+
+/* The files of one of them, by their path in the project, or undefined when the name is not one of them. */
+function sourcesOf(name) {
+	if (!shownFolders().includes(name)) return undefined;
+	const folder = at(...name.split("/"));
+	return new Map(listFiles(folder).map(file => [path.relative(folder, file).replaceAll("\\", "/"), read(file)]));
 }
 
 /* What npm and rokit write, which the tutorial makes by command and `tutorial` compares in its own way. */
@@ -316,6 +345,15 @@ function snippets() {
 			if (!sides.includes(part.argument)) fail(`${where} has to say docs:play ${sides.join(", docs:play ")}`);
 		}
 		if (part.kind === "shape" && part.argument === "") fail(`${where} is marked docs:shape and has to say why it is not checked`);
+		if (part.kind === "build") {
+			const sources = sourcesOf(part.argument);
+			const outside = sources === undefined ? [] : [...sources.keys()].filter(name => !name.startsWith("src/"));
+			if (sources === undefined) fail(`${where} is marked docs:build ${part.argument || "and names nothing"}; it names a folder of ${BUILDS}, as in docs:build ${BUILDS}/oversize`);
+			else if (outside.length > 0) fail(`${where} shows the build of ${part.argument}, which has ${outside.join(", ")}; such a folder holds sources under src, and the rest of its project is what Step 1 of the tutorial sets up`);
+			else if (![...sources.keys()].some(name => name.endsWith(".ts"))) fail(`${where} shows the build of ${part.argument}, which has no source under src`);
+			if (part.language !== "text") fail(`${where} is what a build prints, so its block is \`\`\`text`);
+			if (part.lines.every(line => line.trim() === "")) fail(`${where} shows a build that prints nothing`);
+		}
 		if (part.kind === "excerpt") {
 			const target = at(...part.argument.split("/"));
 			if (part.argument === "" || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
@@ -352,6 +390,27 @@ function snippets() {
 		}
 	}
 	if (commands === 0) fail("the tutorial runs no command, so following it would install nothing");
+
+	/* A folder no page shows is a build nothing is held against. */
+	const built = new Set(all.filter(part => part.kind === "build").map(part => part.argument));
+	for (const name of shownFolders()) if (!built.has(name)) fail(`${name} is shown by no page; a docs:build has to name it`);
+
+	/*
+		README.ko.md is README.md in Korean. Its sentences are its own, and what it shows is the README's:
+		the same marked blocks in the same order, byte for byte, so the two cannot come to show different
+		code or a different build.
+	*/
+	const [readme, translation] = rootReadmes().map(file => all.filter(part => part.file === file && part.language !== "table"));
+	const markOf = part => `docs:${part.kind}${part.argument === "" ? "" : ` ${part.argument}`}`;
+	/* The first place they differ is the one reported: a block one of them lacks puts every later pair out of step. */
+	for (let index = 0; index < Math.max(readme.length, translation.length); index++) {
+		const [one, other] = [readme[index], translation[index]];
+		if (one !== undefined && other !== undefined && markOf(one) === markOf(other) && one.language === other.language && one.lines.join("\n") === other.lines.join("\n")) continue;
+		if (one === undefined) fail(`${other.name}:${other.line} is a block (${markOf(other)}) that README.md does not have; the two show the same blocks in the same order`);
+		else if (other === undefined) fail(`${one.name}:${one.line} is a block (${markOf(one)}) that README.ko.md does not have; the two show the same blocks in the same order`);
+		else fail(`${other.name}:${other.line} (${markOf(other)}) is not the block ${one.name}:${one.line} has in the same place (${markOf(one)}); the two show the same blocks in the same order, byte for byte`);
+		break;
+	}
 
 	/*
 		The owner reviews a page by leaving `<!-- 지적: ... -->` in it. One that is still there is a remark
@@ -1242,13 +1301,34 @@ async function tutorialRun() {
 		for (const part of followed(mistakesPage)) bySection.set(part.section, [...(bySection.get(part.section) ?? []), part]);
 		const cases = [...bySection.values()].map((parts, index) => ({ what: `${parts[0].name}:${parts[0].line}`, parts, folder: prepare(`mistake${index + 1}`, given), solo: true }));
 
+		/*
+			A build a page shows with docs:build: the sources of its folder in a project of their own, which
+			has what Step 1 installed and the settings Step 1 wrote and no file of the tutorial's game.
+		*/
+		const shown = new Map();
+		for (const part of pages().flatMap(partsOf).filter(part => part.kind === "build")) shown.set(part.argument, [...(shown.get(part.argument) ?? []), part]);
+		const builds = [...shown].map(([name, parts], index) => {
+			const sources = sourcesOf(name) ?? stop(`${parts[0].name}:${parts[0].line} shows the build of ${name}, which is not a folder of ${BUILDS}`);
+			return { name, parts, folder: prepare(`build${index + 1}`, new Map([...settings, ...sources])) };
+		});
+
 		const walks = [...later, trade, ...cases];
-		const done = await Promise.allSettled(
-			walks.map(async walk => {
+		const done = await Promise.allSettled([
+			...walks.map(async walk => {
 				await follow(walk.folder, walk.parts, env, counts);
 				if (walk.parts.some(part => part.kind === "play")) walk.played = await playIn(walk.folder, walk.solo, walk.what);
 			}),
-		);
+			...builds.map(async build => {
+				/* The command the tutorial builds with, and everything it prints, whether it stops or goes through. */
+				const got = shownOf((await run("npx rbxtsc", undefined, { cwd: build.folder, env })).output);
+				const differing = build.parts.flatMap(part => {
+					const want = shownOf(part.lines.join("\n")).map(atThisVersion);
+					if (want.length > 0 && got.join("\n") === want.join("\n")) return [];
+					return [`${part.name}:${part.line} says that \`npx rbxtsc\` prints, for the sources of ${build.name},\n  ${want.join("\n  ") || "(nothing)"}\nand it prints\n  ${got.join("\n  ") || "(nothing)"}`];
+				});
+				if (differing.length > 0) stop(differing.join("\n"));
+			}),
+		]);
 		const broken = done.filter(one => one.status === "rejected").map(one => one.reason.message);
 		if (broken.length > 0) stop(broken.join("\n"));
 
@@ -1304,7 +1384,7 @@ async function tutorialRun() {
 		fs.copyFileSync(last.played.place, builtPlace);
 		fs.copyFileSync(trade.played.place, tradePlace);
 		const blocks = pagesOfSteps[0].parts.length + walks.reduce((sum, walk) => sum + walk.parts.length, 0);
-		return `${blocks} marked blocks followed in empty folders (${pagesOfSteps.length} steps, the worked example, ${cases.length} mistakes): ${counts.ran} commands, ${counts.wrote} files; the projects are examples/tutorial and examples/trade, and they play as the pages say; ${sized} sizes are the build's; the places are ${relative(builtPlace)} and ${relative(tradePlace)}`;
+		return `${blocks} marked blocks followed in empty folders (${pagesOfSteps.length} steps, the worked example, ${cases.length} mistakes): ${counts.ran} commands, ${counts.wrote} files; the projects are examples/tutorial and examples/trade, and they play as the pages say; ${sized} sizes are the build's; ${builds.reduce((sum, build) => sum + build.parts.length, 0)} blocks marked docs:build are what rbxtsc prints for the sources they name (${builds.map(build => build.name).join(", ") || "none"}); the places are ${relative(builtPlace)} and ${relative(tradePlace)}`;
 	} finally {
 		fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 	}

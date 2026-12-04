@@ -443,7 +443,7 @@ change. This is the build of a game that declares
 `aim: nw.intent({ data: schema<{ text: string; target: nw.u16 }>(), rate: 20, unreliable: true })`
 in the namespace `combat`:
 
-<!-- docs:shape what rbxtsc printed for that declaration -->
+<!-- docs:build tests/docs/build/oversize -->
 ```text
 src/shared/net.ts:5:2 - error TS netweave: combat.aim is unreliable and a value of it can be 65544 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit
   text     string, no upper bound   up to 65537

@@ -47,7 +47,10 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 적는다. 마지막 줄이 상한을 말하는 채널(`… fits up to nw.Str<0, 900> …`)은 검사가 그 상한으로 다시 선언해 통과하는지, 하나 더
 크면 거부되는지 본다. 그래서 그런 채널의 줄에는 상한이 들어갈 자리(`string`, `t.string`, `X[]`, `t.array(X)` 등)가 하나만 있어야 한다.
 `limits-play` 는 빌드가 `tests/transformer/src/edge` 에 대해 말한 상한을 런타임과 맞춘다: 같은 채널을 Luau 로 선언한
-`tests/transformer/edge` 를 그 상한과 하나 큰 상한으로 lune 에서 돌려, 앞은 한도 크기로 보내지고 뒤는 send 단계에서 거부되는지 본다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
+`tests/transformer/edge` 를 그 상한과 하나 큰 상한으로 lune 에서 돌려, 앞은 한도 크기로 보내지고 뒤는 send 단계에서 거부되는지 본다.
+그 게임의 Luau 는 인스턴스 경로로 require 하므로, `luau-lsp-new` 단계(`tools/analyze.mjs`)가 임시 폴더에 같은 배치의 Rojo
+sourcemap 을 만들어 분석한다. 런타임을 require 하지 않는 `shared/check.luau` 는 두 솔버 모두, 나머지 셋은 새 솔버만 본다.
+그 폴더에 `.luau` 파일을 더하면 `tools/analyze.mjs` 의 목록에도 더한다(빠뜨리면 두 단계가 실패한다). `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
 `rbxtsc --rojo` 로 프로젝트 파일을 주므로 plugin 항목에도 `"rojo"` 로 같은 파일을 준다(transformer 는 `--rojo` 를 전달받지 못한다).
 
 핸들러 데코레이터(`@listen`, `@handle`, PLAN-M2)의 픽스처는 `bound`(데코레이터로 쓴 `decorated.ts` 와 손으로 쓴 `hand.ts` 의 Luau 가
@@ -123,6 +126,13 @@ pwsh scripts/check.ps1 -Only docs   # 네 단계와 그 앞 단계(pack, transfo
 - 두 패키지 README 는 npm 페이지이기도 하므로 상대 링크를 쓰지 않는다. 저장소 안 링크는
   `https://github.com/Hawakiki/netweave-ts/blob/main/<경로>`(폴더는 `tree/main/`)로 쓰고, `docs-snippets` 가 그 경로가 있는지 본다.
   루트의 두 README 는 GitHub 에서만 보이므로 상대 링크를 쓴다. 두 파일의 코드 블록은 같은 출처의 발췌라 바이트가 같다.
+  `docs-snippets` 가 두 파일의 표시된 블록을 순서대로 대조하므로, 한쪽 블록을 고치면 다른 쪽도 똑같이 고친다.
+- 따라 하지 않는 페이지(루트 README, 레퍼런스)가 빌드 출력을 보일 때는 `<!-- docs:build tests/docs/build/<이름> -->` 을 쓴다.
+  그 폴더에는 `src/` 아래 소스만 두고, 나머지는 튜토리얼 1단계가 설치하고 쓴 것이다. `docs-tutorial` 이 그 소스를
+  `npx rbxtsc` 로 한 번 빌드해, 폴더를 가리키는 블록마다 출력 전체와 대조한다(진단 링크의 버전은 위와 같이 읽는다).
+  어느 페이지도 보이지 않는 폴더는 `docs-snippets` 가 막는다. 출력에 `node_modules` 경로가 찍히는 빌드(TypeScript 가
+  `index.d.ts` 의 선언 위치를 덧붙이는 오류 등)에는 이 표시를 쓰지 않는다. 검사가 `node_modules` 를 1단계 폴더와 나눠 쓰므로
+  그 경로가 사용자 프로젝트와 달리 `../step1/node_modules/…` 로 찍힌다.
 - 로고는 `docs/assets/logo.svg`(루트 README 맨 위, 64px 이상)와 `docs/assets/logo-small.svg`(32px 이하: 아바타, 파비콘)다.
   작은 판은 같은 모양에서 선과 점을 굵게 키운 것이라, 모양을 바꾸면 둘을 함께 바꾼다. 패키지 README 에 넣을 때는 위의 규칙대로
   절대 주소(`https://raw.githubusercontent.com/Hawakiki/netweave-ts/main/docs/assets/logo.svg`)를 쓴다. `docs-snippets` 가 그
