@@ -173,7 +173,7 @@ combat.client.equip.send({ slot: 1 });
 
 ## 상태
 
-버전 0.1.1. `@rbxts/netweave` 에 든 netweave 는 커밋 [`d9f6185`](https://github.com/Hawakiki/netweave/tree/d9f6185)에
+버전 0.1.2. `@rbxts/netweave` 에 든 netweave 는 커밋 [`d9f6185`](https://github.com/Hawakiki/netweave/tree/d9f6185)에
 패치 둘([netweave#10](https://github.com/Hawakiki/netweave/issues/10),
 [netweave#15](https://github.com/Hawakiki/netweave/issues/15) 수정)을 더한 것이다. 아직 안 되는 것은
 [알려진 제약](docs/reference/limitations.md)에 있다.

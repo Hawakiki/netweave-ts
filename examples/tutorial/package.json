@@ -2,12 +2,12 @@
 	"name": "netweave-tutorial",
 	"private": true,
 	"dependencies": {
-		"@rbxts/netweave": "^0.1.1"
+		"@rbxts/netweave": "^0.1.2"
 	},
 	"devDependencies": {
 		"@rbxts/compiler-types": "3.0.0-types.0",
 		"@rbxts/types": "1.0.963",
-		"rbxts-transformer-netweave": "^0.1.1",
+		"rbxts-transformer-netweave": "^0.1.2",
 		"roblox-ts": "3.0.0"
 	}
 }

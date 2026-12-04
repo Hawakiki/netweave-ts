@@ -276,9 +276,9 @@ A transformer works with the `@rbxts/netweave` of its own minor version, and rea
   `npm ls --all` then marks it `invalid`. The build stops, with an error that names both versions and
   the command that fixes it:
 
-<!-- docs:shape what a build prints with transformer 0.1.1 and @rbxts/netweave 0.2.0, a version not yet released -->
+<!-- docs:shape what a build prints with transformer 0.1.2 and @rbxts/netweave 0.2.0, a version not yet released -->
 ```text
-error TS netweave: rbxts-transformer-netweave 0.1.1 works with @rbxts/netweave ^0.1.0, and this build uses 0.2.0: install the rbxts-transformer-netweave released with it, npm install --save-dev rbxts-transformer-netweave@0.2
+error TS netweave: rbxts-transformer-netweave 0.1.2 works with @rbxts/netweave ^0.1.0, and this build uses 0.2.0: install the rbxts-transformer-netweave released with it, npm install --save-dev rbxts-transformer-netweave@0.2
   see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#wrong-netweave
 ```
 
