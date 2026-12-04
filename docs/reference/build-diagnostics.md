@@ -454,7 +454,8 @@ Error, on an `intent`, a `signal`, a `state` or an `event` declared `unreliable:
 packet one value of the channel can make is over the limit of the side that sends it. The limit is
 908 bytes, or what a module that configures sets `limits.unreliableBytes` to. It is held against
 the whole packet, which is the payload and a few bytes in front of it. A string, a buffer or an
-array with no upper bound is always over, and so is a map or a set whose key can take many values.
+array with no upper bound is always over. So is a map or a set that says no count and whose key can
+take many values.
 
 When a module set the limit, the message names the module, and a second frame shows the setting:
 
@@ -490,7 +491,8 @@ bytes it takes. The largest part comes first, and the numbers add up to the pack
   is `data`.
 - What a part is, is written the way the schema was: `nw.u16` and `nw.Str<0, 64>` for a schema from
   a type, `t.u16` and `t.string(0, 64)` for one written with `t.*`. An array is shown without what
-  it holds, as `nw.List<T, 0, 8>` or `t.array(x, 0, 8)`.
+  it holds, as `nw.List<T, 0, 8>` or `t.array(x, 0, 8)`. A map or a set written with `t.*` that says
+  how many entries it holds is shown the same way, as `t.map(k, v, 0, 8)` or `t.set(x, 0, 8)`.
 - `up to` stands before a size that depends on the value. A part that takes only flags, such as a
   boolean, shows its bits.
 - Five parts are shown. The rest are counted in one line, with the bytes they take together.
@@ -506,6 +508,7 @@ The parts of those lines that are words:
 ‹what it is›, no upper bound
 up to ‹bytes›
 and ‹how many› more, ‹bytes›
+t.map(k, v, ‹how many entries›)
 ```
 
 The last line is one of these:
@@ -517,14 +520,15 @@ The last line is one of these:
 ‹parts› have no upper bound, and ‹bytes› of the ‹limit› bytes are left for them, each with its length in front; or leave unreliable out
 everything but ‹parts› takes ‹bytes› bytes, over the ‹limit›; carry less, or leave unreliable out
 with ‹parts› as short as can be the packet is ‹bytes› bytes, over the ‹limit›; carry less, or leave unreliable out
-‹parts› cannot be given a length: a map has as many entries as its key has values; give the key fewer values, or leave unreliable out
+‹parts› cannot be given a length: a map written as a type has as many entries as its key has values; give the key fewer values, or leave unreliable out
 ‹bytes› over the limit; carry less, or leave unreliable out
 ```
 
-- The first: one string, buffer or array has no upper bound, and this is the longest it can be
-  declared. Write the bound as the line gives it, with the element in place of `T` or `x` for an
-  array. One longer, and the channel is refused again. The build finds the bound by measuring the
-  schema with it, the same way it measured the packet in the message.
+- The first: one string, buffer or array has no upper bound, or one map or set written with
+  `t.map` or `t.set` says no count, and this is the longest it can be declared. Write the bound as
+  the line gives it, with the element in place of `T` or `x` for an array, and the key and the value
+  in place of `k` and `v` for a map. One longer, and the channel is refused again. The build finds
+  the bound by measuring the schema with it, the same way it measured the packet in the message.
 - The second is the first for a program with a namespace the build cannot read all of, one with a
   spread in its table for example. The id of the channel may then take a byte more than the build
   counted, and the bound leaves room for that.
@@ -533,8 +537,9 @@ with ‹parts› as short as can be the packet is ‹bytes› bytes, over the �
   one or two bytes for its length besides what it holds.
 - The fourth and fifth: the rest of the packet is over the limit by itself, so no bound on those
   parts is enough.
-- The sixth: a map or a set has no length to declare. It can have one entry for each value its key
-  can take, so a key of few values, an enum or a small number range, is what bounds it.
+- The sixth: a map or a set written as a type has no count to declare. It can have one entry for
+  each value its key can take, so a key of few values, an enum or a small number range, is what
+  bounds it. Written with `t.map` or `t.set` it takes a count, and gets the first line.
 - The seventh: every part has a bound, and together they are over by that many bytes.
 
 A part inside an array or a map is named from it: `items[].name` is the field `name` of each
@@ -556,7 +561,7 @@ and does not send one over the limit.
 
 <!-- docs:messages -->
 ```text
-‹channel›: ‹path› is ‹what it holds› on the wire, so ‹bytes› from a peer could claim ‹count› entries. netweave raises on this declaration when its module loads
+‹channel›: ‹path› is ‹what it holds› on the wire, so ‹what follows›. netweave raises on this declaration when its module loads
 ```
 
 Error, on a channel of any kind. A list is sent as a count and then its elements. Here an element
@@ -571,6 +576,8 @@ What costs nothing:
   with one member
 - `nw.Enum` of one name
 - `nw.Str<0, 0>` and `nw.Buf<0, 0>`
+- a list, a map or a set that can only be empty, whatever it would hold: `nw.List<T, 0>`,
+  `t.array(x, 0)`, `t.map(k, v, 0)`, `t.set(x, 0)`
 - a struct, a union of one branch or a list of exact length that holds only those
 
 A key that is one literal is refused before any of this, as [no key](#map-key).
@@ -584,6 +591,18 @@ a list of ‹element›, which costs nothing
 a set of ‹element›, which costs nothing
 a map of ‹key› to ‹value›, which together cost nothing
 ```
+
+What follows from it is one of:
+
+<!-- docs:parts -->
+```text
+‹bytes› from a peer could claim ‹count› entries
+a ‹map or set› of exactly ‹count› says nothing
+```
+
+The second is for a map or a set written with `t.map` or `t.set` and an exact count, such as
+`t.set(t.string(0, 0), 2)`. It sends no count, and its entries cost nothing, so a value of it is no
+bytes at all. netweave raises on it like on the others.
 
 The element is named as it was written. A name alone is followed by what it stands for, in
 brackets. This is
@@ -621,7 +640,7 @@ such a ‹map or set› has one entry at most; give the ‹key or element› som
   `{ kind?: "drill" }[]`.
 - Give the list an exact length, `nw.List<MachineKind, 4>` or `t.array(x, 4)`. It sends no count,
   so there is nothing for a peer to claim. A range such as `nw.List<MachineKind, 0, 8>` sends a
-  count and is refused.
+  count and is refused. A map or a set is refused with an exact count too.
 
 The build reports this for a channel in the table of an `nw.namespace` whose name is written as a
 string, and for a schema it can read there: `schema<T>()`, the `t.*` calls, and a `const` of
@@ -694,6 +713,53 @@ key by an id or a name, and put the rest in the value
 schema](#no-schema), and that is also a type error. The build reports this one for the schemas it
 reads for [a list or a map whose entries cost nothing](#costless-element), and leaves the rest to
 netweave in the same way.
+
+<a id="map-count"></a>
+## A map or a set declared with more entries than its key has values
+
+<!-- docs:messages -->
+```text
+‹channel›: ‹path› is ‹a map or a set and its key›, which has ‹how many values›, and is declared with at least ‹how many entries›, so no table fits it. netweave raises on this declaration when its module loads
+```
+
+Error, on a channel of any kind, for a map or a set written with `t.map` or `t.set`. Both take how
+many entries the table holds, as `t.array` takes a length: `t.map(k, v, 3)` is exactly three,
+`t.map(k, v, 0, 8)` is up to eight, and with no count it is up to 65535. A map has one entry for
+each key, so a key of two values makes a map of two entries at most. When the least count is past
+the values of the key, no table is a value of the schema. netweave raises an error where a channel
+is made of such a map, so the module that declares the channel does not load. The build says it
+first.
+
+netweave counts the values of a boolean, which has two, of an enum, which has one for each name,
+and of a whole number with a range, such as `t.u8(1, 4)`. A string, an instance and
+`t.quantized` are not counted, and any count of them is declared. The map or the set and its key
+are named as for [a key that is not one](#map-key), and the path and the mark are the same. This is
+the build of a game that declares
+`doors: nw.intent({ data: t.struct({ open: t.map(t.boolean, t.u8, 3) }), rate: 5 })` in the
+namespace `factory`:
+
+<!-- docs:build tests/docs/build/map-count -->
+```text
+src/shared/net.ts:4:44 - error TS netweave: factory.doors: open is a map keyed by t.boolean, which has 2 values, and is declared with at least 3 entries, so no table fits it. netweave raises on this declaration when its module loads
+  declare 2 entries or fewer, or key by a type with more values
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.3/docs/reference/build-diagnostics.md#map-count
+
+4  doors: nw.intent({ data: t.struct({ open: t.map(t.boolean, t.u8, 3) }), rate: 5 }),
+                                             ~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+
+The line under the message says how many entries the key allows, for a map and for a set:
+
+<!-- docs:parts -->
+```text
+declare ‹how many entries› or fewer, or key by a type with more values
+declare ‹how many entries› or fewer, or hold a type with more values
+```
+
+A most count past the values of the key is allowed: `t.map(t.boolean, t.u8, 0, 9)` holds two entries
+at most, and is measured so. A map written as a type, `Map<K, V>`, has no count, so this is reported
+only for a schema written with `t.*`, among the schemas the build reads for [a list or a map whose
+entries cost nothing](#costless-element). The rest is left to netweave in the same way.
 
 <a id="unused-channel"></a>
 ## A channel the program does not use from both ends

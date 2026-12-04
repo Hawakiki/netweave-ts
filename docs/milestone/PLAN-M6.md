@@ -1,6 +1,6 @@
 # PLAN-M6 — 원본 1.0.0-beta.1 반입
 
-**Status:** 진행. Phase 0(측정) 끝, Phase 1 시작. 버전 이름(§9 D-1)은 사용자 결정 대기.
+**Status:** 진행. Phase 0·1 끝(Phase 1 은 워커 F, 96단계 녹색). Phase 2 남음. 버전은 0.2.0(§9, 2026-12-04 사용자 결정).
 **Depends on:** 원본 `v1.0.0-beta.1`(`d478226`, 2026-12-04 태그, `develop`). 원본의 계획과 기록은 그쪽 `docs/milestone/PLAN-M6.md`,
 보안 보고는 `docs/SECURITY-REPORT-M6.md`(54건).
 **Blocks:** PLAN-M5(lint 그룹)의 숫자 일부(§4).
@@ -74,6 +74,12 @@ Phase 2 는 실패 단계가 아니라 §3 의 표를 따라 한다.
 키 개수, 16,383, `t.array(X, 0)`, 비어 있을 수밖에 없는 컨테이너). 0.1.3 의 두 오류가 원본의 새 규칙에서도 맞는지 lune 으로 본다.
 README 의 고정 커밋 줄, `docs/reference/limitations.md` 의 #2~#15 행.
 
+Phase 1 결과(워커 F 보고 `reports/m6-phase1-resume.md`): 11 단계 모두 원본의 의도한 변경이었고 원본 결함은 없었다.
+`sizes.ts` 에 맵·집합 개수 범위와 `keySpace`, 빈 컨테이너, 16,383 제거를 옮겼고, 런타임과의 대조는 거부 33·허용 16·맵 개수 3건이
+일치. 지시 밖으로 더한 것: 빌드 오류 `map-count`(키의 값 개수보다 큰 최소 개수), 크기 오류의 `t.map(k, v, 0, N)` 안내 줄,
+정확한 개수 맵의 costless 문구. Phase 3 로 넘기는 것: README 의 버전 줄과 `map-count` 링크는 0.2.0 에서 맞는다, PLAN-M5 의
+16,383, `check.ps1` 이 런타임 시험을 마지막 줄 `OK` 로 판정하는 원본 규칙(`851148b`).
+
 ### Phase 2 — 공개 면 (워커 F 이어서, 또는 G)
 
 §3 표의 `index.d.ts`·`schema.ts`·문서 행. `schema<T>` 에서 맵·집합의 항목 수 범위를 쓰는 방법(`nw.List` 처럼 타입 인자)을 정하고
@@ -98,6 +104,6 @@ README 의 고정 커밋 줄, `docs/reference/limitations.md` 의 #2~#15 행.
 
 ## 9. 사용자 결정
 
-- **D-1 버전 이름.** (a) `0.2.0` — 이쪽 번호를 따로 이어 간다. peer 규칙(`^0.<minor>.0`)이 그대로이고, `npm i` 가 기본으로
+- **D-1 버전 이름 — 0.2.0 으로 정함(2026-12-04).** (a) `0.2.0` — 이쪽 번호를 따로 이어 간다. peer 규칙(`^0.<minor>.0`)이 그대로이고, `npm i` 가 기본으로
   새 버전을 받는다. (b) `1.0.0-beta.1` — 원본과 같은 번호. npm 에서 prerelease 는 `--tag beta` 로 내야 `latest` 가 되지 않고,
   그러면 기본 설치가 0.1.3 에 머물러 보안 수정을 못 받는다. 1.x 의 peer 규칙도 새로 정해야 한다. 추천은 (a).

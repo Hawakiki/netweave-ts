@@ -52,6 +52,18 @@ nw.namespace("shapes", {
 	nested: nw.event({ data: t.array(t.array(t.boolean, 0, 4), 0, 3), audience: everyone }),
 	fallback: nw.event({ data: t.struct({ speed: t.optional(t.u8, 16), mode: t.optional(t.enum({ a: true, b: true }), "a") }), audience: everyone }),
 	asked: nw.query({ args: t.array(t.u8, 0, 8), returns: t.map(t.string(1, 8), t.u16), rate: 1, timeout: 1, authorize: anyone }),
+	/* A map and a set that say how many entries they hold: a range, an exact count, and a most the key cannot reach. */
+	fewTags: nw.event({ data: t.map(t.string(1, 8), t.u16, 0, 20), audience: everyone }),
+	pairOf: nw.event({ data: t.map(t.u16, t.struct({ on: t.boolean, n: t.u8 }), 2), audience: everyone }),
+	someIds: nw.event({ data: t.set(t.u32, 1, 300), audience: everyone }),
+	bothFlags: nw.event({ data: t.map(t.boolean, t.u8, 0, 9), audience: everyone }),
+	slots: nw.event({ data: t.struct({ bySlot: t.map(t.u8(1, 4), t.string(0, 6), 4), seq: t.u8 }), audience: everyone }),
+	/* Keys the runtime does not count the values of: a quantized number and a string of no bytes. */
+	steps: nw.event({ data: t.map(t.quantized(0, 1, 0.5), t.u8, 0, 5), audience: everyone }),
+	blankKeys: nw.event({ data: t.map(t.string(0, 0), t.u8, 0, 3), audience: everyone }),
+	/* A list of exact length zero is nothing, whatever it would hold, and so is a map that can only be empty. */
+	noFlags: nw.event({ data: t.struct({ flags: t.array(t.optional(t.u8), 0), seq: t.u8 }), audience: everyone }),
+	emptyMap: nw.event({ data: t.struct({ none: t.map(t.u8, t.boolean, 0), seq: t.u8 }), audience: everyone }),
 	mirrored: nw.replicate({
 		subject: t.u16,
 		data: t.struct({ hp: t.u8(0, 100), name: t.string(0, 16) }),

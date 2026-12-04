@@ -66,6 +66,19 @@ local REASON: { [number]: string } = {
 }
 table.freeze(REASON)
 
+--[[
+	A call id sent again while its first use is still in flight. One string, because a peer chooses
+	how often it is said: this carried the call id until issue #6's follow-up, so a client cycling
+	through the ids it had parked bought a string per packet from the check that exists to make that
+	flood cheap — the defect M3 phase 9 took out of `Inbound` and did not look for here
+	(`CLAUDE.md` §9, "count it"; `tests/hostile_runtime.luau` counted 50 reasons for 50 ids).
+
+	The id is not kept anywhere else. It is the client's own number, it names nothing on the server,
+	and `nw.observe` already receives the channel and the player.
+]]
+local REPEATED_CALL = "a call id that is already in flight was sent again, so the repeat was refused "
+	.. "and the first call keeps its slot"
+
 --[[ One record per outstanding call, on the calling side.
 
      This allocates, and it is the same argument `Context.detached` makes: a query has already paid
@@ -165,6 +178,47 @@ function Query.new(config: Config): Query
 	--[[ Reused by `tick`, which cannot resume a thread while it is walking `pending` — see there. ]]
 	local expired: { number } = {}
 
+	--[[
+		What a player over `callsInFlight` is told, rebuilt when the limit moves and not otherwise.
+
+		It carried the count the player held as well as the limit, and was interpolated per refusal.
+		The count is the limit in the ordinary case and differs only when the limit was lowered under
+		calls already in flight — which is a game reacting to an attack, the moment a reason built
+		per packet is least affordable. The limit is the half a game can act on, and it changes at a
+		`nw.configure` call rather than at a packet; `Inbound`'s `ceilingReason` is the same shape.
+	]]
+	local busyCeiling = -1
+	local busyReason = ""
+
+	--[[
+		Does: returns the sentence a player over the `callsInFlight` limit is refused with, naming
+		      `ceiling`. Built again only when `ceiling` differs from the last call's.
+		Effects: writes `busyCeiling` and `busyReason` when the limit has moved.
+		On error: none
+		Requires: `ceiling` is the limit read from `Config`, not a number off the wire. Reached by a
+		          hostile peer's bytes — every request past the limit — which is why the string is
+		          kept and the player's own count is not in it.
+	]]
+	local function busy(ceiling: number): string
+		if ceiling ~= busyCeiling then
+			busyCeiling = ceiling
+			busyReason = `this player's calls already in flight are at the callsInFlight limit of {ceiling}, `
+				.. "so this one was answered BUSY. A handler that yields holds its slot until it "
+				.. "returns; nw.configure({ limits = { callsInFlight = n } }) moves the limit"
+		end
+
+		return busyReason
+	end
+
+	--[[
+		Does: reports one query failure to `Observer.emit` at stage `query`, under the channel's
+		      qualified name, charged zero bytes.
+		Effects: the observer's counters go up, every `nw.observe` callback runs (game code, each
+		         under `xpcall`), and the console sink prints until its repeat limit.
+		On error: none
+		Requires: `channel` is not nil. `who` is the player on the answering side and nil on the
+		          calling side.
+	]]
 	local function report(channel: any, who: any?, reason: string)
 		--[[ Zero bytes, and that is honest rather than lazy: a timeout is the absence of a packet
 		     and a refusal code arrived as a packet the reader already counted. Charging either to
@@ -173,6 +227,17 @@ function Query.new(config: Config): Query
 	end
 
 	--[[
+		Does: writes a reply for `call` through the injected `reply`. An OK answer that fails to
+		      encode is reported at `handler` and sent again as a bare FAILED status, so the caller
+		      still gets an answer. A status-only reply that fails to write is reported at `send`
+		      and given up on.
+		Effects: under `Driver`, a packet appended to `who`'s outgoing batch
+		         (`Outbound.reply`); up to two reports. No call slot is touched here.
+		On error: none raised. Both calls to `reply` run under `pcall`.
+		Requires: `who` is still connected; the callers see to it — `answer` by checking the slot,
+		          `enter` and `refuse` by running while that player's batch is being read. `value`
+		          is the handler's return value, not wire data.
+
 		Put an answer on the wire, whatever happens.
 
 		`reply` reaches `Batch.writeReply`, which encodes the handler's return value — and a handler
@@ -222,6 +287,14 @@ function Query.new(config: Config): Query
 
 			Called on the receive path, synchronously, before anything is spawned — so a player over
 			the limit costs a reply and nothing else.
+
+			:::caution
+			A false return has already answered the caller — REFUSED for a call id that is still in
+			flight, BUSY over `callsInFlight` — and reported at `query`; the caller must not answer
+			again. A true return holds a slot until [Query.answer] is called for the same player and
+			call id, or [Query.forget] for the player: a path that does neither leaks it. The call id
+			is a peer's number, and nothing here raises on it.
+			:::
 		]=]
 		enter = function(channel: any, who: any, call: number): boolean
 			local record = slots[who]
@@ -240,7 +313,7 @@ function Query.new(config: Config): Query
 				call budget permanently, which is a denial of service a client writes in one line.
 			]]
 			if record.calls[call] then
-				report(channel, who, `call id {call} is already in flight`)
+				report(channel, who, REPEATED_CALL)
 				send(channel, who, call, Batch.REFUSED, nil)
 				return false
 			end
@@ -252,7 +325,7 @@ function Query.new(config: Config): Query
 				     inside a handler, and a thread does not become cheaper because it is parked in a
 				     different handler — so one player's slow query cannot be paid for out of their
 				     own budget on another channel, which is the point. ]]
-				report(channel, who, `{record.count} calls already in flight, the limit is {ceiling}`)
+				report(channel, who, busy(ceiling))
 				send(channel, who, call, Batch.BUSY, nil)
 				return false
 			end
@@ -272,6 +345,12 @@ function Query.new(config: Config): Query
 			A call whose player has left is dropped here rather than written: `Outbound.forget` has
 			already discarded their parked batch, and `switchTo` would build a new one for a
 			destination that will never be flushed to anyone.
+
+			:::caution
+			Does nothing at all — no release, no reply, no report — when this player holds no slot
+			for this call id. It does not raise: an answer the `returns` schema refuses is sent as
+			FAILED and reported at `handler`.
+			:::
 		]=]
 		answer = function(channel: any, who: any, call: number, status: number, value: any?)
 			local record = slots[who]
@@ -307,8 +386,16 @@ function Query.new(config: Config): Query
 			@param channel Channel
 			@param args any
 			@return (any?, string?)
+			@error "...:invoke waits for the answer, so it has to be called from a thread that can yield" -- called where a yield is not allowed; nothing has been written
+			@error "[netweave] ..." -- `args` does not satisfy the channel's schema; raised by the injected `request` before any call is recorded, so no id and no slot are held
 
 			Send a request and park this thread until the answer, the refusal, or the deadline.
+
+			:::caution
+			It yields the calling thread, which is resumed by [Query.answered] or [Query.tick] with
+			the answer, or with nil and a reason. With `callsInFlight` calls already waiting it
+			returns nil and a reason at once, having sent nothing, and reports at `query`.
+			:::
 		]=]
 		invoke = function(channel: any, args: any): (any?, string?)
 			--[[ Checked before anything is written. The alternative is a request on the wire that
@@ -366,6 +453,14 @@ function Query.new(config: Config): Query
 			@function answered
 
 			A reply arrived. Resumes whoever is waiting for it.
+
+			:::caution
+			The resume runs game code, through the injected `spawn`, before this returns — so it
+			belongs to the dispatch phase and never to the read phase ([Query.abandon] is the
+			read-phase form). The call to `spawn` is not guarded: whatever it raises leaves this
+			function. A reply for a call that is not waiting, or waiting on another channel, is
+			dropped without a report.
+			:::
 		]=]
 		answered = function(channel: any, call: number, status: number, value: any?)
 			local record = pending[call]
@@ -439,6 +534,13 @@ function Query.new(config: Config): Query
 
 			Resolve every call whose deadline has passed, and every call that was abandoned. Called
 			once a frame.
+
+			:::caution
+			Each resolved call resumes its thread through the injected `spawn`, so game code runs
+			here and may start new calls. The resume is not guarded: a raise from `spawn` leaves this
+			function with the calls behind it in the walk still waiting, to be picked up by the next
+			tick.
+			:::
 		]=]
 		tick = function()
 			if outstanding == 0 then

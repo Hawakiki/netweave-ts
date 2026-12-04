@@ -1,15 +1,6 @@
 {
-	"commit": "d9f6185a1a4cddeb9ec2aabac03d246b43979e1d",
-	"src": "4eb31f70d9873ca4361004b095b99cd7f9c4ec38",
-	"tests": "6de3eba57f6512a91bfc7d41ce338809354023d6",
-	"LICENSE": "d9a6edefdc6cc138727af81d3c86f631e6a6f72b",
-	"patches": [
-		"0001-hello-after-early-seal.patch",
-		"0002-no-transport-in-edit-mode.patch"
-	],
-	"patched": {
-		"src": "86c63753f4de5eae308ec4fc5806f24a867a6efa",
-		"tests": "6de3eba57f6512a91bfc7d41ce338809354023d6",
-		"LICENSE": "d9a6edefdc6cc138727af81d3c86f631e6a6f72b"
-	}
+	"commit": "d478226ebc8aefaecf58b677b92d3df210e0a676",
+	"src": "c475be874c1bc3f118b116eaeb4d5efe1f7274b0",
+	"tests": "d6749bfa14354025a0a8c41c6a0e4b7fc934260f",
+	"LICENSE": "d9a6edefdc6cc138727af81d3c86f631e6a6f72b"
 }

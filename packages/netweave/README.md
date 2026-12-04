@@ -6,10 +6,8 @@
 which a channel is declared once, with its payload, its rate and who may send it, and both sides
 are typed from that declaration.
 
-This package is the Luau of netweave itself, at commit
-[`d9f6185`](https://github.com/Hawakiki/netweave/tree/d9f6185) with two patches, the fixes for
-[netweave#10](https://github.com/Hawakiki/netweave/issues/10) and
-[netweave#15](https://github.com/Hawakiki/netweave/issues/15), and TypeScript types for it. Its companion `rbxts-transformer-netweave` runs in the roblox-ts build: it lets a
+This package is the Luau of netweave itself, netweave 1.0.0-beta.1 at commit
+[`d478226`](https://github.com/Hawakiki/netweave/tree/d478226), and TypeScript types for it. Its companion `rbxts-transformer-netweave` runs in the roblox-ts build: it lets a
 payload be written as a type and a handler as a method, loads the declarations before anything
 else in every script, and reports at build time what would otherwise fail in a running game.
 

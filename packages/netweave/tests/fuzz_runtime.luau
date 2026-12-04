@@ -7,7 +7,8 @@
 
 	`hostile_runtime` writes the attacks somebody thought of. This writes the ones nobody did: it
 	encodes a real batch and then damages it — a bit flipped, a length rewritten, an id swapped, the
-	sidecar over- or under-stated, the whole thing truncated, replayed, or replaced with noise.
+	sidecar missing an entry, padded or holding junk, the whole thing truncated, replayed, or
+	replaced with noise.
 
 	Four invariants, checked on every iteration.
 
@@ -135,10 +136,36 @@ local declared = Namespace.declare("f", {
 		data = t.struct({ name = t.string(1, 16, { utf8 = true, pattern = "[%w_]+" }), n = t.u8 }),
 		rate = 100000,
 	}),
+	--[[ ~~`maxBytes = 64`~~ — declared when this map derived a ceiling of 131,072, to keep a mutated
+	     length from claiming all of it. Three variants are three entries, so the schema derives 8
+	     itself since issue #3, and a `maxBytes` above what a schema can reach is refused at
+	     declaration: the tightening this asked for is the default now. ]]
 	keyed = nw.signal({
 		data = t.map(t.enum({ red = true, green = true, blue = true }), t.u8),
 		rate = 100000,
-		maxBytes = 64,
+	}),
+	--[[ Containers with a **minimum**, which the corpus did not carry until the M6 audit found the
+	     one above could not see a table arriving under it (TYPES-5, CODEC-2): with no minimum there
+	     is no count a repeated key can fold beneath, so invariant 2 had nothing to catch. A ranged
+	     map, an exact set, and a map whose values are optional — the second way a table comes up
+	     short, an entry whose value reads as nil. Keys are drawn from eight values so that a
+	     flipped bit lands on a key the packet already holds about as often as not. ]]
+	slotted = nw.signal({ data = t.map(t.u8(0, 7), t.u8, 2, 6), rate = 100000 }),
+	tagged = nw.signal({
+		data = t.struct({
+			tags = t.set(t.u8(0, 7), 3),
+			notes = t.map(t.u8(0, 7), t.optional(t.u8), 1, 4),
+		}),
+		rate = 100000,
+	}),
+	--[[ An exact array of no elements, whose element carries a flag. The lowering kept one element
+	     for it with no bit position, and the reader built from that raised on every packet — the
+	     honest ones included, which is why this corpus would have found it and why it is here now
+	     (M6 audit, CODEC-4). An optional element rather than a boolean, because that is the shape
+	     whose writer worked: the packets left, and only the read raised. ]]
+	emptied = nw.signal({
+		data = t.struct({ on = t.boolean, none = t.array(t.optional(t.u16), 0), n = t.u8 }),
+		rate = 100000,
 	}),
 	asked = nw.query({
 		args = t.struct({ n = t.u8 }),
@@ -158,6 +185,9 @@ local declared = Namespace.declare("f", {
 			flag = t.boolean,
 			maybe = t.optional(t.u16),
 			pos = t.struct({ x = t.u8, y = t.u8 }),
+			--[[ A set with a minimum, read through `Serdes.nodeCodec`: the replicated reader takes
+			     a container as one leaf, so this is the same reader on the other route to it. ]]
+			tags = t.set(t.u8(0, 7), 2, 4),
 		}),
 		audience = nw.audience.everyone,
 		store = nw.store.of({}),
@@ -177,7 +207,36 @@ local United = declared.channels.united
 local Quantised = declared.channels.quantised
 local Wide = declared.channels.wide
 local Constrained = declared.channels.constrained
+local Emptied = declared.channels.emptied
 local Keyed = declared.channels.keyed
+local Slotted = declared.channels.slotted
+local Tagged = declared.channels.tagged
+
+--[[ `count` distinct keys out of 0..7, each mapped by `value`. Distinct because a table is: the
+     repeats this corpus is after are the ones a mutation makes, not ones the sender wrote. ]]
+local function drawn(count: number, value: () -> any): { [number]: any }
+	local out: { [number]: any } = {}
+	local held = 0
+
+	while held < count do
+		local key = math.random(0, 7)
+
+		if out[key] == nil then
+			out[key] = value()
+			held += 1
+		end
+	end
+
+	return out
+end
+
+local function member(): any
+	return true
+end
+
+local function byte(): any
+	return math.random(0, 255)
+end
 
 --[[ A stand-in that answers `:IsA`, which is the only thing the instance reader asks of one and
      therefore the only thing a stand-in has to be (`tests/harness.luau`). ]]
@@ -282,6 +341,24 @@ local shapes: { Shape } = {
 			return out
 		end,
 	},
+	{
+		channel = Slotted,
+		make = function()
+			return drawn(math.random(2, 6), byte)
+		end,
+	},
+	{
+		channel = Tagged,
+		make = function()
+			return { tags = drawn(3, member), notes = drawn(math.random(1, 4), byte) }
+		end,
+	},
+	{
+		channel = Emptied,
+		make = function()
+			return { on = math.random() < 0.5, none = {}, n = math.random(0, 255) }
+		end,
+	},
 }
 
 -- ---------------------------------------------------------------------------------------------
@@ -345,16 +422,17 @@ agreement.wants = function(who: any?): boolean
 	return wantsOf(who)
 end
 
---[[ A resync is the third thing a batch can do besides deliver and report: an honoured one clears a
-     baseline and says nothing, like a hello. Counted through the store it clears, so the corpus can
-     carry resyncs without invariant 3 calling every honoured one a silence. ]]
+--[[ A resync is the third thing a batch can do besides deliver and report: an honoured one ~~clears a
+     baseline~~ marks the peer's baselines stale and says nothing, like a hello. Counted through the
+     store it marks, so the corpus can carry resyncs without invariant 3 calling every honoured one a
+     silence. ]]
 local resynced = 0
 local serverBaselines = Baseline.new(true)
 
 local countingBaselines: any = setmetatable({
-	desync = function(who: any, channel: any)
+	stale = function(who: any, channel: any)
 		resynced += 1
-		return serverBaselines.desync(who, channel)
+		return serverBaselines.stale(who, channel)
 	end,
 }, { __index = serverBaselines })
 
@@ -548,18 +626,34 @@ local mutations: { Mutation } = {
 		end,
 	},
 	{
-		name = "sidecar overstated",
+		name = "sidecar entry lost",
 		apply = function(sample: Sample): Sample
-			--[[ Fewer instances than the packets claim. The claim is provably a lie because the
-			     sidecar's length is known, and believing it would hand a packet another packet's
-			     Instance. ]]
-			local trimmed: { unknown } = {}
+			--[[
+				One entry nil and the rest where they were, which is how Roblox delivers a sidecar
+				holding an Instance the receiver cannot see (GitHub #5).
 
-			for index = 1, math.max(0, #sample.instances - 1) do
-				trimmed[index] = sample.instances[index]
+				~~Fewer instances than the packets claim; the claim is provably a lie because the
+				sidecar's length is known.~~ This mutation trimmed the last entry and was named
+				`sidecar overstated`, and the reader it tested stopped the batch on it. Nothing in
+				it is a lie — it is the honest case — and any slot can be the one, so the hole now
+				lands anywhere and `#` of what is fed in is whatever border Luau picks.
+			]]
+			local count = #sample.instances
+
+			if count == 0 then
+				return sample
 			end
 
-			return { packed = sample.packed, instances = trimmed }
+			local lost = math.random(1, count)
+			local holed: { unknown } = {}
+
+			for index = 1, count do
+				if index ~= lost then
+					holed[index] = sample.instances[index]
+				end
+			end
+
+			return { packed = sample.packed, instances = holed }
 		end,
 	},
 	{
@@ -763,7 +857,7 @@ local damaging = {
 	"truncated",
 	"extended with noise",
 	"channel id substituted",
-	"sidecar overstated",
+	"sidecar entry lost",
 	"sidecar entry replaced",
 	"replayed",
 	"noise",
@@ -897,6 +991,7 @@ local function fresh(): any
 		flag = math.random() < 0.5,
 		maybe = if math.random() < 0.5 then math.random(0, 65535) else nil,
 		pos = { x = math.random(0, 255), y = math.random(0, 255) },
+		tags = drawn(math.random(2, 4), member),
 	}
 end
 
@@ -906,9 +1001,11 @@ local function moved(old: any): any
 	local next_ = table.clone(old)
 	next_.pos = table.clone(old.pos)
 
-	local pick = math.random(1, 4)
+	local pick = math.random(1, 5)
 
-	if pick == 1 then
+	if pick == 5 then
+		next_.tags = drawn(math.random(2, 4), member)
+	elseif pick == 1 then
 		next_.n = math.random(0, 255)
 	elseif pick == 2 then
 		next_.flag = not old.flag
@@ -968,7 +1065,12 @@ local healthy = (function(): Sample
 	Buffer.take()
 	Buffer.load(nil)
 
-	Batch.writeChange(Mirrored, 9000, nil, { n = 1, flag = true, maybe = 2, pos = { x = 3, y = 4 } })
+	Batch.writeChange(
+		Mirrored,
+		9000,
+		nil,
+		{ n = 1, flag = true, maybe = 2, pos = { x = 3, y = 4 }, tags = { [1] = true, [2] = true } }
+	)
 
 	local packed, instances = takeAsWire()
 	return { packed = packed, instances = instances }
@@ -1047,8 +1149,8 @@ end
 
 --[[
 	The byte mutations, and **not the two sidecar ones**, which is a narrower list than the batch run
-	above uses: this channel's schema carries no Instances, so neither trimming nor padding the
-	sidecar changes anything a change reader can see.
+	above uses: this channel's schema carries no Instances, so neither losing an entry nor padding
+	the sidecar changes anything a change reader can see.
 
 	Asserting them here would have passed, and for a reason that has nothing to do with the sidecar:
 	a refusal earlier in the run leaves the reader without baselines, so the *next* honest patch is
@@ -1103,7 +1205,9 @@ end
 
 Namespace.reset()
 Observer.reset()
-nw.internal.config.reset()
+
+local internal: any = nw.internal
+internal.config.reset()
 
 suite.finish()
 

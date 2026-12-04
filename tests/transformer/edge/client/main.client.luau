@@ -36,7 +36,8 @@ local said = table.concat(refusals, "; ")
 if bound.sends then
 	check("edge: the longest value was not refused", #refusals == 0, said)
 else
-	local wanted = "^edge%.line at send: unreliable payload is %d+ bytes, over the %d+ byte limit$"
+	local wanted =
+		"^edge%.line at send: unreliable packet is %d+ bytes on the wire, envelope included, over the %d+ byte limit$"
 	local refused = #refusals == 1 and string.match(refusals[1], wanted) ~= nil
 	check("edge: the longest value was refused at the send stage, and nothing else was", refused, said)
 end

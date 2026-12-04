@@ -1,5 +1,5 @@
 --!strict
--- netweave:expect 37
+-- netweave:expect 73
 
 --[[
 	The negative controls for the declaration surface. Every statement below **must** fail
@@ -239,6 +239,102 @@ menus.server.open:listen(function(_ctx, request)
 	authoritativeOptional(request) -- netweave:reject '({ __nwTrusted: true } & { screen: number })?'
 end)
 
+--[[
+	25-35. **A subject that is a new key on every packet** (`PLAN-M6` D-17; M6 audit TYPES-1, REPL-6).
+
+	The client keeps a replicated value under the subject it decoded. A struct, an array, a map, a
+	set, a union and a buffer decode to a fresh table or buffer each time, the four datatypes to a
+	fresh userdata, and an optional to nil, which is no key at all — so a channel keyed by any of them
+	never finds the baseline its last packet stored. Both layers accepted all of it: analysis was
+	clean, the declaration loaded, and a channel with one unmoved field delivered 11 values in 300
+	frames while asking for a resync in 289 of them.
+
+	One case per kind rather than per family, because the type function reads the *payload* and each
+	of these reaches it by a different road: a struct is a table, a union a union of tables, an
+	optional a union with nil, a datatype an extern type that is not an `Instance`. The kinds that
+	stay legal are in `tests/api_ok.luau`, each with its listener annotated — two of them, `t.instance`
+	and `t.player`, are extern types as well, so those lines are what notices this refusing too much.
+
+	Declared bare and not inside a namespace: a namespace maps the channel through both views, and
+	one mistake would be several diagnostics on several lines.
+]]
+local _structSubject = nw.replicate({ -- netweave:reject a fresh table on every read
+	subject = t.struct({ zone = t.u8, id = t.u8 }),
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _arraySubject = nw.replicate({ -- netweave:reject a fresh table on every read
+	subject = t.array(t.u8, 1, 4),
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _mapSubject = nw.replicate({ -- netweave:reject a fresh table on every read
+	subject = t.map(t.u8, t.u8, 0, 4),
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _setSubject = nw.replicate({ -- netweave:reject a fresh table on every read
+	subject = t.set(t.u8, 0, 4),
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _unionSubject = nw.replicate({ -- netweave:reject a fresh table on every read
+	subject = t.union({ npc = t.u16, prop = t.u8 }),
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _bufferSubject = nw.replicate({ -- netweave:reject a fresh buffer on every read
+	subject = t.buffer(1, 4),
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _vector3Subject = nw.replicate({ -- netweave:reject a Roblox datatype
+	subject = t.vector3,
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _vector2Subject = nw.replicate({ -- netweave:reject a Roblox datatype
+	subject = t.vector2,
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _cframeSubject = nw.replicate({ -- netweave:reject a Roblox datatype
+	subject = t.cframe,
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _color3Subject = nw.replicate({ -- netweave:reject a Roblox datatype
+	subject = t.color3,
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
+local _optionalSubject = nw.replicate({ -- netweave:reject nil cannot be a key at all
+	subject = t.optional(t.u16),
+	data = t.struct({ hp = t.u8 }),
+	audience = nw.audience.everyone,
+	store = nw.store.of({}),
+})
+
 -- ---------------------------------------------------------------------------------------------
 -- The canary: two diagnostics this file expects and does not get
 -- ---------------------------------------------------------------------------------------------
@@ -285,6 +381,33 @@ end)
 local _notAPolicy: nw.Policy<{ x: number }> = function() end -- netweave:reject Configured<{ x: number }>
 local _notASnapshot: nw.Snapshot = { rules = "quiet", limits = {} } -- netweave:reject but got 'string'
 local _notAnObserver: nw.Observer = function(_rejection: number) end -- netweave:reject '(Rejection) -> ()'
+
+--[[
+	**A composed policy takes no configuration, and the type says so** (issue #8).
+
+	`nw.all` was typed to return `Policy<T>`, the shape that can be called with a table of options,
+	while the value it builds has no factory to hand them to — so `nw.all(alive)({})` type-checked and
+	raised on every run. It returns `nw.Configured<T>` now, which attaches wherever a policy goes and
+	has no call.
+
+	The second line is the control, and was refused before the first one was: a policy already given
+	its options is the other value of that type, so the two lines have to carry the same diagnostic.
+	If only the first stops erroring, `nw.all`'s return has widened again; if both do, `Configured`
+	has become callable or `any`.
+]]
+local _reconfiguredComposition = nw.all(allow)({}) -- netweave:reject Cannot call a value of type Configured
+local _configuredTwice = allow({})({}) -- netweave:reject Cannot call a value of type Configured
+
+--[[ And the narrower type still carries its payload: a composition over one request is not a policy
+     over another. This is the line that notices if `nw.all`'s return turns into `any`, which would
+     also make the call above an error-free one — two lines, so the two causes read differently. ]]
+local onlyX = nw.policy(function()
+	return function(_ctx: nw.Ctx, _request: { x: number })
+		return nw.allow()
+	end
+end)
+
+local _wrongPayload: nw.Configured<{ y: string }> = nw.all(onlyX) -- netweave:reject Configured<{ y: string }>
 
 --[[
 	**A misspelt key is refused, and so is a key of the wrong type** (M4 report finding 45).
@@ -343,5 +466,187 @@ end)
 	two diagnostics on one line.
 ]]
 type _SchemaAsChannel = View.ServerView<{ hp: typeof(StateSchema) }, nw.Ctx> -- netweave:reject a namespace holds channels
+
+-- ---------------------------------------------------------------------------------------------
+-- The second canary: a handler whose parameters are an unannotated pack (M6 audit TYPES-2)
+-- ---------------------------------------------------------------------------------------------
+
+--[[
+	**The two `:listen` calls marked "should error" below do not, and the header count says so by not
+	counting them.**
+
+	A `signal` hands its handler `Untrusted<T>`, and case 13 is that payload refused by a function
+	asking for `Trusted<T>`. Written as a forwarding wrapper — `function(...) onMenu(...) end` — the
+	same client data reaches the same function with no diagnostic, no cast and no `__nwTrusted` to
+	grep for. Nothing in netweave's types can refuse it: under the solver netweave requires, an
+	unannotated `...` is `any` whatever the function is being checked against, `any` is assignable
+	to everything, and `(...any) -> ()` is a subtype of every handler type there is. Measured on
+	luau-lsp 1.70.1 with a plain expected type, a variadic one, a head with a typed tail, a generic
+	pack and an overload: no diagnostic in any of the five at `--flag:LuauSolverV2=true`, and one in
+	four of them at `=false` — the old solver does type the pack from what is expected, and cannot
+	evaluate the views that would give it something to expect.
+
+	So the limit is written down (`DESIGN-API.md` §6, "The limits, stated plainly") and pinned here.
+	The first two statements are controls and are counted: the same function attached with no lambda
+	between, and the pack *annotated* with what the wrapper passes on, are both refused, so what goes
+	unchecked is exactly an unannotated pack. **If either of the last two starts erroring, a later
+	Luau types `...` from the expected function**: mark them, raise the header by two, and take the
+	limit out of `DESIGN-API.md` §6, `Trust.Untrusted` and `nw.Untrusted`.
+]]
+local forwarded = nw.namespace("forwarded", {
+	direct = nw.signal({ data = t.struct({ screen = t.u8 }), rate = 2 }),
+	annotated = nw.signal({ data = t.struct({ screen = t.u8 }), rate = 2 }),
+	whole = nw.signal({ data = t.struct({ screen = t.u8 }), rate = 2 }),
+	tail = nw.signal({ data = t.struct({ screen = t.u8 }), rate = 2 }),
+})
+
+local function onMenu(_ctx: nw.Ctx, _request: nw.Trusted<{ screen: number }>) end
+
+--[[ Control. No lambda: the function's own parameter meets the channel's payload. ]]
+forwarded.server.direct:listen(onMenu) -- netweave:reject Expected the 2nd parameter to be a supertype of `{ __nwUntrusted: true }`
+
+--[[ Control. A pack that says what it carries is checked like a named parameter. ]]
+forwarded.server.annotated:listen(
+	function(...: nw.Trusted<{ screen: number }>) -- netweave:reject { __nwUntrusted: true } & { screen: number }
+		giveItem(...)
+	end
+)
+
+--[[
+	The public surface is what the documents say it is (M6-47). `nw.internal` is typed `unknown`, so
+	reaching into it takes a cast; `nw.config` is `snapshot` and `describe`, so the reset and the
+	rule table the module carried are not on it. Each was reachable with no cast and no diagnostic.
+]]
+local _reached = nw.internal.observer -- netweave:reject unknown
+nw.config.reset() -- netweave:reject reset
+
+--[[ Should error, and does not: the whole parameter list as a pack. ]]
+forwarded.server.whole:listen(function(...)
+	onMenu(...)
+end)
+
+--[[ Should error, and does not: the context named and the payload left in the pack. ]]
+forwarded.server.tail:listen(function(_ctx, ...)
+	giveItem(...)
+end)
+
+-- ---------------------------------------------------------------------------------------------
+-- M6 audit, phase 2
+-- ---------------------------------------------------------------------------------------------
+
+--[[
+	**A policy written for another payload does not attach** (`M6-35`; M4 finding 43's other half).
+
+	`authorize` was asked to be present and nothing else, so each declaration below type-checked,
+	and the check then ran on every request reading fields the channel does not carry — failing
+	closed with a VM error per packet, on a channel whose author had been told it was fine. Six
+	spellings, because the comparison has six ways to be wrong: a field that is not there, a field
+	of another type, a payload of another shape altogether, the same through `nw.all`, the same on a
+	query's `args`, and a policy with its factory already applied.
+]]
+local MenuSchema = t.struct({ screen = t.u8 })
+
+local forOther = nw.policy(function()
+	return function(_ctx: nw.Ctx, _request: { y: string })
+		return nw.allow()
+	end
+end)
+
+local screenAsText = nw.policy(function()
+	return function(_ctx: nw.Ctx, _request: { screen: string })
+		return nw.allow()
+	end
+end)
+
+local forText = nw.policy(function()
+	return function(_ctx: nw.Ctx, _request: string)
+		return nw.allow()
+	end
+end)
+
+local _missingField = nw.command({ data = MenuSchema, rate = 5, authorize = forOther }) -- netweave:reject the check reads `request.y`, and this channel's `data` has no field `y`
+local _otherFieldType = nw.command({ data = MenuSchema, rate = 5, authorize = screenAsText }) -- netweave:reject `request.screen` is a number on this channel, and the check takes a string
+local _otherShape = nw.command({ data = MenuSchema, rate = 5, authorize = forText }) -- netweave:reject the request is a table of fields on this channel, and the check takes a string
+local _throughAll = nw.command({ data = MenuSchema, rate = 5, authorize = nw.all(allow, forOther) }) -- netweave:reject nw.command's `authorize` is a policy written for another payload
+local _onAQuery =
+	nw.query({ -- netweave:reject nw.query's `authorize` is a policy written for another payload: the check reads `request.y`, and this channel's `args`
+		args = MenuSchema,
+		returns = MenuSchema,
+		rate = 2,
+		timeout = 5,
+		authorize = forOther,
+	})
+local _configuredFirst = nw.command({ data = MenuSchema, rate = 5, authorize = forOther({}) }) -- netweave:reject is a policy written for another payload
+
+--[[ An optional field read as though it were always there: the check would compare nil. ]]
+local forMenu = nw.policy(function()
+	return function(_ctx: nw.Ctx, request: { screen: number })
+		return request.screen < 9 and nw.allow() or nw.deny("no such screen")
+	end
+end)
+
+local _optionalReadPlain =
+	nw.command({ -- netweave:reject `request.screen` is optional on this channel and may be nil, and the check takes a number
+		data = t.struct({ screen = t.optional(t.u8) }),
+		rate = 5,
+		authorize = forMenu,
+	})
+
+--[[ And `authorize` has to be a policy at all. All three loaded-and-raised; none was a type error,
+     because the field was only asked to exist. ]]
+local sometimes: nw.Policy<any>? = nil
+
+local _notAPolicy = nw.command({ data = MenuSchema, rate = 5, authorize = true }) -- netweave:reject needs `authorize` to be a policy, and this is a boolean
+local _bareFunction = nw.command({ -- netweave:reject needs `authorize` to be a policy, and this is a function
+	data = MenuSchema,
+	rate = 5,
+	authorize = function()
+		return nw.allow()
+	end,
+})
+local _maybePolicy = nw.command({ data = MenuSchema, rate = 5, authorize = sometimes }) -- netweave:reject needs `authorize` to be a policy, and this is one that may be nil
+
+--[[
+	**`nw.all` takes policies** (`M6-38`). Its members are free generics now, which is what lets a
+	payload-agnostic one sit beside a typed one, so the refusal is `Policy.Composed`'s and says
+	which argument. Before, a number was "Expected this to be Configured<T>" and a bare function was
+	the same, and neither said what to write.
+]]
+local _numberMember = nw.all(allow, 5) -- netweave:reject nw.all takes policies, and argument 2 is not one
+local _functionMember = nw.all(function() -- netweave:reject nw.all takes policies, and argument 1 is not one
+	return nw.allow()
+end, allow)
+local _noMembers = nw.all() -- netweave:reject Function expects at least 1 argument
+
+--[[
+	**An audience is one `nw.audience` built** (`M6-36`). A table written by hand was accepted by
+	both layers as long as it had a string `scope`, and delivery follows the *other* field: the
+	first below had no `broadcast` and published to every player. A literal's fields are `string`
+	to the analyzer, so it is refused for not having a singleton scope; with both fields cast the
+	disagreement itself is what is reported.
+]]
+local _forgedScope = nw.state({ data = MenuSchema, audience = { scope = "nobody", kind = "everyone" } }) -- netweave:reject `audience` must come from nw.audience
+local _scopeAlone = nw.state({ data = MenuSchema, audience = { scope = "everyone" :: "everyone" } }) -- netweave:reject `audience` must come from nw.audience
+local _disagrees =
+	nw.event({ -- netweave:reject this `audience` says scope everyone and kind owner, and the two disagree
+		data = MenuSchema,
+		audience = { scope = "everyone" :: "everyone", kind = "owner" :: "owner" },
+	})
+local _notAScope = nw.state({ -- netweave:reject `audience` must come from nw.audience
+	data = MenuSchema,
+	audience = { scope = "nobody" :: "nobody", kind = "everyone" :: "everyone" },
+})
+
+--[[ And G3 for an audience that is one of two: not provably everyone, so there is no `broadcast`.
+     This declaration was a type-function crash before (`M6-38`), which took every other channel's
+     methods with it; `tests/api_ok.luau` holds that it is a declaration now. ]]
+local eitherWay = nw.namespace("eitherWay", {
+	scores = nw.state({
+		data = MenuSchema,
+		audience = if math.random() > 0.5 then nw.audience.everyone else nw.audience.owner,
+	}),
+})
+
+eitherWay.server.scores:broadcast({ screen = 1 }) -- netweave:reject Key 'broadcast' not found
 
 return nil

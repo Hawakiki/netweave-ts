@@ -8,7 +8,7 @@
 	serialisation — you never write a schema and a type guard that can drift apart.
 
 	```lua
-	local t = require(Packages.netweave).types
+	local t = require(Packages.netweave.types)
 
 	local Shot = t.struct({
 		origin = t.vector3,
@@ -17,6 +17,15 @@
 	})
 	-- Shot : Type<{ origin: Vector3, direction: Vector3, seq: number }>
 	```
+
+	:::caution
+	**The type names live on the module, not on `nw.types`.** ~~`local t =
+	require(Packages.netweave).types`~~ — and `local t = nw.types` — bind the *value*: the same
+	constructors, and no `t.PayloadOf`, `t.Type` or `t.InstanceOptions`, because a table field
+	cannot carry a type namespace. Written that way, `type Shot = t.PayloadOf<typeof(Shot)>` is
+	`Unknown type 't.PayloadOf'` (M6 audit, `M6-50`: this docstring prescribed it). Require this
+	module itself where the names are needed; the constructors are identical either way.
+	:::
 
 	Constraints live inside the type rather than beside it. `t.f32(-90, 90)` is a pitch, and the
 	codec derives both the range check and a narrower encoding from that one expression.
@@ -74,7 +83,7 @@ export type Kind =
 	@within Types
 	.kind Kind
 	.encoding Encoding? -- numbers, and vector components
-	.min number? -- value range for numbers, length range for strings, buffers and arrays
+	.min number? -- value range for numbers, length range for strings, buffers and arrays, entry count range for maps
 	.max number?
 	.step number? -- `quantized`: the size of one wire level
 	.utf8 boolean? -- `string`: the bytes must decode as UTF-8
@@ -164,6 +173,17 @@ export type Type<T> = {
 }
 
 --[[
+	Does: evaluated by the analyzer, never called at runtime. Given the type of a schema value, it
+	      answers the table type that carries `__payload`: the type itself when it is not an
+	      intersection, the first table component with a `__payload` property when it is — which
+	      is what `t.u8`, `t.string`, `t.vector3` and `t.instance` are. An intersection with no
+	      such component is answered unchanged
+	Effects: none; it builds no type and reports nothing
+	On error: none. A type that is not a schema is passed through, for the caller's own shape
+	          test to refuse in the caller's own words
+	Requires: Luau's new type solver, which is the only one that evaluates a `type function`.
+	          Every type function that reads `__payload` calls this first
+
 	A callable type's table half.
 
 	`Ranged<T>`, `Text`, `Componented<T>` and `Classed` are `Type<T> & ((…) -> Type<T>)`: an
@@ -197,11 +217,23 @@ end
 	@type PayloadOf<T> T
 	@within Types
 
+	@error "PayloadOf takes a netweave type and extracts what it carries" -- the argument is not a table type with a `__payload` property
+
 	Extracts the payload type out of a `Type<T>`.
 
 	```lua
-	type Shot = t.PayloadOf<typeof(ShotType)>
+	local t = require(Packages.netweave.types) -- the module: `nw.types` is a value and has no types
+
+	local ShotType = t.struct({ origin = t.vector3, seq = t.u16 })
+	type Shot = t.PayloadOf<typeof(ShotType)> -- { origin: Vector3, seq: number }
 	```
+
+	:::caution
+	A `type function`: the analyzer evaluates it and nothing runs in the game. The error above is
+	a type error, printed word for word at the line that names the type, and only under Luau's new
+	type solver. Without that solver the alias is not evaluated and nothing annotated with it is
+	checked.
+	:::
 ]=]
 -- selene: allow(undefined_variable)
 export type function PayloadOf(ty)
@@ -264,8 +296,23 @@ type _instantiatePayloadOf = PayloadOf<Type<{ probe: boolean }>>
 	@type OptionalPayload<I, D> I? | I
 	@within Types
 
+	@error "t.optional takes a netweave type, as in t.optional(t.u16) or t.optional(Entity)" -- the inner argument's type carries no `__payload`
+	@error "t.optional cannot wrap an optional" -- the inner type's payload may already be nil
+	@error "t.optional takes a default only for a number, a string, a boolean or an enum" -- a default was given and the payload is none of those
+	@error "t.optional was given a default of the wrong kind" -- the default's primitive kind is not the payload's
+
 	What [Types.optional] carries: the inner type's payload, or nil — and with a default, the
 	payload alone, because an absent value reads as the default. Applied for you.
+
+	:::caution
+	Evaluated by the analyzer at each `t.optional(...)` call; the errors are type errors at that
+	line, and nothing here runs in the game. An inner type of `any` — a schema built at runtime —
+	answers `any` with no error. The runtime checks of the same default are [Types.optional]'s
+	own, and they are stricter: this compares kinds only, not ranges, variants, lengths or what a
+	string may contain — a number or a string is a value to the game and a `number` or a `string`
+	to the analyzer. An inner optional that carries a default is not seen here either, because its
+	payload is never nil.
+	:::
 ]=]
 --[[ A schema built at runtime reaches these through `any`, and `any` carries no `__payload`. It
      stays `any` on the way out rather than being refused: the analyzer has been bypassed on
@@ -290,6 +337,19 @@ export type function OptionalPayload(inner: type, default: type)
 
 	if not payload then
 		error(advice)
+	end
+
+	--[[ The runtime's own refusal, where the type can see it: only `t.optional` gives a payload
+	     that may be nil (M6 audit, `M6-37`). ]]
+	if (payload :: type):is("union") then
+		for _, part in (payload :: type):components() do
+			if part:is("nil") then
+				error(
+					"t.optional cannot wrap an optional: the inner type is already one, and one "
+						.. "presence bit says everything two could. Write t.optional(T) once."
+				)
+			end
+		end
 	end
 
 	--[[ An absent second argument arrives as `unknown` (measured, `spike/additions`), and nil is
@@ -353,7 +413,14 @@ end
 	@type ArrayPayload<E> { E }
 	@within Types
 
+	@error "t.array takes a netweave element type, as in t.array(t.u8) or t.array(Entity, 100)" -- the element's type carries no `__payload`
+
 	What [Types.array] carries: a list of the element type's payload. Applied for you.
+
+	:::caution
+	Evaluated by the analyzer at each `t.array(...)` call; the error is a type error at that line.
+	An element of type `any` answers `{ any }` with no error.
+	:::
 ]=]
 -- selene: allow(undefined_variable)
 export type function ArrayPayload(element: type)
@@ -387,7 +454,19 @@ end
 	@type MapPayload<K, V> { [K]: V }
 	@within Types
 
+	@error "t.map takes two netweave types, a key and a value, as in t.map(t.u16, Entity)" -- the key's or the value's type carries no `__payload`
+	@error "a map key is …, and a map key has to be something the receiver can look it up by" -- the key's payload is a table, a buffer, or may be nil; "a set of …" when the value is literal `true`
+
 	What [Types.map] carries: the key type's payload indexing the value type's. Applied for you.
+
+	:::caution
+	Evaluated by the analyzer at each `t.map(...)` and `t.set(...)` call; the errors are type
+	errors at that line. A key or a value of type `any` contributes `any` with no error. ~~Which
+	kinds may be a key is not asked here~~ A key that decodes to a table, to a buffer, or to nil
+	is refused here as well as by [Types.map] at runtime; a `t.literal` key and a Roblox datatype
+	key are refused only there, because a literal's payload is an enum's and a type function
+	cannot tell a `Vector3` from an `Instance`.
+	:::
 ]=]
 -- selene: allow(undefined_variable)
 export type function MapPayload(key, value)
@@ -418,6 +497,55 @@ export type function MapPayload(key, value)
 	local index = payloadOf(key)
 	local payload = payloadOf(value)
 
+	--[[ What `MAP_KEYS` refuses at runtime, for the kinds whose payload gives them away (M6 audit,
+	     `M6-37`): the payload is asked because the kind cannot be — `kind` is typed as the whole
+	     `Kind` union. A set is a map to literal `true`, so the words follow the value. ]]
+	local function fresh(ty: type): string?
+		if ty:is("nil") then
+			return "an optional, which is nil when absent, and nil cannot be a key at all"
+		end
+
+		if ty:is("table") then
+			return "a struct, an array, a map or a union, which decodes to a fresh table on the other side"
+		end
+
+		if ty:is("buffer") then
+			return "a buffer, which decodes to a fresh buffer on the other side"
+		end
+
+		if ty:is("union") then
+			for _, part in ty:components() do
+				local why = fresh(part)
+
+				if why then
+					return why
+				end
+			end
+		end
+
+		return nil
+	end
+
+	local why = fresh(index)
+
+	if why then
+		local set = payload:is("singleton") and payload:value() == true
+
+		error(
+			(
+				if set
+					then "a set of this element cannot be looked up on the other side: it is "
+					else "a map key is "
+			)
+				.. why
+				.. (if set
+					then ". "
+					else ", and a map key has to be something the receiver can look it up by. ")
+				.. "Use t.u16, t.string(0, 32), t.boolean, an enum or t.instance, and put the rest of "
+				.. "the value in a map keyed by it."
+		)
+	end
+
 	return types.newtable(nil, { index = index, readresult = payload, writeresult = payload })
 end
 
@@ -425,10 +553,22 @@ end
 	@type StructPayload<F> F
 	@within Types
 
+	@error "struct field \"name\" is not a netweave type" -- a field's type is not a table type with a `__payload` property
+	@error "a struct field is named by a string key" -- the table is a list, or has a numbered entry among its fields
+	@error "a struct needs at least one field" -- the table type has no fields
+
 	Maps a table of types to a table of their payloads. This is what lets [Types.struct] infer its
 	own result.
 
 	Rarely written by hand — `t.struct` applies it for you.
+
+	:::caution
+	Evaluated by the analyzer at each `t.struct(...)` call; the errors are type errors at that
+	line. ~~Unlike the optional, array and map forms it has no pass for `any`~~ A field of type
+	`any` — a schema built at runtime — contributes `any` with no error, as it does in the
+	optional, array and map forms, and a field written `= nil` is no field, as it is none at
+	runtime (M6 audit, `M6-37`: both were refused here and accepted there).
+	:::
 ]=]
 --[[
 	Luau has no mapped types, so without this a heterogeneous struct cannot even be expressed: the
@@ -438,24 +578,60 @@ end
 -- selene: allow(undefined_variable)
 export type function StructPayload(fields)
 	local result = types.newtable()
+	local count = 0
+
+	--[[ A table with numbered entries is a list to the analyzer — an indexer, not properties — so
+	     `t.struct({ [1] = t.u8 })` used to map nothing and pass (M6 audit, `M6-37`). The sentence
+	     is the runtime's. A table indexed by string is a struct built where the analyzer cannot
+	     see the names, and still passes with nothing mapped. ]]
+	local indexer = if fields:is("table") then fields:indexer() else nil
+
+	if indexer and indexer.index:is("number") then
+		error(
+			"a struct field is named by a string key, and this table has numbered entries. Write "
+				.. "the fields as names — t.struct({ id = t.u8, name = t.string }) — or use t.array "
+				.. "for a list."
+		)
+	end
 
 	for key, property in fields:properties() do
 		--[[ Through `carrierOf` before the shape test, not after: a callable constructor is an
 		     intersection and `is("table")` is false for one, so the guard would refuse every
 		     `t.u8` in a struct (`PLAN-M5` D-1). ]]
-		local field = if property.read then carrierOf(property.read) else nil
+		local declared = property.read
 
-		if not field or not field:is("table") then
-			error("a struct field is not a netweave type")
+		--[[ `b = nil` in a table literal is a property typed `nil`, and at runtime it is no key. ]]
+		if declared and declared:is("nil") then
+			continue
 		end
 
-		local payload = field:readproperty(types.singleton("__payload"))
+		count += 1
+
+		if declared and declared:is("any") then
+			result:setproperty(key, types.any)
+			continue
+		end
+
+		local field = if declared then carrierOf(declared) else nil
+		local payload = if field and field:is("table")
+			then field:readproperty(types.singleton("__payload"))
+			else nil
 
 		if not payload then
-			error("a struct field is not a netweave type")
+			error(
+				'struct field "'
+					.. tostring(key:value())
+					.. '" is not a netweave type. Every field is one the type library built — '
+					.. "t.u8, t.string(0, 32), t.optional(t.u16), another t.struct — because the "
+					.. "field is serialised from it."
+			)
 		end
 
 		result:setproperty(key, payload)
+	end
+
+	if count == 0 and not indexer then
+		error("a struct needs at least one field: t.struct({ id = t.u8 }). An empty one carries nothing.")
 	end
 
 	return result
@@ -465,7 +641,18 @@ end
 	@type EnumPayload<V> V
 	@within Types
 
+	@error "an enum needs at least one variant" -- the table type passed to `t.enum` has no properties
+	@error "an enum variant is named by a string key" -- the table is a list, or has a numbered entry
+	@error "enum variant \"name\" must be set to true" -- a variant's value is not a boolean
+
 	Turns a set of variant names into a union of string singletons. Applied by [Types.enum].
+
+	:::caution
+	Evaluated by the analyzer at each `t.enum(...)` call; the errors are type errors at that line.
+	~~It reads the keys of the table's type and never the values~~ A value that is not a boolean
+	is refused here; `{ a = false }` is still a variant to the analyzer — `true` and `false` are
+	both `boolean` in a table literal — and a raise at runtime ([Types.enum]).
+	:::
 ]=]
 --[[
 	The variants have to be written as table *keys* because Luau widens `{"a", "b"}` to `{string}`,
@@ -474,6 +661,9 @@ end
 --[=[
 	@type UnionPayload<B> B
 	@within Types
+	@error "union branch \"name\" is not a netweave type" -- a branch's type is not a table type with a `__payload` property
+	@error "a union branch is named by a string key" -- the table is a list, or has a numbered entry among its branches
+	@error "a union needs at least one branch" -- the table type passed to `t.union` has no properties
 
 	Turns a table of branch schemas into a **discriminated union** of `{ tag, value }` pairs. Applied
 	by [Types.union].
@@ -481,6 +671,11 @@ end
 	`t.union({ move = M, attack = A })` carries
 	`{ tag: "move", value: MovePayload } | { tag: "attack", value: AttackPayload }`, so
 	`if action.tag == "move" then` narrows `action.value` to the move payload and nothing else.
+
+	:::caution
+	Evaluated by the analyzer at each `t.union(...)` call; the errors are type errors at that
+	line. A branch of type `any` carries `any`, as a struct field does.
+	:::
 ]=]
 --[[
 	The `tag`/`value` shape rather than `{ move: M? } | { attack: A? }`, and the reason is narrowing
@@ -494,18 +689,38 @@ end
 export type function UnionPayload(branches)
 	local result = nil
 
-	for key, property in branches:properties() do
-		--[[ `carrierOf` first, for the reason `StructPayload` gives. ]]
-		local branch = if property.read then carrierOf(property.read) else nil
+	--[[ The three things `StructPayload` asks, for the same three reasons. ]]
+	local indexer = if branches:is("table") then branches:indexer() else nil
 
-		if not branch or not branch:is("table") then
-			error("a union branch is not a netweave type")
+	if indexer and indexer.index:is("number") then
+		error(
+			"a union branch is named by a string key, and this table has numbered entries. Name "
+				.. "each branch — t.union({ move = Move, attack = Attack }) — because the name is "
+				.. "the tag a handler compares."
+		)
+	end
+
+	for key, property in branches:properties() do
+		local declared = property.read
+
+		if declared and declared:is("nil") then
+			continue
 		end
 
-		local payload = branch:readproperty(types.singleton("__payload"))
+		--[[ `carrierOf` first, for the reason `StructPayload` gives. ]]
+		local branch = if declared and not declared:is("any") then carrierOf(declared) else nil
+		local payload = if declared and declared:is("any")
+			then types.any
+			elseif branch and branch:is("table") then branch:readproperty(types.singleton("__payload"))
+			else nil
 
 		if not payload then
-			error("a union branch is not a netweave type")
+			error(
+				'union branch "'
+					.. tostring(key:value())
+					.. '" is not a netweave type. Every branch is one the type library built — a '
+					.. "t.struct, t.u8, t.literal(true) for a branch that carries only its name."
+			)
 		end
 
 		local case = types.newtable()
@@ -526,7 +741,37 @@ end
 export type function EnumPayload(variants)
 	local result = nil
 
-	for key in variants:properties() do
+	--[[ A list is an indexer and no properties, so it used to fall through to "needs at least one
+	     variant" — true, and not the mistake (M6 audit, `M6-37`). ]]
+	local indexer = if variants:is("table") then variants:indexer() else nil
+
+	if indexer and indexer.index:is("number") then
+		error(
+			"an enum variant is named by a string key, and this table has numbered entries. Write "
+				.. "the variants as keys set to true — t.enum({ primary = true, secondary = true }) "
+				.. "— because a list of strings is a `{ string }` to Luau and the names are lost."
+		)
+	end
+
+	for key, property in variants:properties() do
+		local value = property.read
+
+		--[[ What a table literal's `true` can be typed as: a boolean, the singleton, or `any`. ]]
+		local set = value == nil
+			or value:is("any")
+			or value:is("boolean")
+			or (value:is("singleton") and value:value() == true)
+
+		if not set then
+			error(
+				'enum variant "'
+					.. tostring(key:value())
+					.. '" must be set to true: t.enum({ '
+					.. tostring(key:value())
+					.. " = true }). The names are the keys, and the value is only there to make them keys."
+			)
+		end
+
 		result = if result then types.unionof(result, key) else key
 	end
 
@@ -550,6 +795,13 @@ end
 	```
 
 	The pair means a **value** range for numbers and a **length** range for strings and buffers.
+
+	:::caution
+	The call raises, at the declaration, for a range it cannot honour — a bound that is not a
+	number, a minimum above the maximum, a range outside the encoding's own, a fractional bound
+	on anything but `t.f32` and `t.f64`, or a third argument — each as `[netweave] <name> …`.
+	What it returns is a plain type: it is not callable a second time.
+	:::
 ]=]
 export type Ranged<T> = Type<T> & ((min: number, max: number) -> Type<T>)
 
@@ -587,9 +839,19 @@ export type TextOptions = {
 	```
 
 	:::note
-	A `pattern` with more than one unbounded item (`*`, `+`, `-`) is refused past a length the
-	matcher can afford, because the matcher backtracks and a peer chooses the bytes. A `charset` is
-	one class and one repetition, so it is never refused for cost.
+	A `pattern` is refused past what the matcher can afford, because the matcher backtracks and a
+	peer chooses the bytes: every unbounded item (`*`, `+`, `-`) multiplies the cost by the
+	maximum length and every optional one (`?`) doubles it, and 65,536 is the most a declaration
+	may reach. A `charset` is one class and one repetition, so it is never refused for cost.
+	:::
+
+	:::caution
+	The call raises, at the declaration, for the range mistakes [Types.Ranged] lists and for
+	options it cannot honour, each as `[netweave] t.string …`: options that are not a table, an
+	option other than `utf8`, `pattern` and `charset`, a value of the wrong type, `charset` and
+	`pattern` together, an empty one, a charset that is not a character class, a pattern with its
+	own `^` or `$` anchor, a pattern that is not well formed or uses a back-reference, and a
+	pattern whose worst case costs more than the note above allows.
 	:::
 ]=]
 export type Text = Type<string> & ((min: number, max: number, options: TextOptions?) -> Type<string>)
@@ -605,6 +867,13 @@ export type Text = Type<string> & ((min: number, max: number, options: TextOptio
 	t.vector3(t.i16(-2048, 2048))               -- three u16, six
 	t.unitVector3(t.quantized(-1, 1, 2 / 254))  -- three u8, three
 	```
+
+	:::caution
+	The call raises, at the declaration, as `[netweave] <name> …`: for a second argument, for a
+	component that is not a number type, and — on `t.unitVector3` — for a component that holds
+	only whole numbers or does not reach -1 and 1. What it returns is a plain type: it is not
+	callable a second time.
+	:::
 ]=]
 export type Componented<T> = Type<T> & ((component: Type<number>) -> Type<T>)
 
@@ -630,6 +899,14 @@ export type InstanceOptions = {
 	t.instance("Sound")
 	t.instance("BasePart", { descendantOf = workspace })
 	```
+
+	:::caution
+	The call raises, at the declaration, as `[netweave] …`: for a class that is not a string, for
+	options that are not a table or hold a key other than `descendantOf`, for a `descendantOf`
+	that is not an Instance, and for a third argument. The class name is not checked to be a
+	real class, so a misspelt one is a type nothing can ever satisfy. The container is kept by
+	reference for as long as the type is.
+	:::
 ]=]
 export type Classed = Type<Instance> & ((className: string, options: InstanceOptions?) -> Type<Instance>)
 
@@ -675,10 +952,52 @@ local FRACTIONAL: { [string]: boolean } = { f32 = true, f64 = true }
 
 local MAX_LENGTH = 65535
 
---[[ Declaring a schema is programmer territory, so it throws. Wire data never reaches here. ]]
+--[[ This file's name as a stack frame reports it, which is how `check` tells its own frames from
+     the game's. Asked of the chunk rather than written down, because the name is the host's: a
+     path under lune, an Instance's full name in Roblox. ]]
+local SELF = debug.info(1, "s")
+
+--[[
+	Does: the declaration-time assert of this file: does nothing when `condition` is true, and
+	      raises `message` when it is false, at the line that called into this file
+	Effects: none
+	On error: raises `[netweave] <message>`, positioned at the nearest frame on the stack that is
+	          neither this file's nor a C function's: the line a `t.` constructor was called on,
+	          however many of this file's helpers stand between it and here, and for a
+	          constructor passed to `pcall` the line of the `pcall`. A message with no position
+	          means there is no such frame. Never wire data: the arguments are a schema the game
+	          wrote
+	Requires: none. `message` is built by the caller before the call, whether or not it is needed
+
+	Declaring a schema is programmer territory, so it throws. Wire data never reaches here.
+
+	~~`error(…, 3)`~~ **A fixed level names the right line only while the number of frames between
+	here and the game is the number that was counted, and under `--!optimize 2` it is not** (M6
+	audit, DOC-6). This function is small enough to be inlined into its caller, and then level 3
+	is one frame further out than it reads. Measured under lune with a twelve-line copy of this
+	shape: at `--!optimize 1` it names the declaration, at `--!optimize 2` the line that called
+	the function the declaration is in. Here that was a bad range reporting no position at all at
+	a module's top level, and inside a function the line that *called* that function — a wrong
+	line presented as the right one. Called from a helper (`sortedKeys`, `refineText`,
+	`checkDefault`) the same level happened to land. So the level is found, not counted: the first
+	frame that is not this file is the declaration, whatever was inlined and however deep the
+	helper is. The walk runs only on the way to a raise.
+]]
 local function check(condition: boolean, message: string)
 	if not condition then
-		error(`[netweave] {message}`, 3)
+		local level = 1
+
+		while true do
+			local source = debug.info(level, "s")
+
+			if source ~= SELF and source ~= "[C]" then
+				break
+			end
+
+			level += 1
+		end
+
+		error(`[netweave] {message}`, level)
 	end
 end
 
@@ -704,6 +1023,17 @@ end
 ]]
 local constructed: { [any]: true } = setmetatable({}, { __mode = "k" }) :: any
 
+--[[
+	Does: turns a table of descriptor fields into a schema value: freezes it, records it as built
+	      by this module, and returns the same table
+	Effects: freezes `fields` in place — the caller's own table, not a copy — and adds it to the
+	         module-level weak set `constructed`, which is what `t.isType` asks
+	On error: none intended. `table.freeze` raises "table is already frozen" for one that is, and
+	          every caller passes a table it has just made
+	Requires: `fields` is a new table that nothing else will write to, already checked by the
+	          constructor that built it. Nothing is validated here, and whatever is passed
+	          becomes a value `t.isType` accepts
+]]
 local function descriptor(fields: { [string]: any }): any
 	local frozen = table.freeze(fields)
 	constructed[frozen] = true
@@ -711,8 +1041,16 @@ local function descriptor(fields: { [string]: any }): any
 	return frozen
 end
 
---[[ A callable constructor — `t.u8`, `t.string`, `t.vector3`, `t.instance` — is a `setmetatable`
-     table rather than a `descriptor`, and is usable bare, so it is registered the same way. ]]
+--[[
+	Does: records a callable constructor table as built by this module, and returns it unchanged
+	Effects: adds `callable` to the module-level weak set `constructed`, so `t.isType` accepts it.
+	         It does not freeze: the callers freeze before they call
+	On error: none
+	Requires: `callable` is a finished schema value. Nothing is validated here
+
+	A callable constructor — `t.u8`, `t.string`, `t.vector3`, `t.instance` — is a `setmetatable`
+	table rather than a `descriptor`, and is usable bare, so it is registered the same way.
+]]
 local function constructor(callable: any): any
 	constructed[callable] = true
 
@@ -720,6 +1058,14 @@ local function constructor(callable: any): any
 end
 
 --[[
+	Does: returns the keys of `source` as a new list, sorted as strings. That order is the wire
+	      order of a struct's fields, an enum's variants and a union's branches. `what` is the
+	      word the message uses for a key ("struct field", "enum variant", "union branch")
+	Effects: freezes the list it returns. `source` is not changed
+	On error: raises through `check`: `[netweave] a <what> is named by a string key, and <key> is
+	          a <type>…` for the first key that is not a string. Declaration time; never wire data
+	Requires: `source` is a table; each caller checks that first
+
 	Every key is checked to be a string before the sort. A number key reached `table.sort` and
 	either sorted in silently — `t.enum({ [1] = true })` accepted with `variants = {1}` while the
 	analyzer refused it for a different reason — or, mixed with strings, died in the VM's
@@ -766,10 +1112,111 @@ table.freeze(TEXT_OPTIONS)
 	two items at 256 bytes), which a `rate` can budget; the default `max` of 65,535 with two items
 	is 4 × 10^9 steps, 25 seconds, which nothing can. So two unbounded items allow a `max` of 256,
 	three allow 40, four allow 16, and one is linear at any length.
+
+	~~`?` is bounded, so only `*`, `+` and `-` count.~~ **Struck through by the M6 audit (CODEC-3).**
+	The product is over *every item the matcher can take two ways*, and an optional item is one:
+	it is tried with its character and then without. Twenty-four `%w?` in a row over twenty-four
+	bytes that fail at the last one is 2^24 attempts — 0.25 to 0.39 seconds for one packet, measured
+	twice — and the rule above counted none of them, so k was 0 and any `max` passed. Its refusal
+	even recommended the spelling. `patternSteps` is the product with both kinds in it.
 ]]
 local PATTERN_STEPS = 65536
 
+--[[ `LUA_MAXCAPTURES`, which Luau keeps at Lua's 32: the 33rd `(` the matcher reaches raises "too
+     many captures" (measured under lune: 32 match, 33 raise, a position capture `()` counts). ]]
+local MAX_CAPTURES = 32
+
 --[[
+	What `scanPattern` counted, which is everything the cost rule reads.
+
+	`balanceUnbounded` and `balanceOptional` are the same two counts taken at the pattern's last
+	`%b`, so they say how many ways the matcher can arrive there; both are nil when the pattern has
+	none.
+]]
+type PatternShape = {
+	unbounded: number,
+	optional: number,
+	balanceUnbounded: number?,
+	balanceOptional: number?,
+}
+
+--[[ Frozen because every refused pattern gets this one table. The cast is for the solver: a
+     frozen table's fields are read-only to it, and the type is written for the tables
+     `scanPattern` fills in. ]]
+local NO_SHAPE: PatternShape = table.freeze({ unbounded = 0, optional = 0 }) :: any
+
+--[[
+	Does: returns the most attempts the matcher can make with `unbounded` items that each take any
+	      length up to `max` and `optional` items that each take one byte or none:
+	      `max ^ unbounded * 2 ^ optional`, with `max` counted as 2 when it is less
+	Effects: none
+	On error: none. A product past what a double holds is `math.huge`, which compares as intended
+	Requires: `max` is a length, zero or more; the two counts are whole and not negative
+
+	An upper bound, not an estimate: each item is counted as if it could take every length whatever
+	the others took, and the string has only `max` bytes to share between them. It is what
+	`PATTERN_STEPS` was measured against, so the two stay comparable.
+
+	An unbounded item over a value of one byte is an optional item — it takes that byte or it does
+	not — so it counts as two ways and never fewer. Without that, `1 ^ k` is 1 for any k, and the
+	rule would admit two hundred `a*` on a one-byte field: cheap, but Luau's matcher recurses once
+	per item that matched and stops at 200 with a raise, which on the receive path is wire data
+	reaching `error()` (measured under lune: "pattern too complex" at 250 items, none at 150).
+	Sixteen items of either kind is the most this admits at any length.
+]]
+local function patternSteps(max: number, unbounded: number, optional: number): number
+	return math.max(max, 2) ^ unbounded * 2 ^ optional
+end
+
+--[[
+	Does: returns the longest value, in bytes, for which a pattern of this shape stays inside
+	      `PATTERN_STEPS` — the number `t.string`'s refusal tells the author to lower the maximum
+	      to — or nil when no length is short enough, because the optional items alone pass it
+	Effects: none
+	On error: none
+	Requires: the counts are whole and not negative
+
+	Solved from `patternSteps` rather than searched from 65,535 down, then walked to the exact
+	boundary by multiplication: a root taken in floating point can land a hair under the whole
+	number it should be, and a message that says 15 where 16 is accepted sends its reader to lower
+	a maximum twice.
+]]
+local function affordableLength(unbounded: number, optional: number): number?
+	if patternSteps(0, unbounded, optional) > PATTERN_STEPS then
+		return nil
+	end
+
+	if unbounded == 0 then
+		return MAX_LENGTH
+	end
+
+	local length = math.floor((PATTERN_STEPS / 2 ^ optional) ^ (1 / unbounded))
+
+	while patternSteps(length + 1, unbounded, optional) <= PATTERN_STEPS do
+		length += 1
+	end
+
+	while length > 0 and patternSteps(length, unbounded, optional) > PATTERN_STEPS do
+		length -= 1
+	end
+
+	return math.min(length, MAX_LENGTH)
+end
+
+--[[
+	Does: walks a Lua pattern by its grammar without running it, and returns two values: what is
+	      wrong with it, or nil when it is well formed and inside the matcher's capture limit;
+	      and its shape — how many unbounded items
+	      it has (a single-character class followed by `*`, `+` or `-`), how many optional ones
+	      (followed by `?`), and the same two counts as they stood at its last `%b`. The shape is
+	      all zeroes whenever there is a problem
+	Effects: none. The shape is a new table, or the shared frozen empty one for a problem
+	On error: never raises; the problem is the first return value, a phrase the caller puts into
+	          its own message. One value is not a phrase: the string "anchor", for a pattern
+	          that starts with `^` or ends with an unescaped `$`, which the caller tests for by
+	          equality
+	Requires: `pattern` is a string. An empty one is reported as well formed, with no items
+
 	What the declaration checks, because the matcher does not: Lua 5.3 §6.4.1 says a malformed
 	pattern raises *during matching*, and the M4-1 report found the previous check — `string.find`
 	against the empty string — reached nothing behind a literal. `"a%b"` was accepted at
@@ -782,14 +1229,39 @@ local PATTERN_STEPS = 65536
 	Lua, and `%$` at the end is an escaped dollar, not an anchor — the old check read the last
 	character alone and refused it.
 
-	Returns the count of unbounded items — a single-character class followed by `*`, `+` or `-` —
-	which is what the cost rule needs; `?` is bounded and `%b`/`%f` are linear.
+	~~Returns the count of unbounded items — a single-character class followed by `*`, `+` or `-` —
+	which is what the cost rule needs; `?` is bounded and `%b`/`%f` are linear.~~ **Two of those
+	three were wrong** (M6 audit, CODEC-3, and what fixing it measured). An optional item is a
+	choice the matcher makes twice, so it is counted. And `%b` is linear *each time it is
+	reached*: it scans to the end of the value looking for its close, and behind an unbounded item
+	it is reached once per length that item tried — `.-%b()` over 65,535 open brackets is two
+	seconds (measured under lune), with one unbounded item, which the rule called linear at any
+	length. So the counts are also taken at the last `%b`, where they are largest for one. `%f`
+	looks at two bytes and is not counted.
+
+	**The matcher has two limits of its own, and both raise** (M6 audit, CODEC-6). It holds
+	`MAX_CAPTURES` captures and raises "too many captures" on opening the next, and it recurses
+	once for each capture it opens, each it closes, and each quantified item it takes, and raises
+	"pattern too complex" at 200 deep. Neither is a malformed pattern, so the walk above passed
+	both, and both then raised inside the reader on a peer's string — `string.rep("(%d)", 33)`
+	on any 33 digits, measured, and `string.rep("%d?", 230)` on 200 of them before the cost rule
+	counted `?`.
+
+	Captures are counted here and refused past the limit. The depth then needs no rule of its own:
+	`patternSteps` admits at most sixteen quantified items at any length, since each multiplies
+	the product by two or more, so the deepest pattern this file accepts recurses
+	`2 * 32 + 16` times, well inside 200. `tests/types_runtime.luau` builds that pattern and runs
+	it, so a `PATTERN_STEPS` raised far enough to matter fails there.
 ]]
-local function scanPattern(pattern: string): (string?, number)
+local function scanPattern(pattern: string): (string?, PatternShape)
 	local length = #pattern
 	local at = 1
 	local depth = 0
+	local captures = 0
 	local unbounded = 0
+	local optional = 0
+	local balanceUnbounded: number? = nil
+	local balanceOptional: number? = nil
 
 	--[[ The index of the ']' closing a set that opens at `open`, or nil. A '^' first negates, a
 	     ']' first (after that) is the literal bracket, and a '%' escapes the character after it. ]]
@@ -811,7 +1283,7 @@ local function scanPattern(pattern: string): (string?, number)
 	end
 
 	if string.sub(pattern, 1, 1) == "^" then
-		return "anchor", 0
+		return "anchor", NO_SHAPE
 	end
 
 	while at <= length do
@@ -820,48 +1292,52 @@ local function scanPattern(pattern: string): (string?, number)
 
 		if char == "(" then
 			depth += 1
+			captures += 1
 			at += 1
 			item = false
 		elseif char == ")" then
 			if depth == 0 then
-				return "a ')' with no '(' before it", 0
+				return "a ')' with no '(' before it", NO_SHAPE
 			end
 			depth -= 1
 			at += 1
 			item = false
 		elseif char == "$" and at == length then
-			return "anchor", 0
+			return "anchor", NO_SHAPE
 		elseif char == "%" then
 			local next = string.sub(pattern, at + 1, at + 1)
 
 			if next == "" then
-				return "ends in a '%', which has to be followed by a class or the character it escapes", 0
+				return "ends in a '%', which has to be followed by a class or the character it escapes",
+					NO_SHAPE
 			elseif next == "b" then
 				if at + 3 > length then
-					return "'%b' needs the two characters it balances, as in %b()", 0
+					return "'%b' needs the two characters it balances, as in %b()", NO_SHAPE
 				end
 				at += 4
 				item = false
+				balanceUnbounded = unbounded
+				balanceOptional = optional
 			elseif next == "f" then
 				if string.sub(pattern, at + 2, at + 2) ~= "[" then
-					return "'%f' needs a set after it, as in %f[%w]", 0
+					return "'%f' needs a set after it, as in %f[%w]", NO_SHAPE
 				end
 				local close = closeSet(at + 2)
 				if not close then
-					return "a '[' that never closes", 0
+					return "a '[' that never closes", NO_SHAPE
 				end
 				at = close + 1
 				item = false
 			elseif string.match(next, "%d") then
 				return `a back-reference '%{next}', which netweave patterns do not support; spell the repeated text out`,
-					0
+					NO_SHAPE
 			else
 				at += 2
 			end
 		elseif char == "[" then
 			local close = closeSet(at)
 			if not close then
-				return "a '[' that never closes", 0
+				return "a '[' that never closes", NO_SHAPE
 			end
 			at = close + 1
 		else
@@ -874,21 +1350,44 @@ local function scanPattern(pattern: string): (string?, number)
 				unbounded += 1
 				at += 1
 			elseif quantifier == "?" then
+				optional += 1
 				at += 1
 			end
 		end
 	end
 
 	if depth > 0 then
-		return "a '(' that never closes", 0
+		return "a '(' that never closes", NO_SHAPE
 	end
 
-	return nil, unbounded
+	if captures > MAX_CAPTURES then
+		return `{captures} captures, and Lua's matcher holds {MAX_CAPTURES}. netweave reads none `
+			.. `of them — a pattern here only says yes or no — so drop the parentheses`,
+			NO_SHAPE
+	end
+
+	return nil,
+		{
+			unbounded = unbounded,
+			optional = optional,
+			balanceUnbounded = balanceUnbounded,
+			balanceOptional = balanceOptional,
+		}
 end
 
---[[ The body of a set, as Lua reads one: a leading `^` negates, a `]` first is literal, `%`
-     escapes the next byte, and the first other `]` closes the set. The caller supplies the
-     brackets, so a close inside the body is the one thing this has to find. ]]
+--[[
+	Does: checks the text that goes between the brackets of a character class, and returns what
+	      is wrong with it as a phrase, or nil. Two things are wrong: a `]` that would close the
+	      set before its end, and a lone `%` at the end
+	Effects: none
+	On error: never raises; the problem is the return value, for the caller's message
+	Requires: `charset` is a string, without the brackets. It does not check the class any
+	          further — the caller runs `scanPattern` over `[charset]` for the rest
+
+	The body of a set, as Lua reads one: a leading `^` negates, a `]` first is literal, `%`
+	escapes the next byte, and the first other `]` closes the set. The caller supplies the
+	brackets, so a close inside the body is the one thing this has to find.
+]]
 local function classProblem(charset: string): string?
 	local length = #charset
 	local at = if string.sub(charset, 1, 1) == "^" then 2 else 1
@@ -916,6 +1415,24 @@ local function classProblem(charset: string): string?
 	return nil
 end
 
+--[[
+	Does: applies `t.string`'s third argument to a string descriptor that is being built. With
+	      `options` nil it does nothing. Otherwise it checks the table and its three possible
+	      keys, and records `utf8 = true` and the pattern on the descriptor. A `charset` is
+	      recorded as the pattern `[charset]*`; `utf8 = false` records nothing
+	Effects: writes `utf8` and `pattern` onto `constrained`, the caller's table. `options` is
+	         read and not kept
+	On error: raises through `check`, each message starting `[netweave] t.string`: options that
+	          are not a table, an option that is not `utf8`, `pattern` or `charset`, a value of
+	          the wrong type, `charset` and `pattern` together, an empty one, a charset that is
+	          not a character class, a pattern that carries its own anchor, a pattern that is not
+	          well formed or has more than 32 captures, and a pattern whose worst case passes
+	          65536 matcher steps — `max ^ unbounded * 2 ^ optional`, or the same product taken
+	          at its last `%b` with one more factor of `max` (`patternSteps`). Declaration time;
+	          never wire data
+	Requires: `constrained` is not frozen yet and already has its `max`, which the cost rule
+	          reads. `ranged` calls this before `descriptor` freezes the table
+]]
 local function refineText(constrained: any, options: any)
 	if options == nil then
 		return
@@ -951,8 +1468,8 @@ local function refineText(constrained: any, options: any)
 		A set is a pattern with one class and one repetition, stored as that pattern: the reader,
 		the writer and the protocol signature then have one attribute to carry, and a peer that
 		spelled the same set as a pattern agrees with one that spelled it as a set. What the option
-		adds is the guarantee — a class with `*` is one unbounded item, which the rule below admits
-		at any length, so a set can never be refused for cost the way a pattern can (M4-1, the
+		adds is the guarantee — a class with `*` is one unbounded item and nothing else, which the
+		rule below admits at any length, so a set can never be refused for cost the way a pattern can (M4-1, the
 		matcher-cost finding; `PLAN-M5` phase 5).
 	]]
 	if charset ~= nil then
@@ -990,7 +1507,7 @@ local function refineText(constrained: any, options: any)
 			"t.string's `pattern` is empty, which matches only an empty string. Use a length of 0..0 if that is what you meant"
 		)
 
-		local problem, unbounded = scanPattern(pattern)
+		local problem, shape = scanPattern(pattern)
 
 		check(
 			problem ~= "anchor",
@@ -1005,26 +1522,91 @@ local function refineText(constrained: any, options: any)
 				.. `on a peer's string rather than refuse it, so it is refused here`
 		)
 
-		--[[ `max` is the length of the value the matcher runs over, and it is the attacker's choice
-		     up to that bound. The rule is on the product, so a short field keeps its two `.*`. ]]
-		local max = constrained.max
-		local allowed = math.floor(PATTERN_STEPS ^ (1 / math.max(unbounded, 1)))
+		--[[
+			`max` is the length of the value the matcher runs over, and it is the attacker's choice
+			up to that bound. The rule is on the product, so a short field keeps its two `.*`.
 
-		check(
-			unbounded <= 1 or max ^ unbounded <= PATTERN_STEPS,
-			`t.string's \`pattern\` "{pattern}" has {unbounded} unbounded items (*, + or -) over a `
-				.. `value of up to {max} bytes, and the matcher backtracks over every one of them: `
-				.. `about {max}^{unbounded} steps on a hostile string, which is seconds per packet at `
-				.. `the default maximum. `
-				.. `Lower the maximum to {allowed} or fewer for this many items, or rewrite the `
-				.. `pattern so at most one item is unbounded — a character class with a count, `
-				.. `[%w]?[%w]?, or a class instead of '.'`
-		)
+			Two products, and the larger is the cost. The first is every way through the whole
+			pattern. The second is every way of *arriving at* the last `%b`, times the `max` bytes
+			it then scans — one more factor of `max`, which `patternSteps` takes as one more
+			unbounded item. A lone `%b()` is therefore `max`, inside the budget at any length, and
+			`.-%b()` is `max^2`.
+		]]
+		local max = constrained.max
+		local unbounded = shape.unbounded
+		local optional = shape.optional
+		local steps = patternSteps(max, unbounded, optional)
+		local scanning = false
+
+		if shape.balanceUnbounded and shape.balanceOptional then
+			local behind = patternSteps(max, shape.balanceUnbounded + 1, shape.balanceOptional)
+
+			if behind > steps then
+				steps = behind
+				unbounded = shape.balanceUnbounded + 1
+				optional = shape.balanceOptional
+				scanning = true
+			end
+		end
+
+		--[[ The message is only worth building for a pattern that is refused: it is a dozen
+		     interpolations, and `check` takes its message already made. ]]
+		if steps > PATTERN_STEPS then
+			local base = math.max(max, 2)
+			local product = if unbounded > 0 and optional > 0
+				then `{base}^{unbounded} x 2^{optional}`
+				elseif unbounded > 0 then `{base}^{unbounded}`
+				else `2^{optional}`
+
+			local counted = if scanning
+				then `its %b scans to the end of the value every time the matcher reaches it, and `
+					.. `it stands behind {unbounded - 1} unbounded (*, + or -) and {optional} `
+					.. `optional (?) items, so it is reached once for every way through those`
+				else `{unbounded} of its items are unbounded (*, + or -) and try every length, `
+					.. `{optional} are optional (?) and try two, and the matcher tries every `
+					.. `combination before it gives up`
+
+			local allowed = affordableLength(unbounded, optional)
+			local shorter = if allowed
+				then `Lower the maximum to {allowed} or fewer, or say`
+				else `No maximum is short enough for that many, so say`
+
+			check(
+				false,
+				`t.string's \`pattern\` "{pattern}" can cost about {product} matcher steps on a `
+					.. `hostile value as long as the maximum, {max}, and {PATTERN_STEPS} is the most a `
+					.. `declaration may: {counted}. {shorter} "up to n" with the length instead of `
+					.. `with the pattern — one class with one repetition is a single pass at any `
+					.. `length: t.string(0, 3, \{ charset = "%w" \}) for up to three word `
+					.. `characters, or "%a%d*" under a maximum of 4 for a letter and up to three `
+					.. `digits`
+					.. if scanning then `. A %b at the front of the pattern is reached once` else ""
+			)
+		end
 
 		constrained.pattern = pattern
 	end
 end
 
+--[[
+	Does: builds a schema value that is usable bare and callable with a range: `t.u8`, `t.string`,
+	      `t.buffer` and the other numbers. Bare, it is a copy of `base`. Called as
+	      `(min, max, extra)`, it returns a new plain descriptor — `base` with `min` and `max`
+	      replaced, and with what `refine` adds for `extra` — which is not callable again.
+	      `label` is the name the messages use
+	Effects: the value returned is frozen and registered in `constructed`; so is every descriptor
+	         a call makes. `base` is kept by the closure and never changed, and is itself
+	         neither frozen nor registered
+	On error: none at build. A call raises through `check`: `[netweave] <label> range needs a
+	          numeric minimum` (or maximum), `…range has min A above max B` (NaN lands here),
+	          `…range A..B is outside C..D` (the encoding's own limits), `…range A..B is not
+	          whole…` for every encoding but `f32` and `f64` and for a length, and `…takes a
+	          minimum and a maximum and nothing after them…` when a third argument is given to
+	          anything but `t.string`; plus whatever `refine` raises. Declaration time; never
+	          wire data
+	Requires: `base` has `kind`, `min` and `max`, the widest range a call may ask for. `refine`,
+	          when given, writes onto the table it is passed and must not keep it
+]]
 local function ranged(base: { [string]: any }, label: string, refine: ((any, any) -> ())?): any
 	local self = table.clone(base)
 
@@ -1210,6 +1792,13 @@ t.f64 = number("f64") :: Ranged<number>
 	@param max number -- the highest
 	@param step number -- the smallest difference the wire keeps
 	@return Type<number>
+	@error "t.quantized takes a minimum, a maximum and a step and nothing after them" -- a fourth argument
+	@error "quantized needs a numeric minimum" -- or maximum, or step: one of the three is not a number
+	@error "quantized range has min A at or above max B" -- also what a NaN bound gets
+	@error "quantized step S is not above zero" -- zero, negative or NaN
+	@error "quantized step S is wider than the R it divides" -- the step is larger than the range
+	@error "is N steps of S, which is not a whole number of them" -- the range does not divide evenly
+	@error "is N levels, past the 4294967295 a four-byte count holds" -- too fine a step for the range
 
 	A fractional value carried as **the number of steps from `min`** — the one range on a float that
 	narrows the storage.
@@ -1317,12 +1906,29 @@ t.boolean = descriptor({ kind = "boolean" :: Kind }) :: Type<boolean>
 	Both are checked on the way out *and* on the way in: a value the schema forbids is a raise at
 	the `:send` that wrote it, and a peer's is a refused packet.
 
-	A pattern has a **cost**, and a peer chooses the string it runs over. Lua's matcher backtracks,
-	so a pattern with `k` unbounded items (`*`, `+` or `-`) costs about `max^k` steps on a hostile
-	string: `(.*)@(.*)%.(.*)` over the default 65,535 bytes is 34 seconds per packet, inside any
-	`rate`. `t.string` refuses a pattern whose `max^k` passes 2^16 — two unbounded items need a
-	`max` of 256 or less, three need 40, and one unbounded item is linear at any length. Write the
-	shape with bounded classes where you can: `[%w_]+` is one item and costs nothing.
+	A pattern has a **cost**, and a peer chooses the string it runs over. Lua's matcher backtracks:
+	it tries every way an item can match before it gives up. An unbounded item (`*`, `+` or `-`)
+	can match any length, so `k` of them are about `max^k` attempts on a hostile string —
+	`(.*)@(.*)%.(.*)` over the default 65,535 bytes is 34 seconds per packet, inside any `rate`.
+	An optional item (`?`) can match one byte or none, so `q` of them are `2^q`: twenty-four `%w?`
+	in a row are a quarter of a second on a 24-byte string. `t.string` refuses a pattern whose
+	`max^k * 2^q` passes 2^16 — two unbounded items need a `max` of 256 or less, three need 40,
+	sixteen optional items are the most at any length, and each optional item beside an unbounded
+	one halves the `max` it may have. One unbounded item alone is a single pass at any length.
+
+	So say "up to n" with the length, not with the pattern: `t.string(0, 3, { charset = "%w" })`
+	is up to three word characters and costs one pass, where `%w?%w?%w?` is eight attempts.
+	`[%w_]+` is one item and costs nothing.
+
+	`%b` is counted too. It scans to the end of the value each time the matcher reaches it, so
+	behind an unbounded item it costs that item's `max` again: `.-%b()` is held to a `max` of 256,
+	and `%b()` alone, or first in the pattern, is a single pass.
+
+	An unbounded item over a `max` of 1 or 0 counts as an optional one.
+
+	A pattern may hold at most 32 captures. Lua's matcher raises on the 33rd while it is matching
+	— on the value, not on the pattern — so `t.string` refuses the pattern instead. Parentheses
+	buy nothing here in any case: netweave asks a pattern yes or no and reads no capture.
 
 	:::caution
 	A pattern is a promise about shape, not about safety. It cannot make a string safe to
@@ -1348,6 +1954,22 @@ t.buffer = ranged({
 }, "buffer") :: Ranged<buffer>
 
 --[[
+	Does: builds a schema value that is usable bare and callable with a component schema:
+	      `t.vector2`, `t.vector3`, `t.unitVector3` and `t.cframe`. Bare, it is a copy of `base`.
+	      Called as `(component)`, it returns a new plain descriptor — `base` with `element` set
+	      to the component and `encoding` removed — which is not callable again. `label` is the
+	      name the messages use, and `axes` the number they quote
+	Effects: the value returned is frozen and registered in `constructed`; so is every descriptor
+	         a call makes. The component is kept by reference as that descriptor's `element`
+	On error: none at build. A call raises through `check`: `[netweave] <label> takes one
+	          component schema and nothing after it…`, `…needs a netweave type for its
+	          components, got <type>` (or `a table netweave did not build`), `…carries N
+	          numbers, and its component schema is a <kind>…`, and for `unitVector3` `…is a direction, and its components are fractions
+	          in -1..1…` (an integer component) and `…its components reach -1 and 1; this one
+	          covers A..B…`. Declaration time; never wire data
+	Requires: none at build. The component has to be a schema this module built (`constructed`)
+	          whose `kind` is "number"; a hand-made table with that `kind` is refused
+
 	A vector, callable with the schema its components are carried at.
 
 	Bare, a vector is three `f32` and **unbounded**: a position of `1e38` on an `intent` passes
@@ -1373,14 +1995,20 @@ local function vectored(base: { [string]: any }, label: string, axes: number): a
 						.. `exactly like one that was applied`
 				)
 
-				--[[ The kind test rather than `isType`, which is defined further down: what a component
-				     has to be is a *number* schema, and asking that directly is both narrower and
-				     available here. Since `PLAN-M5` phase 3 a forged table is refused either way —
-				     `isType` is a set of what this module built — and this still asks the narrower
-				     question. ]]
+				--[[ ~~The kind test rather than `isType`, which is defined further down … Since
+				     `PLAN-M5` phase 3 a forged table is refused either way.~~ **It was not** (M6
+				     audit, DOC-1). This asked `type(component) == "table"` and then the kind, so
+				     `t.vector3({ kind = "number", min = 0, max = 10 })` came back as a value `isType`
+				     calls a type — three bytes a peer could send anything into, with none of what
+				     `ranged` checks about a range — and without the bounds `Ir.lower` died on it in
+				     the VM's words. `isType` is still further down; the set it asks is not. ]]
 				check(
-					type(component) == "table",
-					`{label} needs a netweave type for its components, got {typeof(component)}`
+					constructed[component] == true,
+					`{label} needs a netweave type for its components, got `
+						.. `{if type(component) == "table"
+							then "a table netweave did not build"
+							else typeof(component)}. `
+						.. `Use t.f32, a narrowed integer like t.i16(-2048, 2048), or t.quantized`
 				)
 				check(
 					component.kind == "number",
@@ -1449,6 +2077,21 @@ t.vector2 =
 	A component schema is the difference between "a Vector3 arrived" and "a Vector3 inside the world
 	arrived". Bare, `1e38` on an `intent` is a legal position; naming the range makes it a refusal at
 	`parse` with the bounds in the message, and pays for itself in bytes.
+
+	:::caution
+	Unbounded is not unchecked: a component that is NaN or an infinity is refused on arrival, and
+	since the M6 audit at the sender as well — `[netweave] field "<path>" holds a vector3 with a
+	component that is not finite` — because a value no receiver takes should fail where game code
+	passed it. [Types.vector2] and [Types.cframe] are held to the same.
+	:::
+
+	:::note
+	The component is a schema netweave built: `t.f32`, a narrowed integer, [Types.quantized]. A
+	table that only looks like one — `{ kind = "number", min = 0, max = 10 }` — is refused with
+	"needs a netweave type for its components, got a table netweave did not build", as every other
+	constructor refuses it; until the M6 audit these four took it. [Types.vector2],
+	[Types.unitVector3] and [Types.cframe] are held to the same.
+	:::
 ]=]
 t.vector3 =
 	vectored({ kind = "vector3" :: Kind, encoding = "f32" :: Encoding }, "vector3", 3) :: Componented<Vector3>
@@ -1457,10 +2100,17 @@ t.vector3 =
 	@prop unitVector3 Componented<Vector3>
 	@within Types
 
-	A direction: a `Vector3` validated to unit length on arrival.
+	A direction: a `Vector3` validated to unit length on arrival — and where it is sent.
 
 	This is the check a shooter would otherwise write by hand in every handler, and forgetting it
 	once is how a client sends a 10,000-stud "direction".
+
+	:::caution
+	The sender is held to it too. A `:send`, a `nw.validate` or a replicated store holding a
+	vector the receiver would refuse — a zero vector, the NaN its `.Unit` is, a length off 1 by
+	more than 0.001 — raises `[netweave] field "<path>" holds a vector3 of length …` where the
+	value was passed, rather than being written and refused by every peer it reaches.
+	:::
 
 	```lua
 	direction = t.unitVector3(t.quantized(-1, 1, 2 / 254)),   -- three bytes instead of twelve
@@ -1502,7 +2152,18 @@ t.cframe = vectored({ kind = "cframe" :: Kind }, "cframe", 3) :: Componented<CFr
 --[=[
 	@prop color3 Type<Color3>
 	@within Types
-	Three bytes.
+	Three bytes: each channel as 0 to 255.
+
+	:::caution
+	Channels are clamped to 0..1 and carried as bytes. A `Color3` can hold a channel above 1 — an
+	overbright light, neon — and three bytes cannot, so `Color3.new(2, 0, 0)` arrives as
+	`(1, 0, 0)`, and any colour arrives rounded to the nearest 1/255. Send the brightness as its
+	own number if the receiver needs it.
+
+	A NaN channel is the one colour refused: no byte means it, so the send raises
+	`[netweave] field "<path>" holds a color3 with a channel that is NaN` where the value was
+	passed.
+	:::
 ]=]
 t.color3 = descriptor({ kind = "color3" :: Kind }) :: Type<Color3>
 
@@ -1633,6 +2294,39 @@ local INTEGER: { [string]: boolean } = {
 	i53 = true,
 }
 
+--[[
+	Does: checks the second argument of `t.optional` against the schema it is the default of. A
+	      number field takes a finite number inside the field's range, whole when the field is
+	      an integer encoding and on a step when it is quantised; a string field a string whose
+	      length is inside the field's, valid UTF-8 where the field says `utf8`, and matching
+	      the field's pattern where it has one; a boolean field a boolean; an enum field one of
+	      its variants. It returns nothing
+	Effects: none. It runs the field's pattern once over the default, which is the game's own
+	         constant and no longer than the field allows
+	On error: raises `[netweave] t.optional's default…` through `check` for a default of the
+	          wrong type, not finite, out of range, not whole, off its step, of the wrong length,
+	          not valid UTF-8, not matching the pattern, or not a variant; and `[netweave]
+	          t.optional takes a default only for a number, a string, a boolean or an enum, not a
+	          <kind>…`, also through `check`, for any other kind of field. Declaration time; never
+	          wire data
+	Requires: `inner` is a schema value (the caller has asked `isType`) and `default` is not
+	          nil. A float field's default is not asked to be exactly what `f32` can hold: a
+	          value equal to the default is never written, so the reader hands back the
+	          declaration's own number and not a rounded one
+
+	**A default is a value the field itself accepts** (M6 audit, `M6-34`). The length was asked
+	and the contents were not, so `t.optional(t.string(1, 8, { pattern = "%d+" }), "abc")` was a
+	declaration, and the field then *read* as `"abc"` whenever a peer left it out — a string its
+	own pattern refuses, inside a `Trusted<T>`, with the writer treating `"abc"` as "absent" and
+	never checking it. The same for bytes that are not UTF-8 on a `utf8` field, and for a number
+	between two steps of a `t.quantized`, which a sent value could never be.
+
+	The pattern is anchored here as `Serdes` anchors it, because the descriptor stores what the
+	author wrote; this module cannot require the codec, so the two lines are the same test written
+	twice. The step uses `t.quantized`'s own tolerance: `0.3` on a step of `0.1` is three steps to
+	within a rounding of the division, and refusing it would refuse the declaration the type is
+	for.
+]]
 local function checkDefault(inner: { [string]: any }, default: any)
 	local kind = inner.kind
 	local given = type(default)
@@ -1653,6 +2347,21 @@ local function checkDefault(inner: { [string]: any }, default: any)
 			not INTEGER[inner.encoding] or default % 1 == 0,
 			`t.optional's default {default} is not whole, and the field is an integer`
 		)
+
+		local step = inner.step
+
+		if step then
+			local levels = (default - inner.min) / step
+			local whole = math.floor(levels + 0.5)
+
+			check(
+				math.abs(levels - whole) <= 1e-9 * math.max(1, whole),
+				`t.optional's default {default} is not on the field's step: {inner.min} + n × {step} `
+					.. `reaches {inner.min + math.floor(levels) * step} and {inner.min + math.ceil(levels) * step} `
+					.. `around it, and a value that is sent can only ever arrive as one of those. Use `
+					.. `one of them as the default`
+			)
+		end
 	elseif kind == "string" then
 		check(given == "string", `t.optional's default for a string field is a string, got {given}`)
 		check(
@@ -1660,6 +2369,17 @@ local function checkDefault(inner: { [string]: any }, default: any)
 			`t.optional's default is {#default} bytes, outside the field's length {tostring(inner.min)}..{tostring(
 				inner.max
 			)}`
+		)
+		check(
+			not inner.utf8 or utf8.len(default) ~= nil,
+			`t.optional's default is not valid UTF-8, and the field is declared utf8 = true. A peer `
+				.. `that leaves the field out would be handed bytes the field refuses when they are sent`
+		)
+		check(
+			inner.pattern == nil or string.find(default, `^{inner.pattern}$`) ~= nil,
+			`t.optional's default "{default}" does not match the field's own pattern `
+				.. `{tostring(inner.pattern)}. A peer that leaves the field out would be handed a `
+				.. `value the field refuses when it is sent; use a default the pattern accepts`
 		)
 	elseif kind == "boolean" then
 		check(given == "boolean", `t.optional's default for a boolean field is a boolean, got {given}`)
@@ -1669,11 +2389,11 @@ local function checkDefault(inner: { [string]: any }, default: any)
 			`t.optional's default {tostring(default)} is not a variant of the enum`
 		)
 	else
-		error(
-			`[netweave] t.optional takes a default only for a number, a string, a boolean or an enum, `
+		check(
+			false,
+			`t.optional takes a default only for a number, a string, a boolean or an enum, `
 				.. `not a {tostring(kind)}: those are the values two peers can compare, and a table `
-				.. `default would be a fresh table on every read`,
-			3
+				.. `default would be a fresh table on every read`
 		)
 	end
 end
@@ -1683,6 +2403,10 @@ end
 	@function enum
 	@param variants V -- a set: `{ primary = true, secondary = true }`
 	@return Type<EnumPayload<V>>
+	@error "enum variants must be a table" -- anything else was passed
+	@error "a enum variant is named by a string key" -- a key that is not a string, as a list has
+	@error "an enum needs at least one variant" -- an empty table
+	@error "enum variant \"name\" must be set to true" -- a value other than `true`
 
 	A closed set of names, encoded as an index in the enclosing bitfield. Two variants cost one
 	bit; four cost two.
@@ -1723,6 +2447,8 @@ end
 	@function literal
 	@param value V -- a string, a boolean or a number
 	@return Type<V>
+	@error "t.literal takes a string, a boolean or a number, got T" -- any other type, nil included
+	@error "t.literal takes a finite number" -- NaN or an infinity
 
 	One value, known to both sides, costing nothing on the wire.
 
@@ -1760,6 +2486,10 @@ end
 	@param inner I -- a netweave type
 	@param default D? -- what an absent value reads as; a number, a string, a boolean or an enum variant
 	@return Type<OptionalPayload<I, D>>
+	@error "optional needs a netweave type" -- `inner` was not built by this module
+	@error "optional cannot wrap an optional" -- `inner` is itself a `t.optional`
+	@error "t.optional's default …" -- the default is the wrong type for the field, not finite, outside its range, not whole on an integer, off a quantised field's step, the wrong length, not valid UTF-8 on a `utf8` field, not matching the field's pattern, or not a variant
+	@error "t.optional takes a default only for a number, a string, a boolean or an enum, not a K" -- a default on any other kind of field
 
 	A value that may be absent. Presence costs one bit in the enclosing bitfield, not a byte.
 
@@ -1773,6 +2503,14 @@ end
 	common value costs a bit rather than its bytes. The default is part of the protocol — two peers
 	declaring different ones disagree — and it is a primitive, because a table default would be a
 	fresh table on every read and no two of them equal.
+
+	:::caution
+	**The default has to be a value the inner type accepts**, because an absent field reads as it:
+	inside the range, on the step of a `t.quantized`, inside the length, matching the pattern or
+	charset, valid UTF-8 where the string says so, one of the enum's variants. Anything else is
+	refused here, at the declaration. The analyzer sees only that the default is the right *kind*
+	of value, so these are load errors and not type errors.
+	:::
 ]=]
 function t.optional<I, D>(inner: I, default: D?): Type<OptionalPayload<I, D>>
 	check(isType(inner), "optional needs a netweave type")
@@ -1801,6 +2539,13 @@ end
 	@param min number? -- alone, an exact length
 	@param max number?
 	@return Type<ArrayPayload<E>>
+	@error "array needs a netweave element type" -- `element` was not built by this module
+	@error "t.array(t.optional(...)) needs an exact length" -- an optional element with no length, or with a range
+	@error "array length was given a T, and a length is a number" -- a length that is not a number
+	@error "array length N is negative" -- also what a NaN length gets
+	@error "array length range has min A above max B" -- the two are the wrong way round
+	@error "array length N exceeds 65535" -- past what the length prefix can say
+	@error "array length A..B is not whole" -- a fractional length
 
 	A list.
 
@@ -1812,6 +2557,23 @@ end
 
 	The exact form is what makes a schema statically sized, and a statically sized packet carries
 	no length prefix at all — the framing guarantee costs it nothing.
+
+	:::note
+	An exact length of zero is a list that is always empty: it costs nothing on the wire, the
+	writer takes `{}` and nothing else, and the reader hands back a new `{}`. Until the M6 audit
+	that held only for an element with no flag bits; with a `t.boolean`, an enum, an optional or a
+	union as the element the same declaration raised on every packet in both directions. It is
+	still part of the protocol: two peers that disagree on what the empty list is a list *of*
+	disagree in the hash.
+	:::
+
+	:::caution
+	One refusal does not come from here. An array of varying length whose element can never cost
+	anything on the wire — `t.string(0, 0)`, a single-variant enum, a list, map or set that can
+	only be empty, a struct of those — is accepted here and refused later, when the schema is
+	lowered for a channel ([Ir.lower]): such an array carries only its own length, and the count
+	itself (`t.u16`) says that.
+	:::
 ]=]
 function t.array<E>(element: E, min: number?, max: number?): Type<ArrayPayload<E>>
 	check(isType(element), "array needs a netweave element type")
@@ -1828,6 +2590,19 @@ function t.array<E>(element: E, min: number?, max: number?): Type<ArrayPayload<E
 		`t.array(t.optional(...)) needs an exact length, because a list with holes has no length `
 			.. `Luau agrees on. Give it one — t.array(t.optional(t.u8), 4) — or key the entries: `
 			.. `t.map(t.u8, t.u8)`
+	)
+
+	--[[ Asked before the first comparison, which is where a string or a table used to fail in the
+	     VM's words, "attempt to compare number <= string", with nothing naming `t.array` or the fix
+	     — where `t.map` and `t.set` given the same argument had a sentence for it (M6 audit, DOC-5).
+	     Strict mode refuses the call; a script that is not strict gets this. ]]
+	local offender: any = if min ~= nil and type(min) ~= "number" then min else max
+
+	check(
+		offender == nil or type(offender) == "number",
+		`array length was given a {typeof(offender)}, and a length is a number. Write `
+			.. `t.array(element, 4) for exactly four, t.array(element, 0, 8) for at most eight, or `
+			.. `leave it off`
 	)
 
 	local lower = min or 0
@@ -1859,9 +2634,53 @@ end
 	@function map
 	@param key K -- a netweave type the receiver can look a value up by
 	@param value V -- a netweave type
+	@param min number? -- alone, an exact entry count
+	@param max number?
 	@return Type<MapPayload<K, V>>
+	@error "map needs a netweave key type" -- or "value type": one of the two was not built by this module
+	@error "a map key is K, and a map key has to be something the receiver can look it up by" -- a key that is not a number, string, boolean, enum or instance
+	@error "map entry count …" -- a count that is not a number, is negative, has its minimum above its maximum, passes 65535, or is not whole
 
-	A dictionary, length-prefixed and written as key/value pairs.
+	A dictionary: a count, then the entries as key/value pairs.
+
+	```lua
+	t.map(t.string(1, 16), t.u8)        -- 0..65535 entries
+	t.map(t.u16, Item, 0, 32)           -- at most 32
+	t.map(Slot, Item, 6)                -- exactly 6, and no count on the wire
+	```
+
+	The count range works as [Types.array]'s does: it narrows the count on the wire, a table outside
+	it is refused when it is sent, and a peer claiming more entries than it allows is refused before
+	one of them is read. The minimum is also held against the table that arrives, not only the
+	count that was claimed: a peer that repeats a key, or sends an entry whose optional value is
+	absent, is refused when what it built holds fewer entries than the minimum.
+
+	:::caution
+	A repeated key that leaves the table inside its range is not refused: the later pair wins. An
+	honest sender only repeats one when two keys it holds apart are the same on the wire — a float
+	stored as `f32`, two values inside one [Types.quantized] step — and with a minimum declared
+	that table can then arrive one short and be refused. Key by a whole number, a string or an enum
+	where the count matters.
+	:::
+
+	:::caution
+	**Say how many.** A map with no range can hold 65535 entries, and the byte ceiling netweave
+	derives for the channel — what a peer's claimed length is refused against — is that many
+	entries' worth. `t.map(t.string(1, 16), t.u8)` derives 1,179,632 bytes; with `0, 32` it is 577.
+	:::
+
+	:::note
+	A key that can only take a few values bounds the map without being asked: `t.boolean` names two
+	entries, an enum one per variant, `t.u8(1, 10)` ten. netweave holds the count to that and derives
+	the ceiling from it, whether or not a range is declared — the smaller of the two wins. Declaring
+	the range as well is what makes the count itself narrower on the wire.
+	:::
+
+	:::caution
+	Two refusals come later than this call, when the schema is lowered for a channel
+	([Ir.lower]): a key and a value that together cost nothing on the wire, and a minimum count
+	above the number of values the key can take. Both name `t.map` (or `t.set`) and both raise.
+	:::
 ]=]
 --[[
 	**What can be a map key, and why the list is this short.**
@@ -1895,7 +2714,62 @@ local MAP_KEYS: { [string]: boolean } = {
 	instance = true,
 }
 
-function t.map<K, V>(key: K, value: V): Type<MapPayload<K, V>>
+--[[
+	Does: reads the two optional count arguments of `t.map` and `t.set` the way `t.array` reads
+	      its own — none is 0..65535, one is an exact count, two are a range — and returns the
+	      lower bound, the upper bound, and the first thing wrong with them as a sentence, or
+	      nil. `label` is "map" or "set", for the sentence
+	Effects: none
+	On error: never raises; the problem is the third return value, and the caller passes it to
+	          `check`. The problems: a count that is not a number, a negative one, a minimum
+	          above the maximum, one past 65535, one that is not whole (NaN is reported as not
+	          whole). When the arguments are not numbers the two bounds returned are 0 and 65535
+	          and mean nothing
+	Requires: none; the caller must look at the third value before using the first two
+
+	How many entries a map or a set may hold, from the two optional numbers its constructor takes.
+
+	Neither took any until issue #3, so every one of them was 0..65535 whatever the game meant, and
+	`Ir.ceiling` multiplied the entry by 65535 for want of anything better: a channel holding a map
+	derived a byte ceiling no real payload approaches. The reading is `t.array`'s — one number is an
+	exact count, two are a range, none is everything the count can express — because a second
+	spelling of the same idea is a spelling to get wrong.
+
+	Returns the first thing wrong with the range rather than raising it, so the caller's `check`
+	stays the frame that reports. ~~`check` blames two levels up, and a raise from in here would
+	name this file instead of the declaration.~~ `check` finds the declaration's frame itself since
+	the M6 audit (DOC-6), so that reason is gone; the shape stays because both callers want the
+	bounds as well as the verdict.
+]]
+local function entryRange(label: string, min: any, max: any): (number, number, string?)
+	if (min ~= nil and type(min) ~= "number") or (max ~= nil and type(max) ~= "number") then
+		local offender = if min ~= nil and type(min) ~= "number" then min else max
+
+		return 0,
+			MAX_LENGTH,
+			`{label} entry count was given a {typeof(offender)}, and a count is a number. Write it as `
+				.. `t.{label}(…, 0, 32) for at most 32 entries, or leave it off`
+	end
+
+	local lower: number = min or 0
+	local upper: number = max or (if min then min else MAX_LENGTH)
+	local problem: string? = nil
+
+	if lower < 0 then
+		problem = `{label} entry count {lower} is negative`
+	elseif lower > upper then
+		problem = `{label} entry count range has min {lower} above max {upper}`
+	elseif upper > MAX_LENGTH then
+		problem = `{label} entry count {upper} exceeds {MAX_LENGTH}`
+	elseif lower % 1 ~= 0 or upper % 1 ~= 0 then
+		problem = `{label} entry count {lower}..{upper} is not whole. A count is a number of entries, `
+			.. `and a fractional one is a channel that refuses every table you can build`
+	end
+
+	return lower, upper, problem
+end
+
+function t.map<K, V>(key: K, value: V, min: number?, max: number?): Type<MapPayload<K, V>>
 	check(isType(key), "map needs a netweave key type")
 	check(isType(value), "map needs a netweave value type")
 
@@ -1910,12 +2784,15 @@ function t.map<K, V>(key: K, value: V): Type<MapPayload<K, V>>
 			.. `name and put the rest in the value.`
 	)
 
+	local lower, upper, problem = entryRange("map", min, max)
+	check(problem == nil, problem or "")
+
 	return descriptor({
 		kind = "map" :: Kind,
 		key = key,
 		value = value,
-		min = 0,
-		max = MAX_LENGTH,
+		min = lower,
+		max = upper,
 	})
 end
 
@@ -1923,20 +2800,30 @@ end
 	@within Types
 	@function set
 	@param element E -- a netweave type the receiver can look an entry up by; the same kinds [Types.map] takes as a key
+	@param min number? -- alone, an exact entry count
+	@param max number?
 	@return Type<MapPayload<E, Type<true>>>
+	@error "set needs a netweave element type" -- `element` was not built by this module
+	@error "a set of K cannot be looked up on the other side" -- an element that is not a number, string, boolean, enum or instance
+	@error "set entry count …" -- a count that is not a number, is negative, has its minimum above its maximum, passes 65535, or is not whole
 
 	A set of values, carried as `{ [E]: true }`.
 
 	```lua
-	unlocked = t.set(t.string(1, 32)),   -- payload type { [string]: true }
+	unlocked = t.set(t.string(1, 32)),         -- payload type { [string]: true }
+	equipped = t.set(t.u16, 0, 8),             -- at most 8 entries
 	```
+
+	The count range is [Types.map]'s, and so is the reason to give one: without it the set can hold
+	65535 entries and the channel's byte ceiling is derived from that. A set of an enum or of a small
+	integer range is bounded by its element either way — `t.set(Slot)` holds one entry per variant.
 
 	It is a [Types.map] whose value is [Types.literal] `true`, and that is not sugar: a
 	`t.map(k, t.boolean)` spends a flag byte per entry on a bit that is always set, and a literal
 	costs nothing, so a set is its count and its entries and no more. A change replaces the set
 	whole, as it does a map.
 ]=]
-function t.set<E>(element: E): Type<MapPayload<E, Type<true>>>
+function t.set<E>(element: E, min: number?, max: number?): Type<MapPayload<E, Type<true>>>
 	check(isType(element), "set needs a netweave element type")
 
 	local kind = (element :: any).kind
@@ -1950,7 +2837,12 @@ function t.set<E>(element: E): Type<MapPayload<E, Type<true>>>
 			.. `or t.instance, and put the rest of the value in a map keyed by it.`
 	)
 
-	return t.map(element, t.literal(true)) :: any
+	--[[ Checked here rather than left to the map's own check, for the same reason as the kind
+	     above: the refusal names what the author wrote, at the line they wrote it. ]]
+	local lower, upper, problem = entryRange("set", min, max)
+	check(problem == nil, problem or "")
+
+	return t.map(element, t.literal(true), lower, upper) :: any
 end
 
 --[=[
@@ -1958,6 +2850,10 @@ end
 	@function struct
 	@param fields F -- a table of netweave types
 	@return Type<StructPayload<F>>
+	@error "struct fields must be a table" -- anything else was passed
+	@error "a struct field is named by a string key" -- a key that is not a string, as a list has
+	@error "a struct needs at least one field" -- an empty table
+	@error "struct field \"name\" is not a netweave type" -- a value this module did not build
 
 	A record. The payload type is derived from the fields, so there is nothing to keep in sync.
 
@@ -1969,6 +2865,12 @@ end
 	})
 	-- Type<{ id: number, position: Vector3, alive: boolean }>
 	```
+
+	:::caution
+	The fields are copied and the copy frozen, so the table you passed is yours to change and
+	changing it changes nothing. On the wire the fields go in sorted name order, not in the order
+	they were written.
+	:::
 ]=]
 --[[
 	Fields are encoded in sorted name order, not declaration order. Both peers build the same
@@ -2001,6 +2903,10 @@ end
 	@function union
 	@param branches B -- branch name to schema
 	@return Type<UnionPayload<B>>
+	@error "union branches must be a table" -- anything else was passed
+	@error "a union branch is named by a string key" -- a key that is not a string, as a list has
+	@error "a union needs at least one branch" -- an empty table
+	@error "union branch \"name\" is not a netweave type" -- a value this module did not build
 
 	**One of several shapes, and the wire says which.**
 

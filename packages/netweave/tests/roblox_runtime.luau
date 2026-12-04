@@ -20,6 +20,7 @@
      and the container checks below need a tree on both sides of the boundary. ]]
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 
 local RunService = game:GetService("RunService")
 
@@ -535,6 +536,139 @@ do
 end
 
 -- ---------------------------------------------------------------------------------------------
+-- The writers refuse what the readers refuse
+-- ---------------------------------------------------------------------------------------------
+
+do
+	--[[
+		M6 audit, DOC-2 (the codec half of REPL-2; M4 report finding 23, left open for the bare
+		datatypes). The hostile bytes above are refused by the readers, and until that audit the
+		writers produced exactly those bytes when game code handed them the value: a NaN, an
+		infinity, a "direction" 400 long, and a colour with a NaN channel went out through
+		`check`, `nw.validate` and `:send` without a word.
+
+		`tests/serdes_runtime.luau` carries the full set and runs here too, against these same
+		engine datatypes. This section is what only the engine can say: that its `Vector3`, `CFrame`
+		and `Color3` hold the bad values in the first place — lune's library will not build a
+		`CFrame` with a NaN rotation, and nothing but Roblox knows whether a `Color3` keeps a
+		channel of 2 or a NaN — and that a value read off the wire is one the writer takes back.
+	]]
+	local NAN = 0 / 0
+
+	local function refused(name: string, descriptor: any, value: any, fragment: string)
+		local message = Serdes.fromSchema(descriptor).check(value)
+
+		if message == nil then
+			fail(`{name}: the writer accepted a value the reader refuses`)
+		elseif not string.find(message, fragment, 1, true) then
+			fail(`{name}: "{message}" does not say "{fragment}"`)
+		end
+	end
+
+	refused("a vector3 holding NaN", t.vector3, Vector3.new(NAN, 1, 2), "not finite")
+	refused("a vector3 holding an infinity", t.vector3, Vector3.new(1, math.huge, 2), "not finite")
+	refused("a vector2 holding NaN", t.vector2, Vector2.new(1, NAN), "not finite")
+	refused("a direction 400 long", t.unitVector3, Vector3.new(400, 0, 0), "length 400")
+	refused("the zero vector as a direction", t.unitVector3, Vector3.zero, "length 0")
+	--[[ What an idle character's facing becomes: the Unit of nothing. ]]
+	refused("the Unit of the zero vector", t.unitVector3, Vector3.new(0, 0, 0).Unit, "not finite")
+	refused("a cframe at NaN", t.cframe, CFrame.new(NAN, 2, 3), "not finite")
+	refused(
+		"a quantised direction that is not one",
+		t.unitVector3(t.quantized(-1, 1, 2 / 254)),
+		Vector3.new(1, 1, 1),
+		"length"
+	)
+
+	--[[ A rotation matrix holding NaN, which the twelve-number constructor is expected to keep. If
+	     the engine ever cleans it, there is nothing to refuse and this says so rather than passing
+	     on a value that was never bad. ]]
+	local spun = CFrame.new(1, 2, 3, NAN, 0, 0, 0, 1, 0, 0, 0, 1)
+	local axis, angle = spun:ToAxisAngle()
+
+	if axis.X * angle ~= axis.X * angle or angle ~= angle then
+		refused("a cframe whose rotation is NaN", t.cframe, spun, "not finite")
+		refused("and its compact spelling", t.cframe(t.i16(-2048, 2048)), spun, "not finite")
+	else
+		print(
+			"        note: CFrame.new kept no NaN in a rotation, so the NaN-rotation writer cases were not asserted"
+		)
+	end
+
+	--[[
+		A colour past the scale is not refused: it is clamped, on whichever side of the wire the
+		engine or the writer does it. An overbright `Color3` is legal and used — a light, neon —
+		and three bytes carry the nearest colour they can, so a game that sends `Color3.new(2, 0, 0)`
+		gets pure red, as it did before the audit. Built through a function because selene reads
+		such a literal in `Color3.new` as a mistake.
+	]]
+	local function colour(r: number, g: number, b: number): Color3
+		return Color3.new(r, g, b)
+	end
+
+	local function clamps(name: string, sent: Color3, expected: Color3)
+		equals(`{name}: check takes it`, Serdes.fromSchema(t.color3).check(sent), nil)
+
+		local value, failure = roundTrip(t.color3, sent)
+		equals(`{name}: decodes`, failure, nil)
+		equals(`{name}: arrives clamped`, value, expected)
+	end
+
+	clamps("an overbright red", colour(2, 0, 0), Color3.fromRGB(255, 0, 0))
+	clamps("a channel of 1.2", colour(1.2, 0.5, 0), Color3.fromRGB(255, 128, 0))
+	clamps("a channel under zero", colour(0, -0.5, 1), Color3.fromRGB(0, 0, 255))
+
+	--[[ NaN is the one channel refused, and it has to reach the writer as a NaN to be: if the
+	     engine's constructor ever cleans it, there is nothing to refuse and this says so. ]]
+	local coloured = t.struct({ tint = t.color3 })
+
+	for index, stained in { colour(NAN, 0, 0), colour(0, NAN, 0), colour(0, 0, NAN) } do
+		if stained.R == stained.R and stained.G == stained.G and stained.B == stained.B then
+			print(
+				`        note: Color3.new kept no NaN in channel {index}, so its writer case was not asserted`
+			)
+		else
+			refused(`a NaN in channel {index}`, t.color3, stained, "channel that is NaN")
+			refused(
+				`and in a field, channel {index}`,
+				coloured,
+				{ tint = stained },
+				'field "tint" holds a color3'
+			)
+		end
+	end
+
+	--[[
+		The other direction of "the same line": whatever a reader hands back, the writer takes. A
+		quantised direction arrives up to a step off the unit sphere, and a relay sends it on as it
+		arrived — so every direction read here is written again, and none may be refused.
+	]]
+	local compact = Serdes.fromSchema(t.unitVector3(t.quantized(-1, 1, 2 / 254)))
+	local turnedAway = 0
+	local random = Random.new(20261204)
+
+	for _ = 1, 2000 do
+		local direction = random:NextUnitVector()
+		local arrived, failure = roundTrip(t.unitVector3(t.quantized(-1, 1, 2 / 254)), direction)
+
+		if failure ~= nil or compact.check(arrived) ~= nil then
+			turnedAway += 1
+		end
+	end
+
+	equals("quantised directions the writer refuses to send on after reading them", turnedAway, 0)
+
+	--[[ And the values the round trips above send are still sent: the checks cost an honest value
+	     nothing. ]]
+	local _, plain = roundTrip(t.vector3, Vector3.new(1e30, -1e30, 0))
+	equals("a large finite vector3 is written and read", plain, nil)
+	local _, facing = roundTrip(t.unitVector3, Vector3.new(3, 4, 0).Unit)
+	equals("a Unit is written and read", facing, nil)
+	local _, tinted = roundTrip(t.color3, Color3.new(1, 0, 0.5))
+	equals("a colour on the scale is written and read", tinted, nil)
+end
+
+-- ---------------------------------------------------------------------------------------------
 -- The datatypes in a schema together
 -- ---------------------------------------------------------------------------------------------
 
@@ -792,7 +926,11 @@ end
 
 do
 	--[[ Requiring netweave inside Roblox installed the transport, and the link it built created the
-	     remotes. Both are facts about `Driver.install` that lune can never see. ]]
+	     remotes. Both are facts about `Driver.install` that lune can never see.
+
+	     Since issue #15 this is also the only place the install guard meets a real DataModel: it
+	     asks `IsRunning` and for a server or a `LocalPlayer`, `tests/editmode_runtime.luau` holds it
+	     to a stand-in's answers, and this line is what goes red if Play mode's real ones differ. ]]
 	check("requiring netweave in Roblox installs the transport", Transport.installed())
 
 	local folder = ReplicatedStorage:FindFirstChild("NETWEAVE")
@@ -850,7 +988,8 @@ do
 				— unparented, so never replicated — arrives as **nil**, and the sidecar the client
 				reads is shorter than the one the server wrote. That is the case the reader's
 				"a missing instance" refusal above exists for, and this is the only place it can be
-				shown to happen.
+				shown to happen. Where the nil sits when there is more than one entry is the section
+				after this one.
 			]]
 			local visible = Instance.new("Part")
 			visible.Parent = workspace
@@ -882,7 +1021,7 @@ do
 
 			local refusals: { Observer.Rejection } = {}
 			local stop = Observer.observe(function(rejection)
-				table.insert(refusals, rejection)
+				table.insert(refusals, table.clone(rejection))
 			end)
 
 			puppet:FireClient(client, "junk")
@@ -907,6 +1046,103 @@ do
 			heard(PUPPET_TIMEOUT, "disarmed")
 		end
 	end
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Where an Instance the client cannot see leaves its nil (GitHub #5)
+-- ---------------------------------------------------------------------------------------------
+
+--[[
+	Roblox's remote page says a non-replicated Instance is passed as nil "instead of the value", and
+	of tables only to "avoid nil values for any index". It does not say what a table that *had* such
+	an Instance in it looks like on arrival, and the batch reader's whole treatment of a lost
+	Instance rests on the answer:
+
+	  * **a hole** — the entry is nil and the ones behind it keep their positions. Then the loss
+	    belongs to one known packet, which is what `Batch.read` assumes when it refuses that packet
+	    and delivers the rest.
+	  * **closed up** — the entries behind it move down. Then every packet behind the lost one reads
+	    its neighbour's Instance, no reader can tell, and the format needs the sidecar's positions
+	    sent some other way (`docs/WIRE-FORMAT.md` §5, Instances).
+
+	The single-entry case was measured in the section above and cannot tell the two apart: one
+	hidden Part alone arrives as a table of length 0 either way. This section sends the shapes that
+	can, and **fails if the entries moved**. The visible ones are Folders in `ReplicatedStorage`, so
+	streaming has no say in whether the client has them.
+]]
+
+if ready then
+	local function named(name: string, parent: Instance?): Folder
+		local made = Instance.new("Folder")
+		made.Name = name
+		made.Parent = parent
+		return made
+	end
+
+	local a = named("a", ReplicatedStorage)
+	local c = named("c", ReplicatedStorage)
+	--[[ Two ways of not being there: never parented, and parented where no client is shown. ]]
+	local unparented = named("unparented", nil)
+	local stored = named("stored", ServerStorage)
+
+	--[[ Sends one shape and hands back how the puppet described it, and the `#` it measured. ]]
+	local function shapeOf(label: string, first: any, second: any): (string?, number?, string?)
+		puppet:FireClient(client, "shape", label, first, second)
+
+		local line = hear(PUPPET_TIMEOUT, function(candidate)
+			return candidate[1] == "shape" and candidate[2] == label
+		end)
+
+		if not line then
+			return nil, nil, nil
+		end
+
+		return line[3], line[4], line[5]
+	end
+
+	local control = shapeOf("control", { a, c }, nil)
+	equals("two visible instances arrive in order", control, "a,c")
+
+	--[[ The three that decide it. A lost entry at the front, in the middle, and one that was never
+	     in the DataModel against one in `ServerStorage`. ]]
+	local middle, middleLength = shapeOf("middle", { a, unparented, c }, nil)
+	equals("an unseen instance in the middle of an array leaves a hole and moves nothing", middle, "a,nil,c")
+
+	local front, frontLength = shapeOf("front", { unparented, a, c }, nil)
+	equals("one at the front leaves a hole and moves nothing", front, "nil,a,c")
+
+	local fromStorage, storageLength = shapeOf("stored", { a, stored, c }, nil)
+	equals("one in ServerStorage does the same", fromStorage, "a,nil,c")
+
+	local both = shapeOf("both", { a, unparented, stored, c }, nil)
+	equals("two in a row leave two holes", both, "a,nil,nil,c")
+
+	--[[ At the end there is nothing behind the hole to show where it was, which is why the reader
+	     cannot ask the table how long it is. ]]
+	local last, lastLength = shapeOf("last", { a, c, unparented }, nil)
+	equals("one at the end is simply not there", last, "a,c")
+
+	--[[ Recorded, not asserted: with a hole in the table `#` is whichever border Luau lands on, and
+	     the reader was changed so that it does not matter. ]]
+	print(
+		`        measured: # of the sidecar with its unseen entry in the middle {tostring(middleLength)}, `
+			.. `at the front {tostring(frontLength)}, in ServerStorage {tostring(storageLength)}, `
+			.. `at the end {tostring(lastLength)} — three were written each time`
+	)
+
+	--[[ The other two places an argument can hold one, for the record `docs/WIRE-FORMAT.md` keeps
+	     of what the engine does: under a string key, and bare. ]]
+	local keyed = shapeOf("keyed", { x = a, y = unparented, z = c }, nil)
+	equals("under a string key the entry is absent and its neighbours are not", keyed, "x=a,z=c")
+
+	local bare, _, beside = shapeOf("bare", unparented, a)
+	equals("passed bare it arrives as nil", bare, "nil")
+	equals("and the argument behind it keeps its place", beside, "a")
+
+	a:Destroy()
+	c:Destroy()
+	unparented:Destroy()
+	stored:Destroy()
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -1024,7 +1260,7 @@ end
 if ready then
 	local refusals: { Observer.Rejection } = {}
 	local stop = Observer.observe(function(rejection)
-		table.insert(refusals, rejection)
+		table.insert(refusals, table.clone(rejection))
 	end)
 
 	Namespace.reset()
@@ -1043,6 +1279,7 @@ if ready then
 	local studio = nw.namespace("studio", {
 		hello = nw.event({ data = t.u8, audience = nw.audience.owner }),
 		wide = nw.event({ data = t.array(t.u8), audience = nw.audience.owner, unreliable = true }),
+		bulk = nw.event({ data = t.array(t.u8), audience = nw.audience.owner }),
 		buy = nw.command({ data = t.u8, rate = 1, authorize = stagedPolicy }),
 		sell = nw.command({ data = t.u8, rate = 1, authorize = stagedPolicy }),
 	})
@@ -1098,6 +1335,31 @@ if ready then
 	end
 
 	check("and nothing reached the client", heard(0.5, "netweave") == nil)
+
+	--[[
+		The reliable remote, past what two length bytes hold (issue #4). Until then this publish
+		raised `a packet field of 20002 does not fit two varint bytes` on a channel the declaration
+		had accepted. Under lune the writer and the reader are asserted against each other
+		(`transport_runtime`); what only a place can say is that a `RemoteEvent` carries a batch of
+		that size to a client in one piece, which is the half the fix assumes rather than proves.
+
+		Written without a Studio run: the worker that made the change was not allowed one. The
+		batch is the version byte, a one-byte id, a three-byte length and 20,002 bytes of payload,
+		and the window above it allows for whatever else the frame put in the same batch.
+	]]
+	local framed, why = pcall(function()
+		studio.server.bulk:publish(player, table.create(20000, 1))
+	end)
+
+	check(`a 20,000-byte reliable payload is framed rather than raised: {tostring(why)}`, framed)
+	frames(2)
+
+	local large = heard(5, "netweave")
+	check("and its batch reaches the client", large ~= nil and large[2] == true)
+
+	if large then
+		check(`in one piece: {large[3]} bytes`, large[3] >= 20007 and large[3] <= 20040)
+	end
 
 	--[[ The reset. A test file's tear-down, and the driver has to survive it. ]]
 	Namespace.reset()

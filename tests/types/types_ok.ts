@@ -127,6 +127,11 @@ export const ready: Type<true> = t.literal(true);
 export const seven: Type<7> = t.literal(7);
 export const unlocked: Type<Set<string>> = t.set(t.string(1, 32));
 export const byId: Type<Set<number>> = t.set(t.u16);
+// How many entries a map or a set holds: one number is exactly that many, two are a least and a most. The payload is the same.
+export const loadout: Type<Map<Weapon, number>> = t.map(weapon, t.u8, 2);
+export const nearby: Type<Map<number, Entity>> = t.map(t.u16, entity, 0, 32);
+export const equipped: Type<Set<number>> = t.set(t.u16, 0, 8);
+export const pair: Type<Set<number>> = t.set(t.u16, 2);
 export const speed: Type<number> = t.optional(t.u8, 16);
 const teamSchema = t.enum({ red: true, blue: true });
 export const team: Type<"red" | "blue"> = t.optional(teamSchema, "red");

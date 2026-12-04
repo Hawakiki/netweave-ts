@@ -21,3 +21,6 @@ node_modules/
 /examples/*/include/
 /examples/*/out/
 /examples/*/package-lock.json
+
+# tests/editmode_runtime.luau 가 packages/netweave 에서 돌 때 만들고 지우는 src 사본
+/packages/netweave/.editmode-copies/

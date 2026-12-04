@@ -45,7 +45,8 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 프로그램 전체를 보는 규칙(선언 위치, configure 순서, unreliable 크기, 안 쓰는 채널)의 픽스처는 `declared`, `limits`,
 `unused` 다. `limits` 는 오류마다 그 아래에 찍히는 줄(부분별 바이트 내역과 고칠 것을 말하는 줄)을 채널 바로 위의 `// | <줄>` 주석으로
 적는다. 마지막 줄이 상한을 말하는 채널(`… fits up to nw.Str<0, 900> …`)은 검사가 그 상한으로 다시 선언해 통과하는지, 하나 더
-크면 거부되는지 본다. 그래서 그런 채널의 줄에는 상한이 들어갈 자리(`string`, `t.string`, `X[]`, `t.array(X)` 등)가 하나만 있어야 한다.
+크면 거부되는지 본다. 그래서 그런 채널의 줄에는 상한이 들어갈 자리(`string`, `t.string`, `X[]`, `t.array(X)`, 개수를 안 적은
+`t.map(K, V)`·`t.set(X)` 등)가 하나만 있어야 한다. 타입으로 쓴 `Map`·`Set` 은 개수를 적을 표기가 없어 상한 줄 대신 키의 값 수를 줄이라는 줄이 나온다.
 `limits-play` 는 빌드가 `tests/transformer/src/edge` 에 대해 말한 상한을 런타임과 맞춘다: 같은 채널을 Luau 로 선언한
 `tests/transformer/edge` 를 그 상한과 하나 큰 상한으로 lune 에서 돌려, 앞은 한도 크기로 보내지고 뒤는 send 단계에서 거부되는지 본다.
 그 게임의 Luau 는 인스턴스 경로로 require 하므로, `luau-lsp-new` 단계(`tools/analyze.mjs`)가 임시 폴더에 같은 배치의 Rojo
@@ -57,12 +58,17 @@ sourcemap 을 만들어 분석한다. 런타임을 require 하지 않는 `shared
 네임스페이스에, 허용되는 것은 `shared/allowed.ts` 의 `allowed` 네임스페이스에 스키마와 같은 이름의 채널로 선언한다. 오류 아래 줄은
 `limits` 처럼 `// | <줄>` 로 적는다. `costless-play` 는 `shared/net.ts` 와 `shared/keyed.ts` 를 뺀 같은 폴더를 빌드해 lune 에서 돌린다: 서버가
 `shared/schemas.ts` 의 스키마마다 채널을 만들어 보고 `CASE <이름> data|returns|subject declared|refused …` 를 찍으면, 검사가 빌드의
-판정과 이름별로 맞춘다. 규칙 자체는 `sizes.ts` 의 `lower` 한 곳에만 있다(`refusedOf`).
+판정과 이름별로 맞춘다. 규칙 자체는 `sizes.ts` 의 `lower` 한 곳에만 있다(`refusedOf`). 비어 있을 수밖에 없는 리스트·맵·셋
+(`t.array(x, 0)`, `t.map(k, v, 0)`)도 비용이 0 이고, 개수가 정확한 맵·셋은 개수를 보내지 않아도 거부된다. `subject` 는 런타임이
+스키마를 내리기 전에 종류부터 거부하므로(`Channel.luau`, 테이블인 subject), 검사는 빌드가 거부한 스키마를 subject 로 준 선언이
+어느 쪽 이유로든 raise 하는지만 본다.
 
 같은 픽스처가 키가 될 수 없는 것을 키로 쓴 맵·셋(런타임이 `t.map`/`t.set` 호출에서 raise 하는 것, `types/init.luau` `MAP_KEYS`)도 본다.
 `shared/keys.ts` 는 `export const 이름 = () => <맵이나 셋>;` 한 줄짜리 함수만 export 하고, `shared/keyed.ts` 의 `keyed` 네임스페이스는
 같은 이름의 채널에 같은 식을 `data` 로 쓴다(검사가 두 파일의 식이 글자 그대로 같은지 본다). 게임은 함수를 불러 채널을 만들어 보고
-`KEY <이름> declared|refused …` 를 찍는다. `schema<T>()` 의 리터럴 키 거부는 타입 단계가 먼저 말하므로(`tests/types/macros_reject.ts`
+`KEY <이름> declared|refused …` 를 찍는다. 키의 값 수보다 많은 최소 개수를 적은 맵·셋(`t.map(t.boolean, t.u8, 3)`, 런타임이 채널을
+만들 때 raise 하는 것, `Ir.luau` `lowerMap`·`keySpace`)도 같은 두 파일에 두며, 빌드의 진단은 `counts.ts` 가 쓴다. 이 경우 검사는
+거부 여부뿐 아니라 최소 개수와 키의 값 수가 빌드와 런타임에서 같은지도 본다. `schema<T>()` 의 리터럴 키 거부는 타입 단계가 먼저 말하므로(`tests/types/macros_reject.ts`
 M39–M44), 빌드 쪽 문구는 `shared/keyed.ts` 의 `typed` 네임스페이스에서 `// @ts-expect-error` 로 타입 오류를 재운 줄로 본다.
 `index.d.ts` 를 고친 뒤에는 `node tools/consumer.mjs pack` 을 다시 돌려야 픽스처가 새 타입으로 빌드된다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
 `rbxtsc --rojo` 로 프로젝트 파일을 주므로 plugin 항목에도 `"rojo"` 로 같은 파일을 준다(transformer 는 `--rojo` 를 전달받지 못한다).
@@ -191,7 +197,9 @@ transformer 에 진단 문구를 더하거나 고치면 `docs/reference/build-di
 ## 원본 사본
 
 `packages/netweave/{src,tests,LICENSE}` 는 netweave 한 커밋에 `packages/netweave/patches/` 를 이름 순으로 적용한
-것이다. 직접 고치지 않는다(`vendor` 단계가 막는다).
+것이다. 직접 고치지 않는다(`vendor` 단계가 막는다). 지금 사본은 netweave 1.0.0-beta.1(`d478226`) 그대로이고 패치가 없다.
+원본의 런타임 테스트(`tests/*_runtime.luau`)는 원본 저장소의 루트에서 돌도록 쓰여 있어, 검사는 `packages/netweave` 를 현재
+폴더로 두고 `lune run tests/<이름>` 으로 돌린다. `editmode_runtime` 이 만드는 `packages/netweave/.editmode-copies/` 는 gitignore 다.
 
 ```sh
 node tools/vendor.mjs --from <netweave clone> --commit <커밋>   # 반입(패치 적용, PIN.json 갱신)

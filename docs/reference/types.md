@@ -144,6 +144,12 @@ of a map and an element of a set is a number, a string, a boolean, an enum or an
 literal, `"drill"` for one, is no key: `Map<"drill", nw.u8>` is refused, and
 `Map<nw.Enum<"drill">, nw.u8>` is a map keyed by an enum of one name.
 
+A map or a set written as a type says no count. Written with `types.*` it takes one, as
+`t.array` takes a length: `t.map(t.u16, t.u8, 3)` is exactly three entries and
+`t.set(t.u16, 0, 32)` is up to 32. A least count past the values of the key is an error of the
+build: [A map or a set declared with more entries than its key has
+values](build-diagnostics.md#map-count).
+
 A list with no exact length whose element costs nothing on the wire, `"drill"[]` for one, is an
 error of the build, and so is a map whose key and value together cost nothing: [A list or a map
 whose entries cost nothing](build-diagnostics.md#costless-element).

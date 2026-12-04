@@ -36,6 +36,7 @@ import type * as ts from "typescript";
 import { register, track } from "./declarations";
 import { describe, isError, NAME, once, textDiagnostic, type Severity, type Ts } from "./diagnostics";
 import { checkCostless } from "./costless";
+import { checkCounts } from "./counts";
 import { bind, checkBindings, compileHandlers, type Bound, type HandlerPlan } from "./handlers";
 import { hintsOf } from "./hints";
 import { checkKeys } from "./keys";
@@ -429,7 +430,7 @@ function wholeOf(
 	const schemas = new Schemas(reader, built);
 	const measured = measure(reader, model, schemas);
 	const tracking = track(projectOf(program), model, registered.imports);
-	const diagnostics = [...registered.diagnostics, ...checkCostless(measured, schemas), ...checkKeys(measured, schemas), ...checkLimits(program, reader, measured, registered.configuring), ...tracking.diagnostics];
+	const diagnostics = [...registered.diagnostics, ...checkCostless(measured, schemas), ...checkKeys(measured, schemas), ...checkCounts(measured, schemas), ...checkLimits(program, reader, measured, registered.configuring), ...tracking.diagnostics];
 	const unused = settings.unused.value;
 	const setting = once(unusedLine(settings.unused));
 	diagnostics.push(...checkBindings(program, reader, model, bound, unused, setting));

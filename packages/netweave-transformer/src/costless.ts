@@ -1,12 +1,13 @@
 /*
 	A channel netweave raises on when its module loads, because a list or a map in one of its schemas
-	counts entries that cost nothing.
+	holds entries that cost nothing.
 
 	The runtime refuses such a schema where a channel is made of it (Ir.luau lowerArray, lowerMap): the
-	entries take no bytes, no flags and no instances, so the count is all there is on the wire, and a
+	entries can take no bytes, no flags and no instances, so the count is all there is on the wire, and a
 	peer could claim the most the count can say with nothing behind it. No rule on the receiving side
-	can tell that from an honest packet. The game then stops at the declaration every time it runs, so
-	the build says so first.
+	can tell that from an honest packet. What costs nothing includes a list, a map or a set that can
+	only be empty. A map or a set is refused with an exact count too, where nothing at all is on the
+	wire. The game then stops at the declaration every time it runs, so the build says so first.
 
 	The rule itself is sizes.ts `lower`, which measures every schema the way Ir.luau does, and
 	limits.ts `measure` keeps what it refuses for each channel. This only words it: the channel, the
@@ -62,6 +63,12 @@ export function checkCostless(measured: readonly Measured[], schemas: Schemas): 
 		return `such a ${set ? "set" : "map"} has one entry at most; give the ${set ? "element" : "key"} something that tells one entry from another`;
 	};
 
+	/* What follows from it: a count a peer could claim with nothing behind it, or, where the count is exact and not sent, a value that says nothing. */
+	const so = (part: Costless): string => {
+		if (part.prefix > 0) return `${counted(part.prefix, "byte", "bytes")} from a peer could claim ${part.most} entries`;
+		return `a ${part.schema.written?.name === "set" ? "set" : "map"} of exactly ${counted(part.most, "entry", "entries")} says nothing`;
+	};
+
 	const diagnostics: ts.Diagnostic[] = [];
 	for (const one of measured) {
 		for (const { key, parts } of one.refused) {
@@ -69,7 +76,7 @@ export function checkCostless(measured: readonly Measured[], schemas: Schemas): 
 				diagnostics.push(
 					nodeDiagnostic(
 						schemas.sourceOf(part.schema)?.node ?? one.channel.at,
-						`${one.name}: ${pathOf(key, part.path)} is ${holds(part)} on the wire, so ${counted(part.prefix, "byte", "bytes")} from a peer could claim ${part.most} entries. netweave raises on this declaration when its module loads`,
+						`${one.name}: ${pathOf(key, part.path)} is ${holds(part)} on the wire, so ${so(part)}. netweave raises on this declaration when its module loads`,
 						"costless-element",
 						"error",
 						{ notes: [advice(part)] },

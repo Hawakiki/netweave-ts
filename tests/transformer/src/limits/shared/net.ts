@@ -115,17 +115,28 @@ export const limits = nw.namespace("limits", {
 	// | text fits up to t.string(0, 850), which makes the packet 908 bytes; or leave unreliable out
 	many: nw.signal({ data: t.struct({ slot: t.u8, hits: t.u16, seq: t.u32, when: t.f64, aim: t.vector3, at: t.cframe, on: t.boolean, text: t.string }), rate: 1, unreliable: true }), // expect: netweave limits.many is unreliable and a value of it can be 65594 bytes
 
-	// A map has no length to declare, and is as long as its keys are many: two here, and any number there.
+	// A map is as long as its keys are many, whatever it is declared to hold: two here, and three there.
 	flags: nw.signal({ data: t.map(t.boolean, t.u8), rate: 1, unreliable: true }),
 	kinds: nw.signal({ data: schema<Map<"a" | "b" | "c", nw.u16>>(), rate: 1, unreliable: true }),
+	// A map and a set written with types.* say how many entries they hold, as a list does.
 	// | data{}   t.map, no upper bound   up to 655352
 	// | frame                            5
-	// | data{} cannot be given a length: a map has as many entries as its key has values; give the key fewer values, or leave unreliable out
+	// | data{} fits up to t.map(k, v, 0, 90), which makes the packet 905 bytes; or leave unreliable out
 	tags: nw.signal({ data: t.map(t.string(1, 8), t.u8), rate: 1, unreliable: true }), // expect: netweave limits.tags is unreliable
+	// | data{}   t.set, no upper bound   up to 262142
+	// | frame                            5
+	// | data{} fits up to t.set(x, 0, 225), which makes the packet 905 bytes; or leave unreliable out
+	ids: nw.signal({ data: t.set(t.u32), rate: 1, unreliable: true }), // expect: netweave limits.ids is unreliable
+	fewTags: nw.signal({ data: t.map(t.string(1, 8), t.u8, 0, 90), rate: 1, unreliable: true }),
+	// | data{}   t.map(k, v, 0, 200)   up to 2001
+	// | frame                          4
+	// | 1097 bytes over the limit; carry less, or leave unreliable out
+	manyTags: nw.signal({ data: t.map(t.string(1, 8), t.u8, 0, 200), rate: 1, unreliable: true }), // expect: netweave limits.manyTags is unreliable
+	// A map written as a type has no count to declare.
 	// | seen{}   Map, no upper bound   up to 262142
 	// | id       nw.u16                2
 	// | frame                          5
-	// | seen{} cannot be given a length: a map has as many entries as its key has values; give the key fewer values, or leave unreliable out
+	// | seen{} cannot be given a length: a map written as a type has as many entries as its key has values; give the key fewer values, or leave unreliable out
 	seen: nw.signal({ data: schema<{ id: nw.u16; seen: Map<nw.u16, nw.u16> }>(), rate: 1, unreliable: true }), // expect: netweave limits.seen is unreliable
 
 	// Not unreliable, or not for the build to say.

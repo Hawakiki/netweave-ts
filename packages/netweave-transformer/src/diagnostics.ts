@@ -63,6 +63,7 @@ export type Section =
 	| "unreliable-size"
 	| "costless-element"
 	| "map-key"
+	| "map-count"
 	| "unused-channel"
 	| "experimental-decorators"
 	| "decorator-place"

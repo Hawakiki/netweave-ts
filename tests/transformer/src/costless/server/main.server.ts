@@ -66,6 +66,16 @@ const counts = new Array<number>();
 allowed.server.counts.listen((_ctx, value) => {
 	counts.push((value as Map<string, number>).get("only") ?? -1);
 });
+const empties = new Array<string>();
+allowed.server.none.listen((_ctx, value) => {
+	const got = value as { flags: boolean[]; seq: number };
+	empties.push(`${got.flags.size()} flags, seq ${got.seq}`);
+});
+const bothFlags = new Array<string>();
+allowed.server.bothFlags.listen((_ctx, value) => {
+	const got = value as Map<boolean, number>;
+	bothFlags.push(`${got.size()} entries, ${got.get(true)} and ${got.get(false)}`);
+});
 allowed.server.hash.handle(() => nw.protocol().hash);
 
 const reports = new Map<Player, { readonly passed: number; readonly failed: ReadonlyArray<string> }>();
@@ -77,6 +87,8 @@ check("game: both reported", waitFor(() => reports.size() >= 2, 60), `${reports.
 check("allowed: four of one literal arrived from both, with no count on the wire", exact.size() === 2 && exact.every(one => one === "drill,drill,drill,drill"), exact.join("; "));
 check("allowed: a field that may be absent arrived from both, present and absent", absent.size() === 2 && absent.every(one => one === "drill,none,drill"), absent.join("; "));
 check("allowed: a map whose key costs nothing arrived from both, with its one entry", counts.size() === 2 && counts.every(one => one === 7), counts.join("; "));
+check("allowed: a list of exact length zero arrived from both as an empty list, with the field after it", empties.size() === 2 && empties.every(one => one === "0 flags, seq 9"), empties.join("; "));
+check("allowed: a map of exactly two entries, keyed by a boolean, arrived from both", bothFlags.size() === 2 && bothFlags.every(one => one === "2 entries, 1 and 2"), bothFlags.join("; "));
 check("game: nothing refused on the server", refusals.isEmpty(), refusals.join("; "));
 
 Players.GetPlayers()

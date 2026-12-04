@@ -6,10 +6,10 @@
 	against what `nw.signature()` prints in a played game.
 
 	A schema the runtime would refuse to declare has no size here either: `Unsized` is thrown, and the
-	caller leaves the channel alone. Two of those refusals the build reports itself: an array or a map
-	whose length is counted and whose entries cost nothing (costless.ts), and a map or a set keyed by a
-	kind that is not a key (keys.ts). Both rules are in `lower`, and `refusedOf` gives every part of a
-	schema they refuse with the way to it.
+	caller leaves the channel alone. Three of those refusals the build reports itself: an array or a map
+	whose entries cost nothing (costless.ts), a map or a set keyed by a kind that is not a key (keys.ts),
+	and a map or a set declared with more entries than its key has values (counts.ts). The rules are in
+	`lower`, and `refusedOf` gives every part of a schema they refuse with the way to it.
 */
 
 /* What a declaration raises on at run time, or what this does not know how to measure. */
@@ -28,6 +28,7 @@ export interface Written {
 /* The fields of a struct and the branches of a union keep their names, in the order they are written, for the same reason. */
 type Shape =
 	| { readonly kind: "boolean" | "color3" | "literal" | "instance" }
+	/* `values` is how many values a map counts a key of it to have: a whole number's range, and no count for any other. */
 	| { readonly kind: "number"; readonly bytes: number; readonly values: number }
 	| { readonly kind: "text"; readonly min: number; readonly max: number }
 	| { readonly kind: "vector"; readonly axes: number; readonly component: Schema | undefined }
@@ -35,7 +36,8 @@ type Shape =
 	| { readonly kind: "enum"; readonly variants: number }
 	| { readonly kind: "optional"; readonly inner: Schema }
 	| { readonly kind: "array"; readonly element: Schema; readonly min: number; readonly max: number }
-	| { readonly kind: "map"; readonly key: Schema; readonly value: Schema }
+	/* A set is a map whose value is the literal `true`. `min` and `max` are the entries it is declared to hold. */
+	| { readonly kind: "map"; readonly key: Schema; readonly value: Schema; readonly min: number; readonly max: number }
 	| { readonly kind: "struct"; readonly fields: readonly Schema[]; readonly names: readonly string[] }
 	| { readonly kind: "union"; readonly branches: readonly Schema[]; readonly names: readonly string[] };
 
@@ -45,17 +47,30 @@ export type Schema = Shape & { readonly written?: Written };
 export type Step = { readonly name: string } | "element" | "key" | "value";
 
 /*
-	An array or a map the runtime refuses to declare (Ir.luau lowerArray, lowerMap): its length is
-	counted, and what it counts costs no bytes, no flags and no instances, so a peer could claim any
-	number of entries with the count alone.
+	An array or a map the runtime refuses to declare (Ir.luau lowerArray, lowerMap): what it holds can
+	never cost a byte, a flag or an instance. Where its length is counted, a peer could claim any number
+	of entries with the count alone. A map is refused with an exact count too, where it has no count on
+	the wire and so says nothing at all.
 */
 export interface Costless {
 	readonly schema: Extract<Schema, { readonly kind: "array" | "map" }>;
 	/* The way to it from the schema that was measured. */
 	readonly path: readonly Step[];
-	/* The bytes its count takes, and the most entries those bytes can claim. */
+	/* The bytes its count takes, none when the count is exact, and the most entries it is declared to hold. */
 	readonly prefix: number;
 	readonly most: number;
+}
+
+/*
+	A map or a set the runtime refuses to declare (Ir.luau lowerMap): it is declared with at least
+	`least` entries, and its key has only `space` values, so no table can hold that many.
+*/
+export interface Short {
+	readonly schema: Extract<Schema, { readonly kind: "map" }>;
+	/* The way to it from the schema that was measured. */
+	readonly path: readonly Step[];
+	readonly least: number;
+	readonly space: number;
 }
 
 /*
@@ -72,7 +87,10 @@ export interface Unkeyed {
 export interface Refusals {
 	readonly costless: Costless[];
 	readonly unkeyed: Unkeyed[];
+	readonly short: Short[];
 }
+
+const nothingRefused = (): Refusals => ({ costless: [], unkeyed: [], short: [] });
 
 /* The longest a string, a buffer, an array or a map may be when nothing says: types/init.luau MAX_LENGTH. */
 export const MAX_LENGTH = 65535;
@@ -121,12 +139,15 @@ export function number(encoding: string, min?: number, max?: number): Schema {
 	return { kind: "number", bytes: wide ? 8 : storage(span), values: span + 1 };
 }
 
-/* `t.quantized(min, max, step)`: a count of steps. */
+/*
+	`t.quantized(min, max, step)`: a count of steps. As a map key it is not counted, though its steps
+	could be (Ir.luau keySpace): the writer rounds, so two keys a game holds apart can be one on the wire.
+*/
 export function quantized(min: number, max: number, step: number): Schema {
 	need(min < max && step > 0 && step <= max - min);
 	const levels = Math.floor((max - min) / step + 0.5);
 	need(Math.abs((max - min) / step - levels) <= 1e-9 * Math.max(1, levels) && levels <= 4294967295);
-	return { kind: "number", bytes: storage(levels), values: levels + 1 };
+	return { kind: "number", bytes: storage(levels), values: Infinity };
 }
 
 /* `t.string`, `t.buffer`, and either with a length range. */
@@ -149,9 +170,17 @@ function isKey(schema: Schema): boolean {
 	return schema.kind === "number" || schema.kind === "text" || schema.kind === "boolean" || schema.kind === "enum" || schema.kind === "instance";
 }
 
-/* A key that is not one is refused in `lower`, with the way to the map, so that the build can say where. */
-export function map(key: Schema, value: Schema): Schema {
-	return { kind: "map", key, value };
+/*
+	`t.map(key, value)`, `t.map(key, value, 6)`, `t.map(key, value, 0, 32)`, and `t.set` the same after
+	its element: no count is 0 to 65535 entries, one is exactly that many, two are a range
+	(types/init.luau entryRange). A key that is not one is refused in `lower`, with the way to the map,
+	so that the build can say where.
+*/
+export function map(key: Schema, value: Schema, min?: number, max?: number): Schema {
+	const low = min ?? 0;
+	const high = max ?? min ?? MAX_LENGTH;
+	need(Number.isInteger(low) && Number.isInteger(high) && low >= 0 && low <= high && high <= MAX_LENGTH);
+	return { kind: "map", key, value, min: low, max: high };
 }
 
 export function optional(inner: Schema): Schema {
@@ -173,11 +202,9 @@ interface Node {
 	readonly fixed: number | undefined;
 	/* Instances always carried, or undefined when that depends on the value. */
 	readonly instances: number | undefined;
-	/* The most bytes, as the runtime counts them: `ceiling`, less a bitfield of the node's own. */
+	/* The most bytes: Ir.luau `ceiling`, less a bitfield of the node's own. */
 	readonly ceiling: number;
-	/* The most bytes a value can in fact take: `ceiling`, with a map no longer than its keys allow. */
-	readonly reach: number;
-	/* The most instances a value can carry. */
+	/* The most instances a value can carry: Ir.luau `mostInstances`. */
 	readonly most: number;
 	/* Whether its largest value in bytes may not be its largest in instances: a union chooses. */
 	readonly forks: boolean;
@@ -191,17 +218,24 @@ function bitsToIndex(count: number): number {
 }
 
 const flagBytes = (bits: number): number => Math.ceil(bits / 8);
-const plain = (fixed: number, bits = 0): Node => ({ bits, fixed, instances: 0, ceiling: fixed, reach: fixed, most: 0, forks: false });
+const plain = (fixed: number, bits = 0): Node => ({ bits, fixed, instances: 0, ceiling: fixed, most: 0, forks: false });
 
-/* Ir.luau carriesNothing: an element a peer could claim any number of for no bytes. */
-const carriesNothing = (node: Node): boolean => node.bits === 0 && node.fixed === 0 && (node.instances ?? 0) === 0;
+/*
+	Ir.luau carriesNothing: a value of it can never put anything on the wire. That is asked of the most
+	it can take and not of what it always takes, so a list, a map or a set that can only be empty
+	carries nothing, as a string of no length does.
+*/
+const carriesNothing = (node: Node): boolean => node.bits === 0 && node.ceiling === 0 && node.most === 0;
 
-/* How many different values a map key has, which is how many entries a map of it can hold. */
-export function valuesOf(schema: Schema): number {
+/*
+	Ir.luau keySpace: how many entries a key can tell apart, where the runtime counts them. Two for a
+	boolean, one for each variant of an enum, and the range of a whole number. Nothing else is counted,
+	and a map of it is bounded by its declared count alone.
+*/
+export function keySpace(schema: Schema): number {
 	if (schema.kind === "boolean") return 2;
 	if (schema.kind === "enum") return schema.variants;
 	if (schema.kind === "number") return schema.values;
-	if (schema.kind === "text") return schema.max === 0 ? 1 : Infinity;
 	return Infinity;
 }
 
@@ -215,7 +249,7 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 		case "color3":
 			return plain(3);
 		case "instance":
-			return { bits: 0, fixed: 0, instances: 1, ceiling: 0, reach: 0, most: 1, forks: false };
+			return { bits: 0, fixed: 0, instances: 1, ceiling: 0, most: 1, forks: false };
 		case "number":
 			return plain(schema.bytes);
 		case "enum":
@@ -224,7 +258,7 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 		case "text": {
 			if (schema.min === schema.max) return plain(schema.max);
 			const most = storage(schema.max - schema.min) + schema.max;
-			return { bits: 0, fixed: undefined, instances: 0, ceiling: most, reach: most, most: 0, forks: false };
+			return { bits: 0, fixed: undefined, instances: 0, ceiling: most, most: 0, forks: false };
 		}
 		case "vector": {
 			const each = schema.component === undefined ? 4 : lower(schema.component, path, refused).ceiling;
@@ -242,7 +276,6 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 				fixed: inner.fixed === 0 ? 0 : undefined,
 				instances: inner.instances === 0 ? 0 : undefined,
 				ceiling: inner.ceiling,
-				reach: inner.reach,
 				most: inner.most,
 				forks: inner.forks,
 			};
@@ -250,14 +283,13 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 		case "array": {
 			const element = lower(schema.element, [...path, "element"], refused);
 			if (schema.min === schema.max) {
-				/* An exact length unrolls: its flags join the enclosing bitfield, and nothing is counted. */
+				/* An exact length unrolls: its flags join the enclosing bitfield, and nothing is counted. A length of zero is nothing at all. */
 				const count = schema.max;
 				return {
 					bits: element.bits * count,
 					fixed: element.fixed === undefined ? undefined : element.fixed * count,
 					instances: element.instances === undefined ? undefined : element.instances * count,
 					ceiling: element.ceiling * count,
-					reach: element.reach * count,
 					most: element.most * count,
 					forks: element.forks,
 				};
@@ -272,7 +304,6 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 				fixed: undefined,
 				instances: element.instances === 0 ? 0 : undefined,
 				ceiling: prefix + schema.max * (own + element.ceiling),
-				reach: prefix + schema.max * (own + element.reach),
 				most: schema.max * element.most,
 				forks: element.forks,
 			};
@@ -281,21 +312,25 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 			const key = lower(schema.key, [...path, "key"], refused);
 			const value = lower(schema.value, [...path, "value"], refused);
 			const own = flagBytes(key.bits) + flagBytes(value.bits);
-			const prefix = storage(MAX_LENGTH);
+			/* The declared range says how the count is written, and an exact count is not written. */
+			const prefix = schema.min === schema.max ? 0 : storage(schema.max - schema.min);
+			const space = keySpace(schema.key);
 			/*
 				The runtime refuses the key where the map is made, before anything is lowered, so a map with
-				such a key is refused for that alone. Then the same refusal as a counted array, over the key
-				and the value together. A map is always counted.
+				such a key is refused for that alone. Then, in the order lowerMap raises: entries that carry
+				nothing, whatever the count, and a least count its key cannot reach.
 			*/
 			if (!isKey(schema.key)) refused.unkeyed.push({ schema, path });
-			else if (carriesNothing(key) && carriesNothing(value)) refused.costless.push({ schema, path, prefix, most: MAX_LENGTH });
-			const entries = Math.min(MAX_LENGTH, valuesOf(schema.key));
+			else if (carriesNothing(key) && carriesNothing(value)) refused.costless.push({ schema, path, prefix, most: schema.max });
+			else if (space < schema.min) refused.short.push({ schema, path, least: schema.min, space });
+			/* The key says how many entries there can be, when that is fewer than the count declared. The prefix stays as declared. */
+			const entries = Math.min(schema.max, space);
 			return {
 				bits: 0,
+				/* A map has no fixed size, with an exact count too: lowerMap gives it none. */
 				fixed: undefined,
 				instances: key.instances === 0 && value.instances === 0 ? 0 : undefined,
-				ceiling: prefix + MAX_LENGTH * (own + key.ceiling + value.ceiling),
-				reach: prefix + entries * (own + key.reach + value.reach),
+				ceiling: prefix + entries * (own + key.ceiling + value.ceiling),
 				most: entries * (key.most + value.most),
 				forks: key.forks || value.forks,
 			};
@@ -309,7 +344,6 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 				fixed: fields.some(node => node.fixed === undefined) ? undefined : sum(node => node.fixed ?? 0),
 				instances: fields.some(node => node.instances === undefined) ? undefined : sum(node => node.instances ?? 0),
 				ceiling: sum(node => node.ceiling),
-				reach: sum(node => node.reach),
 				most: sum(node => node.most),
 				forks: fields.some(node => node.forks),
 			};
@@ -325,7 +359,6 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 				fixed: branches.every(node => node.fixed === first.fixed) ? first.fixed : undefined,
 				instances: branches.every(node => node.instances === first.instances) ? first.instances : undefined,
 				ceiling: widest(node => node.ceiling),
-				reach: widest(node => node.reach),
 				most: widest(node => node.most),
 				forks: true,
 			};
@@ -334,21 +367,22 @@ function lower(schema: Schema, path: readonly Step[], refused: Refusals): Node {
 }
 
 /*
-	Every array and map of `schema` the runtime would refuse: the ones whose entries cost nothing, which
-	it refuses where a channel is made of the schema, and the maps whose key is not a key, which it
-	refuses where the map itself is made.
+	Every array and map of `schema` the runtime would refuse: the ones whose entries cost nothing and
+	the maps that have to hold more entries than their key has values, which it refuses where a channel
+	is made of the schema, and the maps whose key is not a key, which it refuses where the map itself
+	is made.
 */
 export function refusedOf(schema: Schema): Refusals {
-	const refused: Refusals = { costless: [], unkeyed: [] };
+	const refused = nothingRefused();
 	lower(schema, [], refused);
 	return refused;
 }
 
 /* What `lower` knows of a schema the runtime declares. One it refuses has no size. */
 function declared(schema: Schema): Node {
-	const refused: Refusals = { costless: [], unkeyed: [] };
+	const refused = nothingRefused();
 	const node = lower(schema, [], refused);
-	need(refused.costless.length === 0 && refused.unkeyed.length === 0);
+	need(refused.costless.length === 0 && refused.unkeyed.length === 0 && refused.short.length === 0);
 	return node;
 }
 
@@ -365,7 +399,7 @@ export interface Weight {
 /* The same numbers `layoutOf` sums, of one part, so that the parts of a payload add up to it. */
 export function weightOf(schema: Schema): Weight {
 	const node = declared(schema);
-	return { bits: node.bits, bytes: node.reach, varies: node.fixed === undefined };
+	return { bits: node.bits, bytes: node.ceiling, varies: node.fixed === undefined };
 }
 
 /* What `nw.signature()` prints of a schema: `data=counted/nil/201/0:`. */
@@ -374,8 +408,6 @@ export interface Layout {
 	readonly fixedSize: number | undefined;
 	readonly maxSize: number;
 	readonly instances: number | undefined;
-	/* The most bytes a value can take, which a map makes smaller than `maxSize`. */
-	readonly reach: number;
 	/* The most instances a value can carry, and whether a union makes that a different value. */
 	readonly most: number;
 	readonly forks: boolean;
@@ -391,7 +423,6 @@ export function layoutOf(schema: Schema): Layout {
 		fixedSize,
 		maxSize: flags + root.ceiling,
 		instances: root.instances,
-		reach: flags + root.reach,
 		most: root.most,
 		forks: root.forks,
 	};
@@ -407,11 +438,12 @@ function varint(value: number): number {
 /*
 	The longest batch of one a channel can put on an unreliable remote, which is what Outbound.luau
 	holds against the limit: the version byte, the channel's id, the frame, the payload (Batch.luau
-	writePacket). Where a count cannot be known to be large, it is taken to be one byte, so that this
-	is never more than what a game can in fact send.
+	writePacket). The length in the frame is a varint as wide as the payload needs. Where a count cannot
+	be known to be large, it is taken to be one byte, so that this is never more than what a game can in
+	fact send.
 */
 export function packetOf(layout: Layout, id: number): number {
-	const length = layout.framing === "counted" ? varint(layout.reach) : 0;
+	const length = layout.framing === "counted" ? varint(layout.maxSize) : 0;
 	const instances = layout.instances !== undefined ? 0 : layout.forks ? 1 : varint(layout.most);
-	return 1 + varint(id) + length + instances + layout.reach;
+	return 1 + varint(id) + length + instances + layout.maxSize;
 }

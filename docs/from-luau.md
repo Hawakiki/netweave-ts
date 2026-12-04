@@ -1,7 +1,7 @@
 # Coming from Luau
 
 For someone who knows netweave in Luau. `@rbxts/netweave` is the same library: the Luau of netweave
-at one commit, with two patches, under TypeScript types. The names are the same, and the same
+at one commit, under TypeScript types. The names are the same, and the same
 declarations give the same protocol signature, byte for byte, as they do in Luau. This page lists
 how the code is spelt, what the build does, and where the types are stricter.
 

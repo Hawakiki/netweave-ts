@@ -40,6 +40,8 @@ local Recipients = require("../transport/Recipients")
 
 local Tick = {}
 
+local STALE = Baseline.STALE
+
 type Slot = {
 	--[[ Which subjects the store listed last time. A subject that was there and is not any more has
 	     to be taken off every client that has it, and nothing else would notice — it is absent from
@@ -89,6 +91,15 @@ export type Config = {
 	@return () -> ()
 
 	The loop, bound to its collaborators once.
+
+	:::caution
+	The function returned is for the server, once a frame, after the frame's handlers and before
+	`outbound.flush`: each call runs game code (every replicated channel's store and selector), writes
+	change packets into recipients' outgoing buffers and moves `baselines`. A raise inside one
+	channel is caught and reported to the observer under the `replicate` stage, and that channel
+	loses the frame; `roster.all` and `channels` are called outside that guard. The driver passes
+	`Namespace.replicated` as `channels`, and that seals the protocol the first time it is called.
+	:::
 ]=]
 function Tick.new(config: Config): () -> ()
 	local outbound = config.outbound
@@ -121,6 +132,26 @@ function Tick.new(config: Config): () -> ()
 		branches: { [string]: any }?,
 	}
 
+	--[[
+		Does: turns one node of a channel's lowered state layout into the shape `snapshot` and `moved`
+		      walk: a table naming a struct's `fields`, an array's `element` (and `count`, for an
+		      exact length: the positions to walk), a map's `value` or a union's `branches`, or
+		      `false` for a leaf. An optional has the shape of what it wraps; an exact array takes
+		      its first element's, and where that element is not an optional its `count` is one
+		      past the declared length.
+		Effects: none.
+		On error: none.
+		Requires: `node` from `Ir.lower`, so each kind carries the children its kind names.
+
+		The position past the last is `Delta`'s rule for the same array (`sameFor`): the writer
+		refuses an exact array of non-optionals at any length but its own, so an element one too
+		many is a change the writer has to be handed in order to refuse it. Walked to the declared
+		count only, `moved` called such a value unmoved, nothing was attempted or said, and the
+		writer refused it the next time an unrelated field moved (found in M6 phase 1). It is copied
+		into the snapshot too, so a value refused for it is one the gate in `tickChannel` sees has
+		not moved since, and it is tried once. An array of optionals has no such position: its
+		writer never measures.
+	]]
 	local function shapeOf(node: Ir.Node): any
 		local kind = node.kind
 
@@ -135,8 +166,13 @@ function Tick.new(config: Config): () -> ()
 		elseif kind == "array" then
 			local elements = node.elements
 			local element = if elements then elements[1] else node.element :: Ir.Node
+			local count = node.count
 
-			return { element = shapeOf(element), count = node.count }
+			if count and (node.element :: Ir.Node).kind ~= "optional" then
+				count += 1
+			end
+
+			return { element = shapeOf(element), count = count }
 		elseif kind == "map" then
 			return { value = shapeOf(node.value :: Ir.Node) }
 		elseif kind == "optional" then
@@ -167,6 +203,15 @@ function Tick.new(config: Config): () -> ()
 	     conclude nothing (`bench/tick`, `select-all`). One table, cleared per subject. ]]
 	local marked: { [any]: boolean } = {}
 
+	--[[
+		Does: returns this loop's record for a channel — `held`, `scratch`, `kept`, `stuck` and the
+		      schema's `shape` — building it the first time the channel is seen.
+		Effects: on first use, adds the record to the `slots` table of this `Tick.new`, keyed by the
+		         channel record. Nothing removes it.
+		On error: none for a channel `Namespace.replicated` lists. A record without
+		          `codec.layout.root` raises the VM's index error; that is a programmer error, not data.
+		Requires: `channel` is a `replicate` channel record from `Channel.make`.
+	]]
 	local function slotOf(channel: any): Slot
 		local slot = slots[channel]
 
@@ -185,6 +230,13 @@ function Tick.new(config: Config): () -> ()
 	end
 
 	--[[
+		Does: returns a copy of `value` as deep as `shape` goes, holding only the keys the schema
+		      reads. A value that is not a table, or whose shape is `false` (a leaf), is returned as
+		      it is — so a buffer, or a table where the schema says leaf, is shared and not copied.
+		Effects: none on `value`. Allocates one table per struct, array, map and union in it.
+		On error: none.
+		Requires: `shape` from `shapeOf`, for the schema `value` belongs to.
+
 		A baseline must not be the store's own table.
 
 		Found by the first end-to-end run. `Replica.Data.hp = 4` mutates in place — that is what
@@ -257,6 +309,28 @@ function Tick.new(config: Config): () -> ()
 	end
 
 	--[[
+		A NaN is not equal to itself, so to `moved` below a field left holding one was a field that
+		moved on every tick: the gate in `tickChannel` never closed, and a value the writer refuses
+		was tried and reported once per recipient per tick for as long as the game left it there
+		(M6 audit REPL-8: 600 reports in 60 ticks to ten recipients, where an out-of-range byte in
+		the same place is reported once). Two NaNs are one value to every writer here, so calling
+		them unmoved cannot freeze anything the differ would write differently. Numbers only: a
+		vector or a `CFrame` holding a NaN is unequal to itself too, and two of those may still
+		differ in another component.
+	]]
+	local function bothNaN(a: any, b: any): boolean
+		return a ~= a and b ~= b and type(a) == "number" and type(b) == "number"
+	end
+
+	--[[
+		Does: answers whether `current` differs from `last` in any key the schema reads, walking both
+		      by `shape`. The same reference is unmoved; leaves compare with `~=`, except that a
+		      number NaN against a number NaN is unmoved (`bothNaN`); a value that is not a table
+		      where the shape says table is moved.
+		Effects: none.
+		On error: none.
+		Requires: `shape` from `shapeOf`, and `last` a snapshot `snapshot` took with that shape.
+
 		`snapshot`'s inverse, and the reason the snapshot is worth taking at all.
 
 		Every recipient that is up to date holds *the same table* — the one `send` below returned and
@@ -277,7 +351,7 @@ function Tick.new(config: Config): () -> ()
 		defeated the baseline, and no further.
 	]]
 	local function moved(current: any, last: any, shape: any): boolean
-		if current == last then
+		if current == last or bothNaN(current, last) then
 			return false
 		end
 
@@ -293,6 +367,7 @@ function Tick.new(config: Config): () -> ()
 
 				if
 					now ~= was
+					and not bothNaN(now, was)
 					and (not inner or type(now) ~= "table" or type(was) ~= "table" or moved(now, was, inner))
 				then
 					return true
@@ -323,6 +398,7 @@ function Tick.new(config: Config): () -> ()
 
 				if
 					now ~= was
+					and not bothNaN(now, was)
 					and (
 						not element
 						or type(now) ~= "table"
@@ -345,6 +421,7 @@ function Tick.new(config: Config): () -> ()
 
 				if
 					now ~= was
+					and not bothNaN(now, was)
 					and (not inner or type(now) ~= "table" or type(was) ~= "table" or moved(now, was, inner))
 				then
 					return true
@@ -373,16 +450,34 @@ function Tick.new(config: Config): () -> ()
 			local now, was = current.value, last.value
 
 			return now ~= was
+				and not bothNaN(now, was)
 				and (not chosen or type(now) ~= "table" or type(was) ~= "table" or moved(now, was, chosen))
 		end
 
 		return false
 	end
 
-	--[[ Returns the snapshot it kept, so a caller sending the same subject to several recipients
-	     copies once and hands the copy on; and whether the attempt *failed* rather than merely
-	     wrote nothing, which is the difference between a recipient who is up to date and a change
-	     that cannot be written at all. ]]
+	--[[
+		Does: writes one subject's change for one recipient, against that recipient's baseline, and
+		      moves the baseline to match. `current` nil takes the subject away from them. `kept` is a
+		      snapshot of `current` already taken this tick, or nil. Returns the snapshot the baseline
+		      now points at (`kept`, or a new one; `kept` unchanged when nothing was written) and
+		      whether the write failed, as opposed to having nothing to say.
+		Effects: `outbound.change` switches the outgoing buffer to this recipient's and appends a
+		         change packet, or nothing. When one was written: `baselines.keep` with the snapshot,
+		         or `baselines.drop` for a removal. A `keep` the `baselinesPerClient` limit refuses is
+		         not acted on here, so that recipient is sent the subject whole again next tick.
+		On error: a value the encoder refuses does not raise here: `outbound.change` catches it,
+		          reports it to the observer and returns the reason, and this returns `(kept, true)`
+		          with the baseline left as it was.
+		Requires: on the server. `shape` is this channel's slot shape, and `kept`, when given, is a
+		          snapshot of this same `current`.
+
+		Returns the snapshot it kept, so a caller sending the same subject to several recipients
+		copies once and hands the copy on; and whether the attempt *failed* rather than merely
+		wrote nothing, which is the difference between a recipient who is up to date and a change
+		that cannot be written at all.
+	]]
 	local function send(
 		channel: any,
 		who: any,
@@ -392,6 +487,21 @@ function Tick.new(config: Config): () -> ()
 		shape: any
 	): (any, boolean)
 		local base = baselines.of(who, channel, subject)
+
+		--[[
+			A recipient that asked for the channel again holds nothing to write a change against, so
+			its value is written against nothing — and is still a recipient that was told of this
+			subject, so a removal is written against *something*: `Delta.write` sends nothing for a
+			subject that was never there, and the marker is what says this one was.
+
+			Until `Baseline.stale` existed the record was cleared when the ask arrived, and both
+			removal passes below read "no record" as "nothing to take away". A subject destroyed, or
+			a recipient leaving its audience, between an ask and the tick that answered it was never
+			taken off that client (`PLAN-M6`, found with the resync fix).
+		]]
+		if base == STALE and current ~= nil then
+			base = nil
+		end
 
 		--[[ `change` answers false when this recipient is already up to date, which is the common
 		     case and costs nothing on the wire. The baseline is only advanced when something was
@@ -414,6 +524,24 @@ function Tick.new(config: Config): () -> ()
 		return copy, false
 	end
 
+	--[[
+		Does: one replicated channel's frame. For each subject the store lists with a value: resolves
+		      its audience, sends a change to every recipient whose baseline is not already the
+		      current snapshot, then a removal to every player who holds a baseline for it and is no
+		      longer in the audience. Last, a removal to every holder of each subject the store listed
+		      on the previous tick and does not list now.
+		Effects: calls game code — `store.subjects`, `store.read`, and the audience's selector through
+		         `Recipients.of`. Through `send`, appends change packets to recipients' outgoing
+		         buffers and keeps or drops their baselines. Updates this channel's slot: `kept`,
+		         `stuck`, and `held` swapped with `scratch`. Refills the shared `recipients` and
+		         `marked` scratch tables of this `Tick.new`.
+		On error: raises whatever the store or the selector raises. That is game code, never wire
+		          data, and the loop below calls this under `pcall`. What was sent before the raise
+		          stays sent, with its baselines; `held` is not swapped, so the next tick still knows
+		          what was listed. A value the encoder refuses does not raise: see `stuck`.
+		Requires: on the server. `everyone` is this frame's roster and is only read. `channel` is a
+		          `replicate` channel record.
+	]]
 	local function tickChannel(channel: any, everyone: { any })
 		local store = channel.store
 		local slot = slotOf(channel)
@@ -467,8 +595,9 @@ function Tick.new(config: Config): () -> ()
 			local settled = held ~= nil and not moved(current, held, shape)
 
 			--[[
-				A subject no recipient could take last time — a change past the packet's two-byte
-				length, which the encoder refuses — is not tried again until the value moves. It used
+				A subject no recipient could take last time — ~~a change past the packet's two-byte
+				length~~ a value the encoder refuses, since issue #4 taught the writer to frame a
+				change of any length — is not tried again until the value moves. It used
 				to be attempted once per recipient per tick for ever, with the same report each
 				time (M4 report, finding 24). `Outbound` reports the attempt through the repeat
 				suppression, so the game is told once per value that cannot be sent.

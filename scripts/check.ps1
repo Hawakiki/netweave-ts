@@ -43,13 +43,14 @@ try {
 
 	# $needs: the steps whose output this one reads. It starts when they are over, and does not run
 	# when one of them failed. They are all it waits for, so one it reads and does not name is a race.
-	function Add-Step([string] $name, [string[]] $command, [string[]] $needs = @()) {
+	# $folder: the folder the command runs in, from the root. A step that names a file names it from there.
+	function Add-Step([string] $name, [string[]] $command, [string[]] $needs = @(), [string] $folder = "") {
 		$known = @($steps | ForEach-Object { $_.Name })
 		if ($known -contains $name) { throw "the step $name is declared twice" }
 		# A name that is no step would never be over. One at a time, it was only never failed.
 		$unknown = @($needs | Where-Object { $known -notcontains $_ })
 		if ($unknown.Count -gt 0) { throw "the step $name needs $($unknown -join " and "), which is declared after it or not at all" }
-		$steps.Add([pscustomobject]@{ Name = $name; Command = $command; Needs = $needs })
+		$steps.Add([pscustomobject]@{ Name = $name; Command = $command; Needs = $needs; Folder = $folder })
 	}
 
 	Add-Step "vendor" @("node", "tools/vendor.mjs", "--verify")
@@ -65,8 +66,11 @@ try {
 		Write-Host "no runtime tests under packages/netweave/tests; import a copy with tools/vendor.mjs" -ForegroundColor Red
 		exit 1
 	}
-	$runtime | ForEach-Object { Add-Step $_.BaseName @("lune", "run", "packages/netweave/tests/$($_.BaseName)") }
-	# The vendored copy required in Studio's Edit mode, as a unit test runner does (patch 0002). It reads the
+	# Each runs where netweave runs it, in the folder that holds `src` and `tests`: editmode_runtime starts
+	# itself again by the path tests/editmode_runtime and copies src into .editmode-copies beside it, and
+	# removes that when it is over. No other step reads or writes that folder.
+	$runtime | ForEach-Object { Add-Step $_.BaseName @("lune", "run", "tests/$($_.BaseName)") @() "packages/netweave" }
+	# The vendored copy required in Studio's Edit mode, as a unit test runner does (netweave#15). It reads the
 	# copy where it is, and no step writes there.
 	Add-Step "edit-mode" @("lune", "run", "tools/edit")
 
@@ -182,8 +186,8 @@ try {
 
 	# One step, wherever it runs: what it printed, its exit code, and how long it took.
 	$work = {
-		param([string] $root, [string[]] $command)
-		Set-Location -LiteralPath $root
+		param([string] $root, [string[]] $command, [string] $folder)
+		Set-Location -LiteralPath (Join-Path $root $folder)
 		$clock = [System.Diagnostics.Stopwatch]::StartNew()
 		$exe, $rest = $command
 		# One argument comes back as a bare string, and splatting a string passes its characters.
@@ -234,10 +238,10 @@ try {
 			if ($blocked.Count -gt 0) {
 				$results[$step.Name] = [pscustomobject]@{ Output = @("not run, because $($blocked -join " and ") failed"); Code = -1; Seconds = 0 }
 			} elseif ($Serial) {
-				$results[$step.Name] = & $work $root $step.Command
+				$results[$step.Name] = & $work $root $step.Command $step.Folder
 			} elseif ($running.Count -lt $limit) {
 				# The count above is the throttle. The job's own would queue a step behind ones it does not need.
-				$running[$step.Name] = Start-ThreadJob -ScriptBlock $work -ArgumentList $root, $step.Command -ThrottleLimit 256
+				$running[$step.Name] = Start-ThreadJob -ScriptBlock $work -ArgumentList $root, $step.Command, $step.Folder -ThrottleLimit 256
 			}
 		}
 

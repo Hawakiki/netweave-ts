@@ -33,12 +33,7 @@ const RECORD = "the channel record the view closes over; a channel is opaque in 
 const EXCLUDED = {
 	"nw.internal": SEAM,
 	"types.isType": SEAM,
-	"config.configure": "nw.configure is the public one, and it also applies contextGuard",
-	"config.contextGuard": SEAM,
-	"config.limitOf": SEAM,
-	"config.raises": SEAM,
-	"config.reset": SEAM,
-	"config.severityOf": SEAM,
+	"audience.isAudience": SEAM,
 };
 const CHANNELS = ["command", "intent", "signal", "query", "state", "stateSubset", "event", "eventSubset", "replicate"];
 for (const side of ["server", "client"]) {

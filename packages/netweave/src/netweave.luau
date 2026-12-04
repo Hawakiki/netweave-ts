@@ -39,8 +39,12 @@
 
 	:::caution
 	netweave **requires Luau's new type solver** (`LuauSolverV2`). Half the guarantees above are
-	type errors or they are nothing, and on the stock solver you would see analysis errors inside
-	code you did not write. See `docs/DESIGN-API.md` §7.
+	type errors or they are nothing, and on the stock solver ~~you would see analysis errors inside
+	code you did not write~~ the errors you see are all inside netweave's own source: a declaration
+	that breaks G1, G2, G3 or G6 gets **no diagnostic in your file**, and the editor shows about a
+	hundred and thirty in files you did not write instead (measured, M6 audit `M6-49`). So the row
+	"type error" above means under the new solver; without it the same mistakes are refused at
+	load where load can see them, and not at all where only a type can. See `docs/DESIGN-API.md` §7.
 	:::
 ]=]
 
@@ -66,23 +70,68 @@ local Types = require("./types")
 local View = require("./api/View")
 
 --[[
-	Requiring netweave inside a running game installs the transport. There is nothing to configure
-	and no step to remember: a game that declared its channels correctly has already said everything
-	the transport needs, and an install call in every game would be a step to forget.
+	Does: answers whether this require is inside a running game that has an endpoint to be: `game`
+	      is an Instance, `RunService:IsRunning()` is true, and this is a server or a client with a
+	      `LocalPlayer`. False under lune, in Studio's Edit mode, and while a playtest is paused.
+	Effects: none of its own. Its answer decides the one side effect of requiring this module: when
+	         true, the line below calls `Driver.install`, which builds the transport, connects it to
+	         the remotes and to `PostSimulation`, and on a client waits for the server's remotes.
+	On error: none.
+	Requires: none. It runs once, when the module loads.
 
-	Running, and not only inside Roblox (netweave-typescript patch 0002). Studio's Edit DataModel has
-	a `game` and no peer: it answers `IsClient`, so the client link waited 30 seconds for remotes no
-	server would create and then raised, and a unit test runner requiring a module that imports
-	netweave in Edit mode never got it back. There netweave is what it is under lune: channels are
-	declared, schemas exercised, handlers attached, and a send raises that no transport is installed.
-	Edit mode is never running; a playtest and a live server are, and the require there installs as
-	before.
+	Requiring netweave inside a running game installs the transport. There is nothing to configure
+	and no step to remember: a game that declared its channels correctly has already said
+	everything the transport needs, and an install call in every game would be a step to forget.
 
 	The guard is a check rather than a `pcall`, so that a genuine failure inside `install` is loud.
 	Under lune there is no `game`, and the whole transport is testable there because Roblox lives
 	behind `Link` and `Recipients` (`tests/transport_runtime.luau`).
+
+	~~`typeof(game) == "Instance"` was the whole guard.~~ Studio's Edit DataModel is an Instance too,
+	and it answers `IsClient` with no server behind it: the install took `Link`'s client branch,
+	yielded thirty seconds on `WaitForChild("NETWEAVE")` and then asserted, so a test runner working
+	in Edit mode could not require anything that imports netweave (issue #15; measured there as
+	`IsEdit=true IsRunning=false IsServer=false IsClient=true`).
+
+	Two questions, because each one alone gets a case wrong:
+
+	  - **Is the game running?** False in Edit mode, which is the measured case. Alone it lets
+	    through a plugin's `RunService:Run()`, which makes the Edit DataModel run while it is still
+	    a client with no server, and that is the same thirty-second wait.
+	  - **Is there an endpoint to be?** A server, or a client that has a `LocalPlayer` — which a real
+	    client has before its first script runs. Alone it would not need the first question on a
+	    solo Edit session, but a Team Create Edit session is recalled to have a `LocalPlayer`
+	    (inferred, not measured), and the first question is the one with a measurement behind it.
+
+	What `IsRunning` costs: it is also false while a playtest is paused, so a *first* require made at
+	that moment — from the command bar or a plugin, since the game's own scripts are not running —
+	installs nothing, and a later `send` raises the "none is installed" message instead of sending.
+	Accepted, because the alternative is the hang, and that message names what happened.
+
+	Declaring, validating and attaching handlers all work with no transport, which is what a unit
+	test wants from Edit mode and what lune already gets (`tests/editmode_runtime.luau`).
+
+	**A second copy of this module on one side does not get past the install** (`PLAN-M6` D-19): it
+	raises, and since the install is this module's own top level, the raise is the `require`'s. The
+	copy is told by a marker under the reliable remote, not by anything in this file — a second copy
+	has its own locals (`src/transport/Link.luau` says what the marker is and what was weighed
+	against it). Edit mode and lune never reach it, because `live` answers false first.
 ]]
-if typeof(game) == "Instance" and game:GetService("RunService"):IsRunning() then
+local function live(): boolean
+	if typeof(game) ~= "Instance" then
+		return false
+	end
+
+	local RunService = game:GetService("RunService")
+
+	if not RunService:IsRunning() then
+		return false
+	end
+
+	return RunService:IsServer() or game:GetService("Players").LocalPlayer ~= nil
+end
+
+if live() then
 	Driver.install()
 end
 
@@ -92,7 +141,7 @@ local nw = {}
 	@prop milestone string
 	@within netweave
 
-	Which milestone this build is. `"M5"`.
+	Which milestone this build is. `"M6"`.
 
 	It moves when the **plan** for the next milestone appears, not when that milestone's code lands,
 	because the question this answers is "what was the tree doing when it produced that number" and
@@ -110,7 +159,7 @@ local nw = {}
 	`docs/WIRE-FORMAT.md` and `nw.protocol()`.
 	:::
 ]=]
-nw.milestone = "M5"
+nw.milestone = "M6"
 
 --[=[
 	@prop types Types
@@ -235,6 +284,15 @@ nw.diagnostics = Observer.diagnostics
 	because a warning is annoying removes the only notice a game gets that it is dropping traffic,
 	which is the failure `RESEARCH §3.7-K` documents in Warp and the reason these defaults are on.
 	:::
+
+	:::caution
+	It writes state the whole library reads afterwards, and one thing [Config.configure] does not: a
+	`contextGuard` that is set is pushed into `Context`, switching the expired-`ctx` check on or off
+	from the next packet. It returns the settings now in force, frozen. A call that raises has
+	applied nothing.
+	:::
+
+	@error "nw.configure ..." -- every refusal [Config.configure] lists: an unknown setting, rule or limit, a value of the wrong kind, a limit outside its range
 ]=]
 --[[ `S` alone, not `S & Config.Settings`. The intersection reads correctly and rejects every call:
      Luau binds `S` to the argument's own type and then wants the intersection to be exactly that,
@@ -265,13 +323,25 @@ end
 
 --[=[
 	@within netweave
-	@prop config Config
+	@prop config { snapshot: () -> Snapshot, describe: () -> { Described } }
 	@within netweave
 
 	The settings themselves: `nw.config.snapshot()` for what is in force, `nw.config.describe()`
-	for every rule with its default and one line on what it reports.
+	for every rule with its default and one line on what it reports. [netweave.configure] is how
+	they change.
+
+	:::note
+	~~`nw.config` is the `Config` module.~~ Since `PLAN-M6` phase 2 it is a frozen table of those two
+	functions and nothing else. It was the module itself, unfrozen, so one assignment through the
+	public, typed table — `nw.config.severityOf = function() return "off" end` — silenced every rule
+	with no cast, and `nw.config.reset()` threw a game's configuration away (M4 report finding 9; M6
+	audit API-8, M6-47).
+	:::
 ]=]
-nw.config = Config
+nw.config = table.freeze({
+	snapshot = Config.snapshot,
+	describe = Config.describe,
+})
 
 --[=[
 	@within netweave
@@ -294,6 +364,15 @@ nw.config = Config
 	The views are typed per channel class: a `command` has `listen` on the server and `send` on the
 	client, and neither has the other. `combat.server.fireWeapon:send(...)` is an analysis error,
 	not a runtime check — guarantee G6.
+
+	:::caution
+	It writes onto the channel records passed in — each one's `key` and `qualified` name — and
+	registers the namespace until the process ends. It reads the calling module's name with
+	`debug.info`, to refuse a declaration under `ServerScriptService` or `ServerStorage`. It has to
+	run before the protocol is sealed; [Namespace.declare] says what seals it.
+	:::
+
+	@error "nw.namespace ..." -- every refusal [Namespace.declare] lists: a name that is not a usable string, a second namespace of the same name, a server-only module, a declaration after the seal, a field that is not a channel, a channel already in a namespace, no channels at all
 ]=]
 function nw.namespace<D>(name: string, channels: D): View.Views<D>
 	--[[ Level 2 is the module calling `nw.namespace`: its full name on Roblox, a path under lune.
@@ -321,6 +400,11 @@ end
 	`unreliable`. Those are one side's policy, and a hash that moved when a server tuned a rate limit
 	would force a client redeploy for a server-side edit.
 	:::
+
+	:::caution
+	The first call seals the protocol if nothing has yet: every channel gets its id, and `nw.namespace`
+	raises from then on. The table returned is frozen, and it is the same one on every call.
+	:::
 ]=]
 nw.protocol = Namespace.protocol
 
@@ -341,6 +425,12 @@ nw.protocol = Namespace.protocol
 	A hash that differs tells you *that* two builds disagree and nothing about where. Print this on
 	both sides and diff it: the line that differs is the declaration that differs. That is the whole
 	affordance, and without it "the hashes do not match" is a dead end.
+
+	:::caution
+	It seals the protocol if nothing has yet, as [netweave.protocol] does, so `nw.namespace` raises
+	after it. The text is rebuilt on every call, with a search per channel, so it is for a console
+	and not for a loop.
+	:::
 ]=]
 nw.signature = function(): string
 	local protocol = Namespace.protocol()
@@ -366,6 +456,13 @@ export type Trusted<T> = Trust.Trusted<T>
 	@within netweave
 
 	A value that arrived from a client and conforms to its schema, and nothing more.
+
+	:::caution
+	A `signal` handler gets this type through its **named** parameters. One written with an
+	unannotated `...` — `function(...) onMenu(...) end` — is handed an untyped pack, and client data
+	then reaches a function asking for [netweave.Trusted] with no diagnostic. The analyzer does not
+	type the pack and netweave cannot make it; see [Trust.Untrusted] and `docs/DESIGN-API.md` §6.
+	:::
 ]=]
 export type Untrusted<T> = Trust.Untrusted<T>
 
@@ -392,9 +489,20 @@ export type Settings = Config.Settings
 	@type Policy<T> Policy<T>
 	@within netweave
 
-	What `nw.policy` and `nw.all` return, and what `authorize` takes: a policy over a payload `T`.
+	What `nw.policy` returns: a policy over a payload `T`, attachable as it is or called with a table
+	of options to produce a [Configured].
 ]=]
 export type Policy<T> = Policy.Policy<T>
+
+--[=[
+	@type Configured<T> Configured<T>
+	@within netweave
+
+	What `nw.all` returns, what a policy called with its options returns, and what `authorize` takes:
+	a policy over a payload `T` that attaches and cannot be configured further. Every `nw.Policy<T>`
+	is one, so this is the type for a parameter or a field that holds "some policy".
+]=]
+export type Configured<T> = Policy.Configured<T>
 
 --[=[
 	@type Check<T> (ctx: Ctx, payload: T) -> Verdict
@@ -418,6 +526,12 @@ export type Factory<T> = Policy.Factory<T>
 
 	What `nw.audience.*` are and what `audience` takes. `S` is `"everyone"` or `"subset"`, and it is
 	what gives a channel `broadcast` or withholds it.
+
+	:::caution
+	The name for a value `nw.audience` built — to annotate a local or a parameter that holds one —
+	and not a shape to fill in: a table written with these fields is refused by `nw.state`,
+	`nw.event` and `nw.replicate`, at analysis and at load.
+	:::
 ]=]
 export type Audience<S> = Audience.Audience<S>
 
@@ -469,22 +583,46 @@ export type Rules = Config.Rules
 ]=]
 export type Limits = Config.Limits
 
+--[[
+	The modules behind `nw.internal` are frozen here, where the package is assembled, so that a
+	reach into them can call and cannot replace: until `PLAN-M6` phase 2 `nw.internal.config` was
+	the live `Config` table, and `nw.internal.observer.setSink`'s neighbours could be overwritten as
+	easily as called (M4 report finding 9; M6 audit API-8, M6-47). Here and not at each module's
+	return, because a module required on its own by a test is the same table either way, and this is
+	the one place that knows which modules the package exposes. No module writes its own fields
+	after load — measured by grep, and by the suite running against frozen tables.
+]]
+for _, module: any in { Config, Transport, Context, Observer, Namespace, View } do
+	if not table.isfrozen(module) then
+		table.freeze(module)
+	end
+end
+
 --[=[
-	@prop internal table
+	@prop internal unknown
 	@within netweave
 	@private
 
 	The seams M2 attaches to, and the resets the test suite needs. Not part of the public surface:
 	everything here either belongs to a milestone that has not landed or exists to undo state that
 	a game has no reason to undo.
+
+	:::note
+	Typed `unknown`, so reaching in takes a cast — `(nw.internal :: any).observer` — and the cast is
+	the line a reviewer sees. It was typed in full and needed none, so a game could switch off its own
+	library with no mark in its source but a name that says internal (M6 audit API-8, M6-47). The
+	modules behind it are frozen: they can be called, not changed.
+	:::
 ]=]
-nw.internal = table.freeze({
-	config = Config,
-	transport = Transport,
-	context = Context,
-	observer = Observer,
-	namespaces = Namespace,
-	view = View,
-})
+nw.internal = (
+	table.freeze({
+		config = Config,
+		transport = Transport,
+		context = Context,
+		observer = Observer,
+		namespaces = Namespace,
+		view = View,
+	}) :: any
+) :: unknown
 
 return table.freeze(nw)

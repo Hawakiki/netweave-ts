@@ -1,7 +1,7 @@
 # Tutorial
 
 netweave for roblox-ts, in nine steps, from an empty folder to a game that uses every class of
-channel. The steps follow [the Luau tutorial of netweave](https://github.com/Hawakiki/netweave/tree/d9f6185/docs/tutorial),
+channel. The steps follow [the Luau tutorial of netweave](https://github.com/Hawakiki/netweave/tree/d478226/docs/tutorial),
 title for title, so that the two can be read side by side.
 
 1. [Install, and set up the build](step1-install.md)

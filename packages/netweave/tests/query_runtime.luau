@@ -520,6 +520,20 @@ do
 	--[[ Nobody attached `:handle`. The queue that keeps a listener-less signal is deliberately not
 	     used here: the caller is on a deadline, and holding the request until a handler shows up
 	     turns an immediate answer into a timeout. ]]
+	--[[ Through `nw.observe`, beside the rig's own observer, because the player is the half of the
+	     record the rig does not keep: the server's report names who asked, the caller's cannot. ]]
+	local serverSaw = 0
+	local serverPlayer: any = nil
+	local serverReason = ""
+
+	nw.observe(function(rejection)
+		if rejection.stage == "queue" then
+			serverSaw += 1
+			serverPlayer = rejection.player
+			serverReason = rejection.reason
+		end
+	end)
+
 	local answer = callOn(getLoadout, 1)
 
 	pump()
@@ -530,6 +544,81 @@ do
 		"and a reason naming the missing handler",
 		string.find(answer.reason or "", "handler", 1, true) ~= nil
 	)
+
+	--[[
+		A missing handler is the game's own server code, so the server is where it has to show.
+
+		Until issue #6 it showed only on the caller: the request was declined with `UNHANDLED` and
+		nothing was reported on the end that declined it, while `Observer`'s docs said every refusal
+		code had already been reported on the server at the stage that made it. A game watching its
+		server's console learned nothing; the evidence was on each client that asked.
+
+		`queue` is the stage, because it is the one that already means "nothing is listening on this
+		channel" — a query keeps no backlog, so its first request is the overflow.
+	]]
+	equals("the server reported the missing handler once", reportsMatching("queue:test.q1:"), 1)
+	equals("to nw.observe, at queue", serverSaw, 1)
+	equals("naming the player who asked", serverPlayer, alice)
+	check("and the fix", string.find(serverReason, ":handle", 1, true) ~= nil)
+
+	equals(
+		"the caller still sees its own query rejection",
+		reportsMatching("query:test.q1:no handler is attached on the server"),
+		1
+	)
+	equals("and that is everything that was reported", #reported, 2)
+
+	--[[ Both ends are in this process, so one snapshot holds the server's count and the caller's.
+	     Read through `any`: the snapshot is keyed by strings the type cannot promise are present. ]]
+	local stages: any = nw.diagnostics().channels["test.q1"]
+
+	check("nw.diagnostics() has the channel", stages ~= nil)
+	equals("counted once at queue", if stages and stages.queue then stages.queue.count else 0, 1)
+	equals("and once at query", if stages and stages.query then stages.query.count else 0, 1)
+end
+
+do
+	reset()
+
+	--[[
+		The handler was there when the packet was read and gone when its thread ran.
+
+		`:handle` cannot be detached, but a namespace can be reset out from under an in-flight call,
+		and a policy runs between the read and the handler — which is where this one takes it away.
+		The answer is the same `UNHANDLED` and so is the report: the exit is rare, and a rare silent
+		exit on the receive path is the kind the fuzzer keeps finding.
+	]]
+	local vanishing = queryOf(7, {
+		args = t.u8(0, 2),
+		returns = Loadout,
+		rate = 100,
+		timeout = 5,
+		authorize = nw.policy(function()
+			return function()
+				byId[7].handler = nil
+				return nw.allow()
+			end
+		end),
+	})
+
+	byId[7] = vanishing
+
+	vanishing.handler = function()
+		fail("a handler that was removed must not run")
+		return { primary = 0, secondary = 0 }
+	end
+
+	local answer = callOn(vanishing, 1)
+
+	pump()
+
+	check("the caller was answered", answer.done)
+	equals("with no value", answer.value, nil)
+	equals("the server reported it at queue", reportsMatching("queue:test.q7:"), 1)
+	equals("the caller saw its query rejection", reportsMatching("query:test.q7:no handler"), 1)
+	equals("and the slot it had taken was given back", serverQuery.inflight(alice), 0)
+
+	byId[7] = nil
 end
 
 do
@@ -963,6 +1052,119 @@ do
 
 	equals("a reply nobody is waiting for is dropped in silence", #reported, 0)
 	check("and nothing was delivered", not answered)
+end
+
+do
+	--[[
+		**Call id 0 is a call id.**
+
+		netweave's own `invoke` starts at 1, so no round trip in this file ever carried a zero — and
+		the id is a varint the *peer* chooses. A client that is not this library, or one that counts
+		from where most languages count, sends 0 first. The server asks `if id` on every path that
+		answers a request it could not serve, which is the right question in Luau and the wrong one
+		wherever zero is false: written `id and id ~= 0`, in `decline` or in `sink.refuse`, the
+		request is dropped with no reply and the caller waits out its whole timeout. Both rewrites
+		survived every suite (issue #14).
+
+		So each way a request ends is asked with id 0, and the answer is read off the wire — version,
+		channel, call, status — because no caller of ours can be parked on that id to be resumed.
+	]]
+	local function answerTo(label: string): buffer
+		serverOut.flush()
+		equals(`{label}: one reply went back`, #toClient, 1)
+
+		local frame = toClient[1]
+		table.clear(toClient)
+
+		return if frame then frame.packed else buffer.create(4)
+	end
+
+	--[[ Served. The slot is taken and given back under 0 like under any other id. ]]
+	reset()
+
+	getLoadout.handler = function(_ctx, slot)
+		return { primary = 40 + slot, secondary = 7 }
+	end
+
+	Buffer.load(nil)
+	Batch.writeRequest(getLoadout, 0, 2)
+
+	local packed, instances = takeAsWire()
+	serverIn.receive(packed, instances, bob)
+
+	local served = answerTo("a request with call id 0")
+
+	equals("an answered call 0 carries its payload", buffer.len(served), 8)
+	equals("names call 0", buffer.readu8(served, 2), 0)
+	equals("says it was answered", buffer.readu8(served, 3), Batch.OK)
+	equals("and carries what the handler returned", buffer.readu16(served, 4), 42)
+	equals("with the slot given back", serverQuery.inflight(bob), 0)
+
+	--[[ Nobody handling it: `deliver` declines rather than queues. ]]
+	reset()
+
+	Buffer.load(nil)
+	Batch.writeRequest(getLoadout, 0, 1)
+
+	packed, instances = takeAsWire()
+	serverIn.receive(packed, instances, bob)
+
+	local unhandled = answerTo("an unhandled request with call id 0")
+
+	equals("a status-only reply", buffer.len(unhandled), 4)
+	equals("naming call 0", buffer.readu8(unhandled, 2), 0)
+	equals("and that nothing is listening", buffer.readu8(unhandled, 3), Batch.UNHANDLED)
+
+	--[[ Refused before decode: `sink.refuse` answers. The handler is attached so that the only way
+	     to this reply is through the refusal. ]]
+	reset()
+
+	getLoadout.handler = function()
+		fail("a budget refusal must not reach the handler")
+		return { primary = 0, secondary = 0 }
+	end
+
+	denyOn["test.q1"] = "over the rate"
+
+	Buffer.load(nil)
+	Batch.writeRequest(getLoadout, 0, 1)
+
+	packed, instances = takeAsWire()
+	serverIn.receive(packed, instances, bob)
+
+	local denied = answerTo("a refused request with call id 0")
+
+	equals("a status-only reply to the refusal", buffer.len(denied), 4)
+	equals("naming call 0", buffer.readu8(denied, 2), 0)
+	equals("and that it was refused", buffer.readu8(denied, 3), Batch.REFUSED)
+	equals("reported at budget", reportsMatching("budget:test.q1"), 1)
+
+	--[[ Dropped by the pending ceiling: `deliver` declines the one that did not fit. The refusal is
+	     written while the batch is still being read, so it is ahead of the answer to the request
+	     that did fit. ]]
+	reset()
+	nw.configure({ limits = { pendingPerBatch = 1 } })
+
+	getLoadout.handler = function(_ctx, slot)
+		return { primary = slot, secondary = 7 }
+	end
+
+	Buffer.load(nil)
+	Batch.writeRequest(getLoadout, 9, 1)
+	Batch.writeRequest(getLoadout, 0, 2)
+
+	packed, instances = takeAsWire()
+	serverIn.receive(packed, instances, bob)
+
+	local crowded = answerTo("a request with call id 0 past the pending ceiling")
+
+	equals("a refusal and an answer", buffer.len(crowded), 11)
+	equals("the refusal names call 0", buffer.readu8(crowded, 2), 0)
+	equals("and says so", buffer.readu8(crowded, 3), Batch.REFUSED)
+	equals("the answer behind it names the call that fit", buffer.readu8(crowded, 5), 9)
+	equals("and was answered", buffer.readu8(crowded, 6), Batch.OK)
+
+	Config.reset()
 end
 
 do

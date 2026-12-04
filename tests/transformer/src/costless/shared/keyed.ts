@@ -3,7 +3,8 @@ import { schema } from "@rbxts/netweave/macros";
 
 /*
 	A map or a set keyed by what netweave does not take as a key: a literal, which the types of
-	`types.map` and `types.set` let through, and what they refuse when it is passed as itself.
+	`types.map` and `types.set` let through, and what they refuse when it is passed as itself. And a
+	map or a set declared with more entries than its key has values.
 
 	netweave raises where such a map is made, so the module that holds one does not load. The build
 	refuses each first, at the call (tools/check-transformer.mjs `costless`). The first namespace has
@@ -44,6 +45,16 @@ export const keyed = nw.namespace("keyed", {
 	enumKey: nw.signal({ data: t.map(t.enum({ drill: true }), t.u8), rate: 5 }),
 	// | such a set has one entry at most; give the element something that tells one entry from another
 	enumSet: nw.signal({ data: t.set(t.enum({ drill: true })), rate: 5 }), // expect: netweave keyed.enumSet: data is a set of t.enum({ drill: true }), which costs nothing on the wire
+	// | declare 2 entries or fewer, or key by a type with more values
+	threeFlags: nw.signal({ data: t.map(t.boolean, t.u8, 3), rate: 5 }), // expect: netweave keyed.threeFlags: data is a map keyed by t.boolean, which has 2 values, and is declared with at least 3 entries, so no table fits it. netweave raises on this declaration when its module loads
+	// | declare 2 entries or fewer, or hold a type with more values
+	moreNames: nw.signal({ data: t.set(t.enum({ drill: true, saw: true }), 3, 8), rate: 5 }), // expect: netweave keyed.moreNames: data is a set of t.enum({ drill: true, saw: true }), which has 2 values, and is declared with at least 3 entries
+	// | declare 4 entries or fewer, or key by a type with more values
+	pastRange: nw.signal({ data: t.struct({ bySlot: t.map(t.u8(1, 4), t.u8, 5), seq: t.u8 }), rate: 5 }), // expect: netweave keyed.pastRange: bySlot is a map keyed by t.u8(1, 4), which has 4 values, and is declared with at least 5 entries
+	twoFlags: nw.signal({ data: t.map(t.boolean, t.u8, 2), rate: 5 }),
+	fourSlots: nw.signal({ data: t.map(t.u8(1, 4), t.u8, 0, 9), rate: 5 }),
+	steps: nw.signal({ data: t.map(t.quantized(0, 1, 0.5), t.u8, 5), rate: 5 }),
+	blankKeys: nw.signal({ data: t.map(t.string(0, 0), t.u8, 2), rate: 5 }),
 	twoNames: nw.signal({ data: t.set(t.enum({ drill: true, saw: true })), rate: 5 }),
 	literalValue: nw.signal({ data: t.map(t.u8, t.literal("x")), rate: 5 }),
 	textSet: nw.signal({ data: t.set(t.string(0, 8)), rate: 5 }),

@@ -91,10 +91,24 @@ local declared = Namespace.declare("h", {
 		rate = 1000,
 	}),
 	listed = nw.signal({ data = t.array(t.u8), rate = 1000, maxBytes = 32 }),
+	--[[ Four containers whose entry count is bounded, two by what the key can name and two by what
+	     the declaration says (issue #3). The values of the first and third are strings so that a
+	     packet claiming one entry too many can still sit under the byte ceiling and reach the
+	     reader; the other two are tight, so the same claim is over the ceiling and never does. ]]
+	sided = nw.signal({ data = t.map(t.boolean, t.string(0, 8)), rate = 1000 }),
+	flagged = nw.signal({ data = t.map(t.boolean, t.u8), rate = 1000 }),
+	rostered = nw.signal({ data = t.map(t.u8, t.string(0, 8), 0, 2), rate = 1000 }),
+	slotted = nw.signal({
+		data = t.set(t.enum({ head = true, body = true, feet = true })),
+		rate = 1000,
+	}),
 	carried = nw.signal({ data = t.struct({ who = t.instance("Part"), n = t.u8 }), rate = 1000 }),
 	--[[ The same field with no class declared, which is the worse half of the sidecar defect: with
 	     nothing to test against there was nothing to fail on. ]]
 	bare = nw.signal({ data = t.struct({ who = t.instance, n = t.u8 }), rate = 1000 }),
+	--[[ An optional instance, so the packet counts its instances in the frame — the one number about
+	     the sidecar a peer writes, and so the one it can lie with. ]]
+	maybe = nw.signal({ data = t.struct({ who = t.optional(t.instance), n = t.u8 }), rate = 1000 }),
 	trickle = nw.signal({ data = t.struct({ n = t.u8 }), rate = 2, burst = 2 }),
 	guarded = nw.command({
 		data = t.struct({ n = t.u8 }),
@@ -123,6 +137,21 @@ local declared = Namespace.declare("h", {
 		audience = nw.audience.everyone,
 		store = nw.store.of({}),
 	}),
+	--[[ Two replicated channels for the client's side of a change's frame: one whose patch is
+	     shorter than its whole value, so a padded patch still fits under the ceiling, and one that
+	     carries an Instance, so a change counts its instances in the frame. ]]
+	ledger = nw.replicate({
+		subject = t.u16,
+		data = t.struct({ n = t.u8, m = t.u8, tag = t.optional(t.u8) }),
+		audience = nw.audience.everyone,
+		store = nw.store.of({}),
+	}),
+	pinned = nw.replicate({
+		subject = t.u16,
+		data = t.struct({ who = t.optional(t.instance), n = t.u8 }),
+		audience = nw.audience.everyone,
+		store = nw.store.of({}),
+	}),
 })
 
 local protocol = Namespace.seal()
@@ -132,7 +161,12 @@ local Counted = declared.channels.counted
 local Bounded = declared.channels.bounded
 local Choice = declared.channels.choice
 local Listed = declared.channels.listed
+local Sided = declared.channels.sided
+local Flagged = declared.channels.flagged
+local Rostered = declared.channels.rostered
+local Slotted = declared.channels.slotted
 local Carried = declared.channels.carried
+local Maybe = declared.channels.maybe
 local Trickle = declared.channels.trickle
 local Guarded = declared.channels.guarded
 local Asked = declared.channels.asked
@@ -140,6 +174,8 @@ local Silent = declared.channels.silent
 local Broadcast = declared.channels.broadcast
 local Hushed = declared.channels.hushed
 local Replicated = declared.channels.mirrored :: any
+local Ledger = declared.channels.ledger :: any
+local Pinned = declared.channels.pinned :: any
 
 --[[ An id past the last one assigned. Nothing resolves it, which is the one failure the format
      cannot isolate. ]]
@@ -290,7 +326,12 @@ do
 
 	local survived = feed()
 	check("an empty batch does not raise", survived)
-	equals("and says nothing", #reports, 0)
+	--[[ ~~and says nothing~~ Reported: netweave never sends one, and it is what `Link` hands on for a
+	     remote call whose first argument was not a buffer — the one silent exit the M6 audit found
+	     on this path (TRANSPORT-15, DOC-8). ]]
+	equals("and is reported once", #reports, 1)
+	equals("at parse", reportedAt("parse"), 1)
+	equals("charged nothing, because nothing arrived", if reports[1] then reports[1].bytes else -1, 0)
 end
 
 do
@@ -428,30 +469,106 @@ end
 
 do
 	reset()
-	Batch.writePacket(Carried, { who = harness.instance("a", "Part"), n = 1 })
-
-	local afterGood = Buffer.used()
 
 	--[[
-		A packet claiming more instances than the sidecar holds.
+		An Instance the receiver cannot see (GitHub #5), which is not hostile at all and was treated
+		as if it were.
 
-		This one is a security failure rather than a robustness one. A packet is stepped over by
-		advancing the instance cursor past what it claimed, so an overstated claim moves the cursor
-		past entries belonging to the packets behind it — and those decode successfully while
-		holding **another packet's Instance**. A wrong association, not a failure, and invisible from
-		both ends. The claim is provably a lie because the sidecar's length is known.
+		Roblox delivers nil in its slot. ~~A packet claiming more instances than the sidecar holds is
+		provably a lie because the sidecar's length is known~~ — the length is not known, because `#`
+		of a table with a hole in it is any border, and this block used to assert the batch *stopped*
+		here: one packet in front, one refusal, nothing behind to lose. With a packet behind, that
+		refusal took it too, on an honest peer. The packet whose Instance is missing is refused and
+		the rest arrive.
 	]]
-	Buffer.writeVarint(Carried.id)
-	Buffer.writeU8(2)
+	Batch.writePacket(Fixed, { a = 1, b = 2 })
+	Batch.writePacket(Carried, { who = harness.instance("seen", "Part"), n = 1 })
+	Batch.writePacket(Carried, { who = harness.instance("unseen", "Part"), n = 2 })
+	Batch.writePacket(Fixed, { a = 3, b = 4 })
 
-	local size = Buffer.used()
-	local survived = feed({ harness.instance("a", "Part") })
+	local packed, instances = takeAsWire()
+
+	--[[ The second entry never arrives, and it was the last: `#` now says 1. ]]
+	instances[2] = nil
+
+	local survived = pcall(inbound.receive, packed, instances, mallory)
+
+	check("a missing sidecar entry does not raise", survived)
+	equals("the packets around it arrived", delivered, 3)
+	equals("and it alone was refused", #reports, 1)
+	equals("at parse", first().stage, "parse")
+	equals("on its own channel", first().channel, Carried.qualified)
+	check("as a missing instance", string.find(first().reason, "missing instance", 1, true) ~= nil)
+	check("saying what that means on a remote", string.find(first().reason, "cannot see", 1, true) ~= nil)
+	accounts("an instance the receiver cannot see", 4)
+end
+
+do
+	--[[
+		The count a peer does write, overstated and understated.
+
+		A packet's entries are the `count` after the sidecar cursor, so a wrong count moves every
+		packet behind it onto entries written for another one — and those decode cleanly, each
+		holding a real Instance the sender wrote for something else. A wrong association rather than
+		a failure, and invisible from both ends. Either direction is a payload reading a different
+		number of instances than its own frame counted, which no writer here produces, so the batch
+		stops at it: nothing behind can be attributed.
+
+		`delivered == 0` is the assertion that matters. With the count believed, the packets behind
+		the lie were delivered — the second holding the third's Instance in one direction and the
+		first's in the other.
+	]]
+	local function lie(count: number): (boolean, number)
+		reset()
+		at += 1000
+		budget.forget(mallory)
+
+		Batch.writePacket(Maybe, { who = harness.instance("mine"), n = 1 })
+		Batch.writePacket(Maybe, { who = harness.instance("yours"), n = 2 })
+		Batch.writePacket(Maybe, { who = harness.instance("theirs"), n = 3 })
+
+		local packed, instances = takeAsWire()
+
+		--[[ version, id, then the count: an optional instance costs no bytes, so the frame has no
+		     length in front of it. ]]
+		buffer.writeu8(packed, 2, count)
+
+		return pcall(inbound.receive, packed, instances, mallory), buffer.len(packed)
+	end
+
+	local survived, size = lie(2)
 
 	check("an overstated instance count does not raise", survived)
-	equals("the packet in front of it arrived", delivered, 1)
+	equals("nothing behind it is delivered on a sidecar that cannot be attributed", delivered, 0)
 	equals("and the batch stops there", #reports, 1)
+	equals("at parse", first().stage, "parse")
 	check("naming the sidecar", string.find(first().reason, "sidecar", 1, true) ~= nil)
-	equals("measuring what was discarded", first().bytes, size - afterGood)
+	check("and which way the count is wrong", string.find(first().reason, "fewer", 1, true) ~= nil)
+	equals("measuring what was discarded", first().bytes, size - 1)
+
+	survived, size = lie(0)
+
+	check("an understated instance count does not raise", survived)
+	equals("nothing behind that one is delivered either", delivered, 0)
+	equals("and the batch stops there too", #reports, 1)
+	check("naming the sidecar again", string.find(first().reason, "sidecar", 1, true) ~= nil)
+	check("and the other direction", string.find(first().reason, "more", 1, true) ~= nil)
+	equals("measuring what that discarded", first().bytes, size - 1)
+
+	--[[ A count nothing could back. Nothing is sized or looped by it, so it costs what 2 did. ]]
+	survived = lie(127)
+
+	check("a count of 127 does not raise", survived)
+	equals("and delivers nothing", delivered, 0)
+	equals("in one report", #reports, 1)
+
+	--[[ And the honest count, through the same helper, so the three above are refusals of the lie
+	     and not of the batch. ]]
+	survived = lie(1)
+
+	check("the honest count does not raise", survived)
+	equals("and delivers all three", delivered, 3)
+	equals("with nothing to report", #reports, 0)
 end
 
 do
@@ -511,7 +628,7 @@ do
 	check("a string on a class-less instance field does not raise", survived)
 	equals("nothing was delivered", delivered, 0)
 	equals("and it was refused", #reports, 1)
-	check("naming the type", string.find(first().reason, "string", 1, true) ~= nil)
+	check("saying what it is not", string.find(first().reason, "not an Instance", 1, true) ~= nil)
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -606,6 +723,120 @@ do
 	equals("at budget, before decode", first().stage, "budget")
 	check("naming the ceiling", string.find(first().reason, "over the 32", 1, true) ~= nil)
 	accounts("over the declared ceiling", 3)
+end
+
+do
+	--[[
+		A map keyed by a boolean can hold two entries, and until issue #3 nothing said so: the count
+		was held only to the 65,535 its two bytes express, so a third entry — a duplicate key, the
+		only kind there can be — was decoded and handed to the handler folded into the first two.
+		Three entries of a flag byte and an empty string are eight bytes, under the ceiling, so this
+		one reaches the reader and is refused there.
+	]]
+	reset()
+
+	Batch.writePacket(Sided, { [true] = "left", [false] = "right" })
+	Buffer.writeVarint(Sided.id)
+	Buffer.writeVarint(8)
+	Buffer.writeU8(3)
+	Buffer.writeU8(0)
+
+	for index = 1, 3 do
+		Buffer.writeU8(index % 2)
+		Buffer.writeU8(0)
+	end
+
+	Batch.writePacket(Fixed, { a = 3, b = 4 })
+
+	local survived = feed()
+
+	check("a map claiming more entries than its key has values does not raise", survived)
+	equals("the full map ahead of it and the packet behind it arrived", delivered, 2)
+	equals("and it alone was refused", #reports, 1)
+	equals("at parse", first().stage, "parse")
+	check("as a count out of range", string.find(first().reason, "length out of range", 1, true) ~= nil)
+	accounts("a map over its key's values", 3)
+end
+
+do
+	--[[ The same claim where the value is a byte: three entries are eight bytes and the ceiling for
+	     two is six, so it is refused on its declared length, before the reader is asked. ]]
+	reset()
+
+	Batch.writePacket(Flagged, { [true] = 1, [false] = 2 })
+	Buffer.writeVarint(Flagged.id)
+	Buffer.writeVarint(8)
+	Buffer.writeU8(3)
+	Buffer.writeU8(0)
+
+	for index = 1, 3 do
+		Buffer.writeU8(index % 2)
+		Buffer.writeU8(index)
+	end
+
+	Batch.writePacket(Fixed, { a = 3, b = 4 })
+
+	local survived = feed()
+
+	check("a map past the ceiling its key gives it does not raise", survived)
+	equals("the full map ahead of it and the packet behind it arrived", delivered, 2)
+	equals("and it alone was refused", #reports, 1)
+	equals("at budget, on its claimed length", first().stage, "budget")
+	equals("the ceiling is two entries and the count", Flagged.maxBytes, 6)
+	accounts("a map over its ceiling", 3)
+end
+
+do
+	--[[ A declared range, which `t.map` did not take: at most two entries, counted in one byte. A
+	     byte holds 255, so the claim of three is the narrowing hole on a count — the bound that
+	     survived lowering is the only thing that refuses it. ]]
+	reset()
+
+	Batch.writePacket(Rostered, { [1] = "ann", [2] = "bo" })
+	Buffer.writeVarint(Rostered.id)
+	Buffer.writeVarint(7)
+	Buffer.writeU8(3)
+
+	for index = 1, 3 do
+		Buffer.writeU8(index)
+		Buffer.writeU8(0)
+	end
+
+	Batch.writePacket(Fixed, { a = 3, b = 4 })
+
+	local survived = feed()
+
+	check("a map claiming more entries than it declares does not raise", survived)
+	equals("the full map ahead of it and the packet behind it arrived", delivered, 2)
+	equals("and it alone was refused", #reports, 1)
+	equals("at parse", first().stage, "parse")
+	check("as a count out of range", string.find(first().reason, "length out of range", 1, true) ~= nil)
+	accounts("a map over its declared count", 3)
+end
+
+do
+	--[[ And a set, which is a map underneath and was unbounded the same way: three variants, so a
+	     fourth entry is a repeat. Six bytes against a ceiling of five. ]]
+	reset()
+
+	Batch.writePacket(Slotted, { head = true, body = true, feet = true })
+	Buffer.writeVarint(Slotted.id)
+	Buffer.writeVarint(6)
+	Buffer.writeU8(4)
+	Buffer.writeU8(0)
+	Buffer.writeU8(0)
+	Buffer.writeU8(1)
+	Buffer.writeU8(2)
+	Buffer.writeU8(0)
+	Batch.writePacket(Fixed, { a = 3, b = 4 })
+
+	local survived = feed()
+
+	check("a set claiming more entries than its element has values does not raise", survived)
+	equals("the full set ahead of it and the packet behind it arrived", delivered, 2)
+	equals("and it alone was refused", #reports, 1)
+	equals("the ceiling is three entries and the count", Slotted.maxBytes, 5)
+	accounts("a set over its element's values", 3)
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -989,6 +1220,253 @@ do
 	Asked.rate = previous
 end
 
+do
+	reset()
+	queries.forget(mallory)
+
+	--[[
+		A query nobody handles, asked two thousand times.
+
+		The missing `:handle` is the game's defect and the rate it is reported at is the peer's: a
+		client can send this request as often as `rate` lets it, for as long as the handler stays
+		missing. Until issue #6 the server said nothing at all here, which is the one thing §9 rules
+		out; now that it reports, the report has to cost what every other refusal costs — a constant
+		reason, so nothing is built per packet.
+
+		Counted rather than weighed (`CLAUDE.md` §9): a reason built per packet differs per packet,
+		so the set of strings two thousand refusals produced is the allocation, exactly.
+	]]
+	local previous = Asked.handler
+	Asked.handler = nil
+
+	local FLOODS = 20
+	local PER_BATCH = 100
+
+	local distinct: { [string]: boolean } = {}
+	local kinds = 0
+	local unhandled = 0
+	local survivedAll = true
+
+	--[[ The console is what the suppression protects, and it is the part a peer would otherwise
+	     write. Counted from the first refusal, so the figure is the whole flood's. ]]
+	local lines = 0
+
+	Observer.setSink(function()
+		lines += 1
+	end)
+
+	for flood = 1, FLOODS do
+		reset()
+		at += 1000
+		budget.forget(mallory)
+
+		for index = 1, PER_BATCH do
+			Batch.writeRequest(Asked, (flood - 1) * PER_BATCH + index, { n = index % 256 })
+		end
+
+		local survived = feed()
+
+		survivedAll = survivedAll and survived
+
+		for _, entry in reports do
+			if entry.stage == "queue" and entry.channel == Asked.qualified then
+				unhandled += 1
+			end
+
+			if not distinct[entry.reason] then
+				distinct[entry.reason] = true
+				kinds += 1
+			end
+		end
+
+		if #replies ~= PER_BATCH or #reports ~= PER_BATCH then
+			fail(`flood {flood}: {#replies} replies and {#reports} reports for {PER_BATCH} requests`)
+		end
+
+		for _, reply in replies do
+			if reply.status ~= Batch.UNHANDLED then
+				fail(`flood {flood}: call {reply.call} was answered {reply.status}, not UNHANDLED`)
+				break
+			end
+		end
+	end
+
+	check("a flood at an unhandled query does not raise", survivedAll)
+	equals("every request was reported on the server, at queue", unhandled, FLOODS * PER_BATCH)
+	equals("with one reason between them", kinds, 1)
+	equals("nothing was handled", delivered, 0)
+	equals("and no call slot was taken for any of it", queries.inflight(mallory), 0)
+
+	--[[ `queue` defaults to `warn`, so two thousand of these are `repeatsPerDiagnostic` lines and
+	     then nothing: the report goes through the suppression every other refusal goes through. ]]
+	equals("and the console said it three times, then went quiet", lines, 3)
+
+	Observer.setSink(nil)
+	Asked.handler = previous
+end
+
+do
+	reset()
+	queries.forget(mallory)
+	Config.configure({ limits = { callsInFlight = 64 } })
+
+	--[[
+		The two refusals the call accounting makes itself, each asked for two thousand times.
+
+		Both are reached by a peer writing bytes: repeat a call id that is still in flight, or keep
+		asking while every slot is held. `Query.enter` built both reasons per packet — the repeat's
+		carried the call id, the limit's carried the count — so the refusal that exists to make a
+		flood cheap bought the peer a string each time. M3 phase 9 made every reason in `Inbound`
+		constant and did not reach the one module beside it.
+
+		Counted rather than weighed (`CLAUDE.md` §9). The repeat's reason differed per id, so fifty
+		parked calls are fifty strings. The limit's reason differed per *count*, which a flood alone
+		does not move — so the calls are let go ten at a time between floods, and what is counted is
+		whether the reason follows them.
+	]]
+	local PARKED = 50
+	local PER_BATCH = 100
+
+	local parked: { thread } = {}
+	local previous = Asked.handler
+
+	Asked.handler = function()
+		table.insert(parked, coroutine.running())
+		coroutine.yield()
+		return { v = 1 }
+	end
+
+	at += 1000
+	budget.forget(mallory)
+
+	for id = 1, PARKED do
+		Batch.writeRequest(Asked, id, { n = 1 })
+	end
+
+	local survivedAll = feed()
+
+	equals("fifty calls are parked in handlers", queries.inflight(mallory), PARKED)
+	equals("and nothing was refused on the way in", #reports, 0)
+
+	local function flood(
+		rounds: number,
+		firstId: number,
+		cycle: number,
+		status: number
+	): (number, { [string]: boolean }, number)
+		local distinct: { [string]: boolean } = {}
+		local kinds = 0
+		local refused = 0
+
+		for round = 1, rounds do
+			reset()
+			at += 1000
+			budget.forget(mallory)
+
+			for index = 1, PER_BATCH do
+				local sequence = (round - 1) * PER_BATCH + index - 1
+
+				Batch.writeRequest(Asked, firstId + sequence % cycle, { n = 1 })
+			end
+
+			local survived = feed()
+
+			survivedAll = survivedAll and survived
+
+			for _, entry in reports do
+				if entry.stage == "query" then
+					refused += 1
+				end
+
+				if not distinct[entry.reason] then
+					distinct[entry.reason] = true
+					kinds += 1
+				end
+			end
+
+			if #replies ~= PER_BATCH or #reports ~= PER_BATCH then
+				fail(`round {round}: {#replies} replies and {#reports} reports for {PER_BATCH} requests`)
+			end
+
+			for _, reply in replies do
+				if reply.status ~= status then
+					fail(`round {round}: call {reply.call} was answered {reply.status}, not {status}`)
+					break
+				end
+			end
+		end
+
+		return refused, distinct, kinds
+	end
+
+	--[[ Every id already in flight, over and over. ]]
+	local repeats, _, repeatKinds = flood(20, 1, PARKED, Batch.REFUSED)
+
+	equals("every repeated call id was refused at query", repeats, 20 * PER_BATCH)
+	equals("with one reason between them, whichever id it was", repeatKinds, 1)
+	equals("and the fifty still hold exactly their slots", queries.inflight(mallory), PARKED)
+
+	--[[
+		Over the limit, with the limit lowered under calls already in flight — which is what a game
+		reaching for `callsInFlight` during an attack does. Fresh ids, so none of these is a repeat.
+
+		Ten parked calls are released before each flood but the last, so the count this player holds
+		goes 50, 40, 30, 20, 10 against a limit of 10: five different counts, all of them refused.
+	]]
+	Config.configure({ limits = { callsInFlight = 10 } })
+
+	local busyDistinct: { [string]: boolean } = {}
+	local busyKinds = 0
+	local busy = 0
+	local nextId = 1000
+
+	for step = 1, 5 do
+		local refused, distinct = flood(4, nextId, 4 * PER_BATCH, Batch.BUSY)
+
+		nextId += 4 * PER_BATCH
+		busy += refused
+
+		for reason in distinct do
+			if not busyDistinct[reason] then
+				busyDistinct[reason] = true
+				busyKinds += 1
+			end
+		end
+
+		if step < 5 then
+			for _ = 1, 10 do
+				local thread = table.remove(parked) :: thread
+				coroutine.resume(thread)
+			end
+
+			equals(`step {step}: ten slots came back`, queries.inflight(mallory), PARKED - step * 10)
+		end
+	end
+
+	equals("every call past the limit was refused at query", busy, 5 * 4 * PER_BATCH)
+	equals("with one reason between them, however many were held", busyKinds, 1)
+
+	--[[ The detail a game needs is the limit, and that survives: the reason is rebuilt when the
+	     limit moves, which is a `nw.configure` call rather than a packet. ]]
+	local named = false
+
+	for reason in busyDistinct do
+		named = named or string.find(reason, "10", 1, true) ~= nil
+	end
+
+	check("and it still names the limit", named)
+	check("none of it raised", survivedAll)
+
+	for _, thread in parked do
+		coroutine.resume(thread)
+	end
+
+	equals("the last ten slots come back when their handlers return", queries.inflight(mallory), 0)
+
+	Asked.handler = previous
+	Config.reset()
+end
+
 -- ---------------------------------------------------------------------------------------------
 -- G4 as a property, not as a list of paths that were fixed
 -- ---------------------------------------------------------------------------------------------
@@ -1141,6 +1619,36 @@ do
 	equals("it is stepped over", delivered, 1)
 	equals("and said out loud rather than skipped in silence", #reports, 1)
 	check("naming the kind", string.find(first().reason, "control kind 200", 1, true) ~= nil)
+
+	--[[ Id, kind, length and the two body bytes. It reported 2, the body alone, while every other
+	     refusal counted from the packet's first byte (issue #7). ]]
+	equals("measuring the whole control packet, not its body", first().bytes, 5)
+end
+
+do
+	reset()
+	at += 1000
+	budget.forget(mallory)
+	agreement.forget(mallory)
+
+	--[[ Two of them in one batch. The second takes the constant reason, which is a different line
+	     of the reader and has to count the same way: three bytes of header and an empty body. ]]
+	Buffer.writeU8(Batch.VERSION)
+	Buffer.writeVarint(0)
+	Buffer.writeU8(200)
+	Buffer.writeVarint(2)
+	Buffer.writeU8(1)
+	Buffer.writeU8(2)
+	Buffer.writeVarint(0)
+	Buffer.writeU8(201)
+	Buffer.writeVarint(0)
+
+	local survived = feed()
+
+	check("two unknown control kinds do not raise", survived)
+	equals("both are reported", #reports, 2)
+	equals("the first as its five bytes", reports[1].bytes, 5)
+	equals("and the second as its three, though its body is empty", reports[2].bytes, 3)
 end
 
 do
@@ -1169,6 +1677,7 @@ do
 	equals("it is reported rather than stepped over in silence", #reports, 1)
 	equals("at parse", first().stage, "parse")
 	check("naming the body", string.find(first().reason, "body ends before", 1, true) ~= nil)
+	equals("measuring the control packet from its id, not its one-byte body", first().bytes, 4)
 	equals("and the packet behind it arrives", delivered, 1)
 end
 
@@ -1196,6 +1705,12 @@ do
 	equals("the hello and all three behind it were refused", #reports, 4)
 	equals("at protocol", reportedAt("protocol"), 4)
 	check("with both hashes named", string.find(first().reason, Protocol.hex(protocol.hash), 1, true) ~= nil)
+
+	--[[ Id, kind, length and the four-byte hash. It reported 19: the hello and the three packets
+	     behind it, because the sink was handed the rest of the batch rather than the control packet
+	     — and those three are each reported again on their own, so they were counted twice (issue
+	     #7). ]]
+	equals("the hello measured as itself, not with the packets behind it", first().bytes, 7)
 
 	agreement.forget(mallory)
 end
@@ -1325,6 +1840,11 @@ do
 		It is bounded rather than refused: clearing a baseline already cleared costs a table lookup,
 		and however many arrive in one tick provoke one resend in the tick that follows. The most a
 		peer can extract is a whole state per tick, which is what `nw.state` sends unconditionally.
+
+		~~Cleared.~~ An honoured ask marks the peer's baselines stale and leaves them counted
+		(`Baseline.stale`): the tick writes each one whole, exactly as it did for a record that was
+		gone, and still knows which subjects the peer was told of. So "honoured" is read below as the
+		marker, and the count is asserted not to move — a peer cannot free a slot by asking either.
 	]]
 	local held = Baseline.new(true)
 
@@ -1347,7 +1867,8 @@ do
 	local survived = pcall(replicated.receive, packed, nil, mallory)
 
 	check("three hundred resync requests do not raise", survived)
-	equals("the baseline is cleared once and stays cleared", held.held(mallory), 0)
+	check("the baseline is marked to be sent whole", held.of(mallory, Replicated, 1) == Baseline.STALE)
+	equals("and is still the one slot it was", held.held(mallory), 1)
 
 	reset()
 
@@ -1362,6 +1883,11 @@ do
 
 	check("a resync for a channel that is not replicated does not raise", stood)
 	equals("both are refused", reportedAt("replicate"), 2)
+
+	--[[ Each as its own packet: id, kind, length, then a one-byte id in the first and a three-byte
+	     one in the second. The first reported 10, itself and the one behind it. ]]
+	equals("the first resync measured as itself, not with the one behind it", reports[1].bytes, 4)
+	equals("and the second as itself", reports[2].bytes, 6)
 
 	--[[ And an endpoint holding no baselines at all, which returned without a word — the one silent
 	     exit on the path, found by the fuzzer the round its corpus learned to write a resync. ]]
@@ -1429,10 +1955,25 @@ do
 		held.keep(mallory, Replicated, 2, { n = 2 })
 	end
 
+	--[[ How many of the two an ask has reached: marked stale, which is what makes the next tick write
+	     them whole. It was `held.held(mallory) == 0` while an honoured ask cleared the record. ]]
+	local function marked(): number
+		local count = 0
+
+		for subject = 1, 2 do
+			if held.of(mallory, Replicated, subject) == Baseline.STALE then
+				count += 1
+			end
+		end
+
+		return count
+	end
+
 	--[[ The first ask is honoured immediately: a client that just lost a change waits for nothing. ]]
 	repopulate()
 	ask()
-	equals("the first ask clears at once", held.held(mallory), 0)
+	equals("the first ask is honoured at once", marked(), 2)
+	equals("without releasing what the peer is counted for", held.held(mallory), 2)
 
 	--[[ Then the window is shut. Sixty more asks, each on a freshly repopulated set, the way a tick
 	     would leave it — and none of them lands. ]]
@@ -1442,7 +1983,7 @@ do
 		repopulate()
 		ask()
 
-		if held.held(mallory) == 0 then
+		if marked() > 0 then
 			cleared += 1
 		end
 	end
@@ -1458,7 +1999,7 @@ do
 		replicated.tick()
 	end
 
-	equals("what was asked for inside the window is honoured after it", held.held(mallory), 0)
+	equals("what was asked for inside the window is honoured after it", marked(), 2)
 
 	--[[ The window is a limit, not a constant: a game with a large replicated state shrinks what a
 	     peer can extract by widening it, and a test shortens it to see the edge. Two ticks. ]]
@@ -1470,15 +2011,15 @@ do
 
 	repopulate()
 	ask()
-	equals("an ask after a widened window is honoured", held.held(mallory), 0)
+	equals("an ask after a widened window is honoured", marked(), 2)
 
 	repopulate()
 	ask()
-	equals("the next one inside two ticks is not", held.held(mallory), 2)
+	equals("the next one inside two ticks is not", marked(), 0)
 
 	replicated.tick()
 	replicated.tick()
-	equals("and is honoured two ticks later", held.held(mallory), 0)
+	equals("and is honoured two ticks later", marked(), 2)
 
 	Config.reset()
 
@@ -1515,7 +2056,7 @@ do
 	local ignored = pcall(guarded.receive, (Buffer.take()), nil, mallory)
 
 	check("a resync from a peer on another protocol does not raise", ignored)
-	equals("and does not clear a thing", held.held(mallory), 2)
+	equals("and does not mark a thing", marked(), 0)
 	check("while saying so", reportedAt("protocol") > 0)
 end
 
@@ -1567,6 +2108,14 @@ do
 	check("the mismatched hello does not raise", greeted)
 	local before = reportedAt("protocol")
 
+	--[[ What one digest is on the wire, measured as the difference between a batch of two and a
+	     batch of one, so the version byte is not in it. ]]
+	Batch.writeDigest(theirs)
+	local single = buffer.len((Buffer.take()))
+	Batch.writeDigest(theirs)
+	Batch.writeDigest(theirs)
+	local digestBytes = buffer.len((Buffer.take())) - single
+
 	for _ = 1, 300 do
 		Batch.writeDigest(theirs)
 	end
@@ -1575,6 +2124,8 @@ do
 	check("three hundred digests do not raise", flooded)
 	equals("the first names the namespace and is reported once", reportedAt("protocol") - before, 1)
 	equals("and none of them is malformed", reportedAt("parse"), 0)
+	--[[ The first of three hundred: it reported all three hundred. ]]
+	equals("measured as one digest, not as the batch behind it", reports[#reports].bytes, digestBytes)
 	check(
 		"the verdict names the namespace",
 		string.find(refused.verdict(mallory) or "", `"{protocol.namespaces[1].name}"`, 1, true) ~= nil
@@ -1590,6 +2141,468 @@ do
 
 	pcall(guarded.receive, (Buffer.take()), nil, mallory)
 	equals("from an agreeing peer they are stepped over without a word", #reports - agreedBefore, 0)
+end
+
+do
+	--[[
+		Hellos that alternate (M6 audit TRACK-1, API-1, TRANSPORT-2).
+
+		The two floods above are bounded by the verdict: a peer already refused is not judged again,
+		and a refused peer gets one digest decoded. Both bounds were the refusal itself, and a hello
+		that **agrees** lifts the refusal. So a peer that sent right, wrong, right, wrong bought a
+		first offence every time — an answer carrying this server's hello and whole digest, a reason
+		built, a report made, and a digest decoded for each one it sent between. The auditors
+		measured one 2,101-byte batch of 150 pairs returning 39,301 bytes against twenty namespaces,
+		and none of it is charged to a budget: control packets are read before `admit`.
+
+		What bounds it now is that the peer *has been* judged, which nothing it sends undoes. The
+		numbers below are per peer, for as long as it is connected, however many times it alternates
+		and however the hellos are spread over batches: **1** answer, **2** reports at `protocol`
+		(the hello, and the digest that names the namespace), **1** digest decoded.
+
+		Decodes are counted at `Batch.readDigest`, which `Inbound` reaches through the module table.
+		If that ever becomes a cached local the count reads zero and the assertion fails, which is
+		the loud direction.
+
+		Confirmed to fail on the pre-fix `Protocol` and `Inbound`, where thirteen assertions did,
+		among them:
+
+			FAIL  a hundred alternations in one batch are answered once: expected 1, got 100
+			FAIL  reported twice, the hello and the name: expected 2, got 200
+			FAIL  with two reasons between them: expected 2, got 101
+			FAIL  and one digest decoded: expected 1, got 100
+			FAIL  one malformed digest is read, not a hundred: expected 1, got 200
+			FAIL  and reported at parse once: expected 1, got 100
+	]]
+	reset()
+
+	local answered = 0
+
+	local alternating = Protocol.new({
+		hash = function(): number
+			return protocol.hash
+		end,
+
+		announce = function()
+			answered += 1
+		end,
+
+		namespaces = function()
+			return protocol.namespaces
+		end,
+
+		isServer = true,
+	})
+
+	local open = Inbound.new({
+		resolve = Namespace.channelById,
+		admit = function(): string?
+			return nil
+		end,
+		isServer = true,
+		agreement = alternating,
+	})
+
+	local readDigest = Batch.readDigest
+	local decodes = 0
+
+	(Batch :: any).readDigest = function(): { Protocol.NamespaceDigest }?
+		decodes += 1
+		return readDigest()
+	end
+
+	--[[ What a build one namespace apart would send beside its hello. ]]
+	local theirs: { Protocol.NamespaceDigest } = {}
+
+	for index, entry in protocol.namespaces do
+		theirs[index] = { name = entry.name, hash = if index == 1 then entry.hash + 1 else entry.hash }
+	end
+
+	local function distinctReasons(): number
+		local set: { [string]: boolean } = {}
+		local found = 0
+
+		for _, entry in reports do
+			if not set[entry.reason] then
+				set[entry.reason] = true
+				found += 1
+			end
+		end
+
+		return found
+	end
+
+	--[[ One batch: agree, disagree with a hash not used before, send the digest — a hundred times. ]]
+	for index = 1, 100 do
+		Batch.writeHello(protocol.hash)
+		Batch.writeHello(protocol.hash + index)
+		Batch.writeDigest(theirs)
+	end
+
+	local stood = pcall(open.receive, (Buffer.take()), nil, mallory)
+
+	check("a hundred alternations in one batch do not raise", stood)
+	equals("a hundred alternations in one batch are answered once", answered, 1)
+	equals("reported twice, the hello and the name", reportedAt("protocol"), 2)
+	equals("and nothing else", #reports, 2)
+	equals("with two reasons between them", distinctReasons(), 2)
+	equals("and one digest decoded", decodes, 1)
+	check("the peer is refused, as the last hello left it", alternating.verdict(mallory) ~= nil)
+	check(
+		"under the reason that names the namespace",
+		string.find(alternating.verdict(mallory) or "", `"{protocol.namespaces[1].name}"`, 1, true) ~= nil
+	)
+
+	--[[ The same again, a batch at a time: fifty more alternations over a hundred batches. The peer
+	     is the same peer, so the totals do not move. ]]
+	for index = 1, 50 do
+		Batch.writeHello(protocol.hash)
+		pcall(open.receive, (Buffer.take()), nil, mallory)
+
+		Batch.writeHello(protocol.hash + 1000 + index)
+		Batch.writeDigest(theirs)
+		pcall(open.receive, (Buffer.take()), nil, mallory)
+	end
+
+	equals("fifty more, a batch each, are answered no more", answered, 1)
+	equals("reported no more", #reports, 2)
+	equals("and decoded no more", decodes, 1)
+
+	--[[ What the refusal is for still holds after all of it: refused, its packets are turned away
+	     and each of those is reported. ]]
+	reset()
+	Batch.writePacket(Fixed, { a = 1, b = 2 })
+	pcall(open.receive, (Buffer.take()), nil, mallory)
+
+	equals("a payload from the peer while it is refused does not land", delivered, 0)
+	equals("and is reported at protocol", reportedAt("protocol"), 1)
+
+	--[[ And a client that was wrong and is now right is accepted — the half D-7 of PLAN-M6 owes it. ]]
+	reset()
+	Batch.writeHello(protocol.hash)
+	Batch.writePacket(Fixed, { a = 1, b = 2 })
+	pcall(open.receive, (Buffer.take()), nil, mallory)
+
+	check("a peer that agrees after all that is accepted", alternating.verdict(mallory) == nil)
+	equals("and its payload arrives", delivered, 1)
+	equals("with nothing reported", #reports, 0)
+
+	--[[ A digest that does not parse is still the one a peer gets. Before the fix a body that failed
+	     never spent anything, so a refused peer could have any number of them read as far as they
+	     went, each reported at `parse`. A name one byte past the bound, written by the real
+	     writer. ]]
+	local victor = { Name = "victor" }
+	local malformed: { Protocol.NamespaceDigest } = { { name = string.rep("n", 256), hash = 1 } }
+
+	reset()
+	decodes = 0
+	answered = 0
+
+	for index = 1, 100 do
+		Batch.writeHello(protocol.hash)
+		Batch.writeHello(protocol.hash + index)
+		Batch.writeDigest(malformed)
+		Batch.writeDigest(theirs)
+	end
+
+	local held = pcall(open.receive, (Buffer.take()), nil, victor)
+
+	check("alternating around malformed digests does not raise", held)
+	equals("another peer is answered once of its own", answered, 1)
+	equals("one malformed digest is read, not a hundred", decodes, 1)
+	equals("and reported at parse once", reportedAt("parse"), 1)
+	equals("beside the one report of the hello", reportedAt("protocol"), 1)
+	equals("and nothing else", #reports, 2)
+
+	--[[ Per peer, and for as long as it is connected: the one who leaves and comes back is a new
+	     peer, and is answered. Without this the bound would be a refusal to tell a real stale
+	     client what is wrong with it. ]]
+	alternating.forget(mallory)
+	reset()
+	answered = 0
+	decodes = 0
+
+	Batch.writeHello(protocol.hash + 7)
+	Batch.writeDigest(theirs)
+	pcall(open.receive, (Buffer.take()), nil, mallory)
+
+	equals("a peer that left and came back wrong is answered", answered, 1)
+	equals("reported, by hello and by name", reportedAt("protocol"), 2)
+	equals("and has its digest decoded", decodes, 1);
+
+	(Batch :: any).readDigest = readDigest
+	alternating.forget(mallory)
+	alternating.forget(victor)
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Replication, at the client: what a server's batch can lie about
+-- ---------------------------------------------------------------------------------------------
+
+--[[ One change's bytes, without the batch's version byte, and the instances it wrote — so a case
+     can alter a byte of the frame and put the batch back together. ]]
+local function changeBytes(channel: any, subject: number, old: any, new: any): ({ number }, { any })
+	Buffer.take()
+	Buffer.load(nil)
+	Batch.writeChange(channel, subject, old, new)
+
+	local packed, instances = Buffer.take()
+	local bytes = {}
+
+	for offset = 1, buffer.len(packed) - 1 do
+		table.insert(bytes, buffer.readu8(packed, offset))
+	end
+
+	return bytes, instances :: any
+end
+
+local function batchOf(...: { number }): buffer
+	local all = { Batch.VERSION }
+
+	for _, bytes in { ... } do
+		for _, byte in bytes do
+			table.insert(all, byte)
+		end
+	end
+
+	local packed = buffer.create(#all)
+
+	for index, byte in all do
+		buffer.writeu8(packed, index - 1, byte)
+	end
+
+	return packed
+end
+
+--[[ A client as `Driver.install` builds one, with the asks it makes counted. `departed` answers no:
+     the suite's Instances are stand-ins with no DataModel to be in. ]]
+local function clientOf(): (Inbound.Inbound, Baseline.Baseline, { string })
+	local store = Baseline.new(false)
+	local asked: { string } = {}
+
+	local client = Inbound.new({
+		resolve = Namespace.channelById,
+		admit = function(): string?
+			return nil
+		end,
+		isServer = false,
+		baselines = store,
+		desynced = function(channel: any)
+			table.insert(asked, channel.qualified)
+		end,
+		departed = function(): boolean
+			return false
+		end,
+	})
+
+	return client, store, asked
+end
+
+local function askedFor(asked: { string }, channel: any): boolean
+	return table.find(asked, channel.qualified) ~= nil
+end
+
+do
+	reset()
+
+	--[[
+		A change whose length covers bytes its patch never reads (M6 audit TRANSPORT-11, TRACK-2).
+		Every other class refuses the same bytes at `parse`; a change was folded in with nothing
+		said. Measured before the fix: the padded patch moved subject 7 to n = 2, and nothing was
+		reported. A patch, because a whole value is already at the ceiling and one byte more is
+		refused at `budget` instead.
+	]]
+	check("the frame's offsets below assume one-byte ids and lengths", Ledger.id < 128)
+
+	local client, store, asked = clientOf()
+	local heard: { [number]: any } = {}
+
+	Ledger.handler = function(subject: number, value: any)
+		heard[subject] = value
+	end
+
+	client.receive(
+		batchOf(changeBytes(Ledger, 7, nil, { n = 1, m = 1 }), changeBytes(Ledger, 8, nil, { n = 1, m = 1 })),
+		{},
+		nil
+	)
+
+	reset()
+
+	local padded = changeBytes(Ledger, 7, { n = 1, m = 1 }, { n = 2, m = 1 })
+	padded[2] += 1
+	table.insert(padded, 0xAA)
+
+	local behind = changeBytes(Ledger, 8, { n = 1, m = 1 }, { n = 3, m = 1 })
+	local stood = pcall(client.receive, batchOf(padded, behind), {}, nil)
+
+	check("a padded change does not raise", stood)
+	equals("it is refused, once", #reports, 1)
+	equals("at parse", first().stage, "parse")
+	equals("as not ending where its length says", first().reason, Batch.UNCONSUMED)
+	equals("on its own channel", first().channel, Ledger.qualified)
+	equals("the listener was not told it", if heard[7] then heard[7].n else -1, 1)
+	check("and it was not folded in: that subject is given up", store.of(nil, Ledger, 7) == nil)
+	equals("the change behind it arrived", if heard[8] then heard[8].n else -1, 3)
+	equals("and that subject is kept", if store.of(nil, Ledger, 8) then store.of(nil, Ledger, 8).n else -1, 3)
+	equals("the channel is not given up for one subject's packet", #asked, 0)
+
+	--[[ The control: the same patch, its length honest. ]]
+	reset()
+
+	local honest = changeBytes(Ledger, 8, { n = 3, m = 1 }, { n = 4, m = 1 })
+	client.receive(batchOf(honest), {}, nil)
+
+	equals("an honest patch is refused nowhere", #reports, 0)
+	equals("and arrives", if heard[8] then heard[8].n else -1, 4)
+
+	Ledger.handler = handler
+end
+
+do
+	reset()
+
+	--[[
+		A change counting an Instance it does not read (M6 audit CODEC-7, REPL-10). The change
+		branch checked "more than counted" only, so the packet behind it took its Instance one
+		entry late. Measured before the fix: the server named `a` for subject 2, the listener was
+		told `b`, and nothing was reported. The same lie on any other class stops the batch
+		(`PLAN-M6` D-8), and so does this one now.
+	]]
+	local client, _store, asked = clientOf()
+	local heard: { [number]: any } = {}
+
+	Pinned.handler = function(subject: number, value: any)
+		heard[subject] = value
+	end
+
+	local a = harness.instance("a", "Part")
+	local b = harness.instance("b", "Part")
+	local counting = changeBytes(Pinned, 1, nil, { n = 1 })
+	local naming = changeBytes(Pinned, 2, nil, { who = a, n = 2 })
+
+	equals("the first change counts no Instance", counting[3], 0)
+	equals("the second counts one", naming[3], 1)
+
+	--[[ The control first: honest counts, honest sidecar. ]]
+	client.receive(batchOf(counting, naming), { a }, nil)
+
+	equals("honestly framed, nothing is refused", #reports, 0)
+	check("and subject 2 names a", heard[2] ~= nil and heard[2].who == a)
+
+	reset()
+	table.clear(heard)
+	table.clear(asked)
+
+	counting[3] = 1
+
+	local stood = pcall(client.receive, batchOf(counting, naming), { a, b }, nil)
+
+	check("an overstated count does not raise", stood)
+	equals("it is refused, once", #reports, 1)
+	check(
+		"as reading fewer instances than counted",
+		string.find(first().reason, "fewer instances than its packet counted", 1, true) ~= nil
+	)
+	equals("on its own channel", first().channel, Pinned.qualified)
+	check("and the packet behind it is not handed the wrong Instance", heard[2] == nil)
+	check("the channel is asked for again", askedFor(asked, Pinned))
+
+	Pinned.handler = handler
+end
+
+do
+	reset()
+
+	--[[
+		A RESYNC arriving at a client (M6 audit TRANSPORT-10, DOC-9). Only a client sends one, so
+		this is a server that is not netweave's; it reached `resyncs[nil]`, raised "table index is
+		nil" inside the read phase, and cost every packet behind it. Measured before the fix: 1 of
+		3 events delivered, and a report naming a source line.
+	]]
+	local client = clientOf()
+
+	Batch.writePacket(Broadcast, { n = 1 })
+	Batch.writeResync(Replicated.id)
+	Batch.writePacket(Broadcast, { n = 2 })
+	Batch.writePacket(Broadcast, { n = 3 })
+
+	local packed = takeAsWire()
+	local stood = pcall(client.receive, packed, {}, nil)
+
+	check("a resync at a client does not raise", stood)
+	equals("the events around it arrived", delivered, 3)
+	equals("it is refused, once", #reports, 1)
+	equals("at direction", first().stage, "direction")
+	check("saying what it is", string.find(first().reason, "RESYNC arrived at a client", 1, true) ~= nil)
+	equals("and the read phase did not raise", reportedAt("parse"), 0)
+end
+
+do
+	reset()
+
+	--[[
+		A batch that stops with packets behind it, on a client (found with the M6 audit fixes'
+		first phase). Only the channel whose packet stopped the batch was given up; a change for
+		another one behind the stop was lost while the server believed it arrived, and the next
+		patch folded into the value before it. Measured before the fix: no ask, and a listener left
+		holding m = 1 where the server held m = 2.
+	]]
+	local client, store, asked = clientOf()
+	local heard: { [number]: any } = {}
+
+	Ledger.handler = function(subject: number, value: any)
+		heard[subject] = value
+	end
+
+	client.receive(
+		batchOf(changeBytes(Replicated, 1, nil, { n = 1 }), changeBytes(Ledger, 7, nil, { n = 1, m = 1 })),
+		{},
+		nil
+	)
+
+	reset()
+	check("the frame below assumes a one-byte unknown id", UNKNOWN_ID < 128)
+
+	local stood = pcall(
+		client.receive,
+		batchOf(
+			changeBytes(Replicated, 1, { n = 1 }, { n = 2 }),
+			{ UNKNOWN_ID },
+			changeBytes(Ledger, 7, { n = 1, m = 1 }, { n = 2, m = 2 })
+		),
+		{},
+		nil
+	)
+
+	check("a batch stopping on an unknown id does not raise", stood)
+	equals("the stop is reported once", #reports, 1)
+	check("a channel behind the stop is asked for again", askedFor(asked, Ledger))
+	check("and so is every other this client holds", askedFor(asked, Replicated))
+	check("and what it held there is given up", store.of(nil, Ledger, 7) == nil)
+
+	--[[ The patch the server writes next, against what it believes the client holds: refused, not
+	     folded into the value from before the stop. ]]
+	reset()
+	client.receive(batchOf(changeBytes(Ledger, 7, { n = 2, m = 2 }, { n = 3, m = 2 })), {}, nil)
+
+	equals("the next patch is refused", #reports, 1)
+	check("rather than folded into a stale value", heard[7] == nil or heard[7].m ~= 1 or heard[7].n ~= 3)
+
+	--[[ The control: a batch whose last packet runs off the end has nothing behind it, and costs
+	     only its own channel. ]]
+	reset()
+	table.clear(asked)
+
+	local cut = changeBytes(Ledger, 8, nil, { n = 1, m = 1 })
+	table.remove(cut)
+	client.receive(batchOf(cut), {}, nil)
+
+	equals("a truncated last packet is reported once", #reports, 1)
+	equals("and costs only its own channel", #asked, 1)
+	check("which is that one", askedFor(asked, Ledger))
+
+	Ledger.handler = handler
 end
 
 -- ---------------------------------------------------------------------------------------------

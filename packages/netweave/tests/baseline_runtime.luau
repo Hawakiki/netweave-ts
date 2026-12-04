@@ -125,6 +125,86 @@ end
 
 do
 	--[[
+		The fourth, which is not a way to stop existing and is here for that reason: **a client that
+		asks for a channel again is still a client that was told of its subjects.**
+
+		The server used to answer a resync with `desync`, and the record going away took with it the
+		only thing that says which subjects to take off that client. One destroyed before the tick
+		that answered was never removed (`PLAN-M6`; `tests/replication_runtime.luau` runs it through
+		the real tick). `stale` keeps the slot and replaces what is in it.
+	]]
+	local store = Baseline.new()
+
+	store.keep(alice, combat, "sword", { hp = 1 })
+	store.keep(alice, combat, "shield", { hp = 2 })
+	store.keep(alice, inventory, "gold", { n = 3 })
+	store.keep(bob, combat, "sword", { hp = 1 })
+
+	store.stale(alice, combat)
+
+	equals(
+		"a subject on a channel asked for again answers the marker",
+		store.of(alice, combat, "sword"),
+		Baseline.STALE
+	)
+	equals("every one of them", store.of(alice, combat, "shield"), Baseline.STALE)
+	check("which is not nil, so the tick still knows to take it away", Baseline.STALE ~= nil)
+	equals("the other channel is untouched", store.of(alice, inventory, "gold").n, 3)
+	equals("and so is the other client", store.of(bob, combat, "sword").hp, 1)
+	equals("nothing was released", store.held(alice), 3)
+
+	--[[ The tick's answer is `keep` over the marker, which is a replacement and counts nothing. ]]
+	check("a value kept over the marker is kept", store.keep(alice, combat, "sword", { hp = 9 }))
+	equals("and read back", store.of(alice, combat, "sword").hp, 9)
+	equals("as the slot it already was", store.held(alice), 3)
+
+	--[[ And a removal is `drop`, which releases it like any other. ]]
+	store.drop(alice, combat, "shield")
+	equals("a marked subject that is dropped is gone", store.of(alice, combat, "shield"), nil)
+	equals("and uncounted", store.held(alice), 2)
+
+	store.stale(alice, combat)
+	store.stale(alice, combat)
+	equals("asking twice marks what is there and adds nothing", store.held(alice), 2)
+
+	store.stale(bob, inventory)
+	equals("a channel with nothing on it stays that way", store.of(bob, inventory, "gold"), nil)
+	equals("for a client that is counted as before", store.held(bob), 1)
+end
+
+suite.failing()
+
+do
+	--[[
+		The bound, which the marker does not move in either direction: asking again neither frees a
+		slot nor takes one, so a client at the limit is refused the same subject before and after.
+		Refusal case, so tagged as one.
+	]]
+	watch()
+	Config.configure({ limits = { baselinesPerClient = 2 } })
+
+	local store = Baseline.new()
+
+	store.keep(alice, combat, "sword", { hp = 1 })
+	store.keep(alice, combat, "shield", { hp = 2 })
+	store.stale(alice, combat)
+
+	check(
+		"a client at the limit is still at it after asking",
+		not store.keep(alice, combat, "bow", { hp = 3 })
+	)
+	equals("and is told so", #reported, 1)
+	check("while what it held can still be answered", store.keep(alice, combat, "sword", { hp = 1 }))
+	equals("inside the same two slots", store.held(alice), 2)
+
+	Config.reset()
+	Observer.reset()
+end
+
+suite.passing()
+
+do
+	--[[
 		A client left, tested the way `PLAN-M3` tested the queued packets it forgot: interleaved
 		subjects, one departure, assert nothing of theirs survives and nothing of anyone else's
 		went with it. It is the same defect in a different table — state that outlives the
@@ -220,6 +300,62 @@ do
 	check("and the room is usable", store.keep(alice, combat, "s9", 9))
 	check("crossing it again is refused again", not store.keep(alice, combat, "s10", 10))
 	equals("and said again, because it is a new crossing", #reported, 3)
+
+	Config.reset()
+	Observer.reset()
+end
+
+do
+	--[[
+		**Re-armed from nothing held, which is how a client actually gets back under the line.**
+
+		The case above goes back under by dropping one of three, so the count it re-arms at is two.
+		The way it happens in a game is the other one: the client gives the channel up, `desync`
+		releases everything it held at once, and the count is **zero**. A re-arm that reads the count
+		for truth as well as comparing it — `counts[key] and counts[key] ~= 0`, or any port to a
+		language where zero is false — skips exactly that case and no other: the announcement stays
+		latched, and the second time this client goes over the line nobody is told. The refusals
+		still happen and the full packet a tick is still paid, with nothing in the console to say
+		why (issue #14).
+	]]
+	local store = Baseline.new()
+	watch()
+
+	Config.configure({ limits = { baselinesPerClient = 2 } })
+
+	store.keep(alice, combat, "s1", 1)
+	store.keep(alice, combat, "s2", 2)
+
+	check("over a limit of two the third is refused", not store.keep(alice, combat, "s3", 3))
+	equals("and said", #reported, 1)
+
+	store.desync(alice, combat)
+	equals("giving the channel up leaves nothing held", store.held(alice), 0)
+
+	store.keep(alice, combat, "s1", 1)
+	store.keep(alice, combat, "s2", 2)
+
+	check("crossing the line again from nothing is refused again", not store.keep(alice, combat, "s3", 3))
+	equals("and said again, because zero is under the line", #reported, 2)
+
+	--[[ And by `drop`, which reaches zero only when the limit is one — the tightest setting, and the
+	     one where every release is a release to nothing. ]]
+	Config.configure({ limits = { baselinesPerClient = 1 } })
+
+	local single = Baseline.new()
+
+	single.keep(bob, combat, "s1", 1)
+
+	check("over a limit of one the second is refused", not single.keep(bob, combat, "s2", 2))
+	equals("and said", #reported, 3)
+
+	single.drop(bob, combat, "s1")
+	equals("dropping the only one leaves nothing held", single.held(bob), 0)
+
+	single.keep(bob, combat, "s1", 1)
+
+	check("and the next crossing is refused", not single.keep(bob, combat, "s2", 2))
+	equals("and said again", #reported, 4)
 
 	Config.reset()
 	Observer.reset()

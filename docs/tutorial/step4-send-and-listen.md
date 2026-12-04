@@ -92,7 +92,7 @@ and the client
 
 <!-- docs:play client -->
 ```text
-slot 12 was not sent: ReplicatedStorage.rbxts_include.node_modules.@rbxts.netweave.src.codec.Serdes:665: [netweave] 12 is outside the declared range 0..9
+slot 12 was not sent: ReplicatedStorage.rbxts_include.node_modules.@rbxts.netweave.src.codec.Serdes:1163: [netweave] field "slot": 12 is outside the declared range 0..9
 equipped primary 101
 ```
 

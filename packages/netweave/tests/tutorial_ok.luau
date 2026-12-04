@@ -50,7 +50,7 @@ local _text = t.string(0, 32)
 local _weapon = t.enum({ primary = true, secondary = true })
 local _maybe = t.optional(t.u16)
 local _list = t.array(t.u8, 0, 8)
-local _byName = t.map(t.string(1, 16), t.u8)
+local _byName = t.map(t.string(1, 16), t.u8, 0, 32)
 local _position = t.vector3
 local _placed = t.vector3(t.i16(-2048, 2048))
 local _direction = t.unitVector3
@@ -157,11 +157,14 @@ end)
 	and a function type is contravariant in its parameters, so a check taking `unknown` is usable
 	wherever one taking `Equip` is wanted and `nw.all(policy.alive, policy.ownsSlot)` composes.
 
-	`any` is the one spelling still to avoid **inside `nw.all`**, and that is Luau rather than
+	~~`any` is the one spelling still to avoid **inside `nw.all`**, and that is Luau rather than
 	netweave. Measured while closing item 43 and D-8: as a channel's only policy it is clean now,
 	and composed through `nw.all` it still reaches the class type function as `*error-type*` — with
 	two healthy siblings in the same namespace, thirteen diagnostics, three of them the siblings'
-	own views. `unknown` is clean in both positions.
+	own views. `unknown` is clean in both positions.~~ **`any` composes too, since the M6 audit**
+	(`M6-38`): `nw.all` takes each member as its own generic and `Policy.Composed` steps over the
+	ones that ask nothing, so a check written `function()` — a `Policy<any>` — sits beside a typed
+	one. `tests/api_ok.luau` holds both spellings; `unknown` stays the word this tutorial writes.
 ]]
 
 policy.ownsSlot = nw.policy(function(config)
@@ -355,9 +358,21 @@ end)
 
 stop()
 
+--[[ An observer must not yield (`DESIGN-API.md` §9.2): the slow work waits on a thread of its own,
+     with copies of the fields, because the record is refilled by the next report. ]]
+local function saveRefusal(_channel: string, _stage: string, _reason: string) end
+
+local stopSaving = nw.observe(function(rejection)
+	task.spawn(saveRefusal, rejection.channel, rejection.stage, rejection.reason)
+end)
+
+stopSaving()
+
 local seen = nw.diagnostics()
 local _total: number = seen.total
 local _count: number = seen.channels["combat.equip"].authorize.count
+
+nw.configure({ rules = { authorize = "warn" } })
 
 nw.configure({
 	rules = { authorize = "warn", budget = "off" },
@@ -387,6 +402,18 @@ world[1].gold = 480
 
 vault.client.inventory:listen(function(subject, value)
 	held[subject] = value
+end)
+
+--[[ The step's second spelling, which reads a field and so has to check first: `value` is the
+     payload or `nil`. A second `:listen` on one channel would raise if this file ran, and it does
+     not — the step says to write one or the other. ]]
+vault.client.inventory:listen(function(subject, value)
+	if value == nil then
+		held[subject] = nil
+		return
+	end
+
+	print(subject, value.gold)
 end)
 
 -- ---------------------------------------------------------------------------------------------
@@ -443,7 +470,13 @@ local _heading = t.quantized(-180, 180, 0.25)
 local _three = t.enum({ primary = true, secondary = true, melee = true })
 local _defaulted = t.optional(t.u8, 16)
 local _version = t.literal("v3")
+local _counted = t.map(t.string(1, 16), t.u8)
+local _capped = t.map(t.string(1, 16), t.u8, 0, 32)
 local _entries = t.set(t.string(1, 16))
+local _few = t.set(t.u16, 0, 8)
+local _everySlot = t.map(t.enum({ head = true, body = true, feet = true }), t.u16, 3)
+local _sided = t.map(t.boolean, t.u8)
+local _digits = t.set(t.u8(1, 10))
 local _named = t.string(1, 20, { utf8 = true, charset = "%w_" })
 local _shaped = t.string(1, 20, { pattern = "%a+%d?" })
 local _exact = t.array(t.u8, 100)
@@ -479,6 +512,11 @@ local function equipFor(_player: Player, _chosen: nw.Trusted<Equip>) end
 
 combat.server.equip:listen(function(ctx, chosen)
 	equipFor(ctx.player, chosen)
+
+	--[[ Step 9 said a handler's `ctx.player` was `unknown` long after the views were typed with
+	     `Context.Ctx` (issue 13). The annotation is the claim: against an `unknown` player this line
+	     is a diagnostic, where a bare `local player = ctx.player` would not be. ]]
+	local _sender: Player = ctx.player
 end)
 
 combat.server.openedMenu:listen(function(_ctx, opened)
@@ -500,6 +538,19 @@ policy.nearSpawn = nw.policy(function()
 		return nearSpawn(ctx) and nw.allow() or nw.deny("too far from spawn")
 	end
 end)
+
+--[[ Step 9 told a game not to name `t.PayloadOf` in a policy's request, which stopped being true
+     at `PLAN-M5` phase 1 (issue 13). Everything `combat` composes pairs an alias-typed check with
+     the payload-agnostic `alive`, so nothing above puts two alias-typed checks through one
+     `nw.all` — the shape the old advice was about. This does: a table field written with the
+     `and ... or` idiom, and a factory that takes `config`. ]]
+local _aliased = nw.namespace("aliased", {
+	equip = nw.command({
+		data = Equip,
+		rate = 5,
+		authorize = nw.all(policy.nearSpawn, policy.ownsSlot({ slots = 3 })),
+	}),
+})
 
 local Shot = t.struct({ origin = t.vector3, seq = t.u16 })
 type Shot = t.PayloadOf<typeof(Shot)>

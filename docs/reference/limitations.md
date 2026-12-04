@@ -64,6 +64,12 @@ also when it is not.
 `t.instance("Part", { descendantOf: Workspace })` has no
 type notation. The field is written with `types.*`.
 
+### A map written as a type has no count
+
+`t.map(k, v, 0, 32)` and `t.set(x, 0, 32)` say how many entries a table holds. `Map<K, V>` and
+`Set<T>` in `schema<T>()` have no notation for it, so such a map is measured for one entry for each
+value its key can take, up to 65535. The field is written with `types.*` to give it a count.
+
 ### Other transformers
 
 Building together with another transformer or another library's
@@ -79,39 +85,25 @@ TypeScript accepts these, and netweave raises:
   when the channel is declared.
 - `t.map(t.literal("a"), ...)`: a literal as a map key or a set element. It raises when the channel
   is declared.
+- `t.map(t.boolean, t.u8, 3)`: a map or a set declared with more entries than its key has values. It
+  raises when the channel is declared.
 - `t.unitVector3(t.u8)`: a whole-number component for a direction. It raises when the channel is
   declared.
 - `rate: 0`, a negative rate or `math.huge`. It raises when the channel is declared.
 - A replicated value handed to a function whose parameter has writable fields: the value is frozen,
   and the write raises.
 
-## Open issues of netweave
+## Of netweave itself
 
-netweave for roblox-ts runs the Luau of netweave itself, at commit `d9f6185` with two patches, the
-fixes for netweave#10 and netweave#15 in the second table. The issues of the first table are open
-in netweave's repository, and a roblox-ts game meets them as a Luau game does. Both tables are in
-the order of the issue numbers.
+netweave for roblox-ts runs the Luau of netweave itself: netweave 1.0.0-beta.1, commit `d478226`,
+with nothing changed. A roblox-ts game meets what that version does as a Luau game does. It closed
+the issues this page listed before, netweave#2 to netweave#15.
 
-A row concerns a game that meets what the row describes. The words of netweave's internals a row
-uses, such as `protocol`, hello or the seal, are explained in the issue it links.
+### An instance the receiver cannot see
 
-| Issue | What happens |
-|---|---|
-| [netweave#2](https://github.com/Hawakiki/netweave/issues/2) | `limits.unreliableBytes` is documented as the largest unreliable payload, and is held against the whole packet: the payload with its version byte and channel id in front, and its length and instance count where it has them. |
-| [netweave#3](https://github.com/Hawakiki/netweave/issues/3) | `t.map` and `t.set` cannot declare how many entries they hold, so the ceiling of a channel that carries one is always worked out for 65535 entries. |
-| [netweave#4](https://github.com/Hawakiki/netweave/issues/4) | A channel with a length prefix can carry at most 16383 bytes in one value. A larger value of a type that declares more, such as an unbounded `t.string`, raises when it is sent. This one was read from the code and not measured. |
-| [netweave#5](https://github.com/Hawakiki/netweave/issues/5) | An Instance the receiving side cannot see, such as a Part in `ServerStorage` sent to a client, is lost together with every packet after it in the same batch, and the receiver's console prints a refusal at `parse`: `instance count runs past the sidecar`. An honest client can cause it, by sending or being sent an instance the other side does not have. Seen in Studio as well as in the checks. |
-| [netweave#6](https://github.com/Hawakiki/netweave/issues/6) | A query that no handler answers is not reported on the server at any stage, though netweave's documentation of `Observer`, the function that [`nw.observe`](../tutorial/step5-refusals.md#the-observer) attaches, says the server has reported it. |
-| [netweave#7](https://github.com/Hawakiki/netweave/issues/7) | `Rejection.bytes` and `Tally.bytes` are documented as the size of the payload, and count from the channel id. |
-| [netweave#9](https://github.com/Hawakiki/netweave/issues/9) | A proposal to widen netweave's faster encoding path to structs that mix flags with numbers. Generating encoders at build time was measured for these packages and put on hold until that issue is decided. |
-| [netweave#11](https://github.com/Hawakiki/netweave/issues/11) | When two builds declare different namespaces, the client is refused at `protocol` as it should be, and the reason can name the wrong namespace. It happens when one namespace's name is another's followed by a character that sorts before `.`, such as `-` in `a` and `a-b`. |
-
-These are open in netweave and do not reach a roblox-ts game the same way:
-
-| Issue | In these packages |
-|---|---|
-| [netweave#8](https://github.com/Hawakiki/netweave/issues/8) | netweave's own types let the result of `nw.all` be configured, and calling it always raises. In `@rbxts/netweave` the result cannot be called. |
-| [netweave#10](https://github.com/Hawakiki/netweave/issues/10) | A client that called `nw.protocol()` or `nw.signature()` before its first packet never said hello, so a server on another build decoded its payloads as the wrong channels. `@rbxts/netweave` carries the fix as a patch (`0001-hello-after-early-seal`). |
-| [netweave#12](https://github.com/Hawakiki/netweave/issues/12) | netweave's Luau types say a replicated client listener always receives a value, and it receives `nil` when a subject goes away. In `@rbxts/netweave` the value is typed with `undefined`, as [Step 6 of the tutorial](../tutorial/step6-replicate.md) shows. |
-| [netweave#13](https://github.com/Hawakiki/netweave/issues/13) | Five places in netweave's own documentation say what its code does not do, two of them in its Step 5: that `authorize` refusals are printed by default, and that an observer replaces the console output. These pages say what the code does: [Step 5 of the tutorial](../tutorial/step5-refusals.md) turns `authorize` on, and an observer is in addition to the console. |
-| [netweave#15](https://github.com/Hawakiki/netweave/issues/15) | Requiring netweave in Studio's Edit mode, where a unit test runner runs, waited 30 seconds for remotes that no server creates and then raised. `@rbxts/netweave` carries the fix as a patch (`0002-no-transport-in-edit-mode`): in Edit mode the require returns at once, channels are declared and handlers attached, and `send`, `invoke`, `publish` and `broadcast` raise `needs a transport, and none is installed`. |
+An Instance the receiving side cannot see, such as a Part in `ServerStorage` or a Part streamed out
+for that client, arrives as a hole. The packet that names it is refused at `parse`, with a reason
+that starts with `missing instance`, also when the field is optional. The other packets of the same
+batch arrive. On a replicated channel the client keeps what it last had for that key, as [Step 6 of
+the tutorial](../tutorial/step6-replicate.md) says. An honest client can cause it, by sending or
+being sent an instance the other side does not have.

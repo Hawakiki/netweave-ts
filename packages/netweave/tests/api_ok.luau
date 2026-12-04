@@ -273,8 +273,120 @@ vault.client.inventory:listen(function(subject, value)
 
 	     Both are typed from the declaration: `subject` is `t.u16`'s payload and `value` is `data`'s.
 	     Before `ReplicateSubject` existed this signature took one argument at analysis and was
-	     handed two at runtime, so `value` here was the id. ]]
+	     handed two at runtime, so `value` here was the id.
+
+	     And `value` is `data`'s payload **or `nil`**, which is the subject going away. The check is
+	     what the type asks for: without it the two reads below are diagnostics, and
+	     `tests/replicate_reject.luau` pins that they are. ]]
+	if value == nil then
+		return
+	end
+
 	local _total: number = subject + value.hp + value.gold
+end)
+
+--[[ The same listener with its parameters written out, which is how a game names them. The optional
+     has to be in the annotation: a handler that asks for the bare payload is one the runtime would
+     hand `nil` to, and the rejection file's second case is that spelling. A second namespace because
+     a channel has one handler. ]]
+local mirror = nw.namespace("mirror", {
+	inventory = nw.replicate({
+		subject = t.u16,
+		data = t.struct({ hp = t.u8, gold = t.u16 }),
+		audience = nw.audience.owner,
+		store = nw.store.of(held),
+	}),
+})
+
+mirror.client.inventory:listen(function(subject: number, value: { hp: number, gold: number }?)
+	local _hp: number = if value then value.hp else subject
+end)
+
+--[[
+	**Every kind a subject may be, declared and listened to** (`PLAN-M6` D-17).
+
+	`nw.replicate` refuses a `subject` whose decoded value is a new key on every packet — a struct, a
+	buffer, a `t.vector3` — and `tests/api_reject.luau` holds one case per refused family. This is
+	the half that has to stay legal, and it is here for the reason every `_ok` half is: the refusal
+	is a list of what may pass, so a list that lost an entry would refuse a declaration that works,
+	and a rejection file cannot see that. Each listener annotates its subject, so a kind that was
+	let through as `any` would still fail here.
+]]
+local Zone = t.enum({ lobby = true, arena = true })
+local stock: { [any]: { hp: number } } = {}
+
+local keyed = nw.namespace("keyed", {
+	byName = nw.replicate({
+		subject = t.string(1, 32),
+		data = t.struct({ hp = t.u8 }),
+		audience = nw.audience.everyone,
+		store = nw.store.of(stock),
+	}),
+	byFlag = nw.replicate({
+		subject = t.boolean,
+		data = t.struct({ hp = t.u8 }),
+		audience = nw.audience.everyone,
+		store = nw.store.of(stock),
+	}),
+	byZone = nw.replicate({
+		subject = Zone,
+		data = t.struct({ hp = t.u8 }),
+		audience = nw.audience.everyone,
+		store = nw.store.of(stock),
+	}),
+	--[[ One subject, and no bytes to name it. ]]
+	theWorld = nw.replicate({
+		subject = t.literal("world"),
+		data = t.struct({ hp = t.u8 }),
+		audience = nw.audience.everyone,
+		store = nw.store.of(stock),
+	}),
+	byInstance = nw.replicate({
+		subject = t.instance,
+		data = t.struct({ hp = t.u8 }),
+		audience = nw.audience.everyone,
+		store = nw.store.of(stock),
+	}),
+	byPlayer = nw.replicate({
+		subject = t.player,
+		data = t.struct({ hp = t.u8 }),
+		audience = nw.audience.owner,
+		store = nw.store.of(stock),
+	}),
+	byFloat = nw.replicate({
+		subject = t.f32,
+		data = t.struct({ hp = t.u8 }),
+		audience = nw.audience.everyone,
+		store = nw.store.of(stock),
+	}),
+})
+
+keyed.client.byName:listen(function(subject: string, _value: { hp: number }?)
+	local _length: number = #subject
+end)
+
+keyed.client.byFlag:listen(function(subject: boolean, _value: { hp: number }?)
+	local _negated: boolean = not subject
+end)
+
+keyed.client.byZone:listen(function(subject: "lobby" | "arena", _value: { hp: number }?)
+	local _zone: string = subject
+end)
+
+keyed.client.theWorld:listen(function(subject: string, _value: { hp: number }?)
+	local _only: string = subject
+end)
+
+keyed.client.byInstance:listen(function(subject: Instance, _value: { hp: number }?)
+	local _name: string = subject.Name
+end)
+
+keyed.client.byPlayer:listen(function(subject: Player, _value: { hp: number }?)
+	local _id: number = subject.UserId
+end)
+
+keyed.client.byFloat:listen(function(subject: number, _value: { hp: number }?)
+	local _next: number = subject + 1
 end)
 
 --[[
@@ -439,14 +551,46 @@ end
 
 type Kit = { primary: number }
 
---[[ `nw.Policy<T>`: the return of `nw.policy` and of `nw.all`, and the type of `authorize`. ]]
+--[[ `nw.Policy<T>`: the return of `nw.policy`, attachable bare or called with its options. ]]
 local canEquip: nw.Policy<Kit> = nw.policy(function()
 	return function(_ctx: nw.Ctx, request: Kit)
 		return if request.primary > 0 then nw.allow(request) else nw.deny("nothing equipped")
 	end
 end)
 
-local _both: nw.Policy<Kit> = nw.all(canEquip, canEquip)
+--[[
+	`nw.Configured<T>`: the return of `nw.all` and of a policy called with its options, and what
+	`authorize` takes (issue #8). It is `nw.Policy<T>` without the call, so every use below is one
+	that does not need it: named, composed again, held by a parameter in either form, and attached.
+	`tests/api_reject.luau` holds the call.
+]]
+local both: nw.Configured<Kit> = nw.all(canEquip, canEquip)
+local withOptions: nw.Configured<Kit> = canEquip({ slots = 3 })
+local _nested: nw.Configured<Kit> = nw.all(both, withOptions, canEquip)
+local _bareIsOne: nw.Configured<Kit> = canEquip
+
+local function guardedBy(_policy: nw.Configured<Kit>) end
+
+guardedBy(both)
+guardedBy(withOptions)
+guardedBy(canEquip)
+
+local kits = nw.namespace("kits", {
+	equip = nw.command({ data = t.struct({ primary = t.u8 }), rate = 5, authorize = both }),
+	swap = nw.command({
+		data = t.struct({ primary = t.u8 }),
+		rate = 5,
+		authorize = nw.all(both, withOptions),
+	}),
+})
+
+kits.server.equip:listen(function(_ctx, kit)
+	local _primary: number = kit.primary
+end)
+
+kits.server.swap:listen(function(_ctx, kit)
+	local _primary: number = kit.primary
+end)
 
 --[[ `nw.Check<T>` and `nw.Factory<T>`: the two halves before `nw.policy` wraps them, for a game that
      keeps them as values — a factory in one module, the wrapping in the declaration file. ]]
@@ -495,5 +639,198 @@ for _, row: nw.Described in nw.config.describe() do
 	local _rule: string = row.rule
 	local _now: nw.Severity = row.severity
 end
+
+-- ---------------------------------------------------------------------------------------------
+-- M6 audit, phase 2: what the tightened type functions still have to take
+-- ---------------------------------------------------------------------------------------------
+
+--[[
+	**A policy that names no request composes with one that does** (`M6-38`; the other half of M4
+	finding 43, which `DESIGN-API.md` recorded as gone).
+
+	`nw.all` was `<T>(...Configured<T>) -> Configured<T>`, and a check written `function()` or
+	`function(ctx)` — the natural spelling of a rule that reads only the context — makes `nw.policy`
+	infer `Policy<any>`. `any` beside a real payload solved `T` as `*error-type* | Payload`, and the
+	declaration failed with "Type functions do not currently support types of the form
+	'*error-type*'", which names nothing the author wrote. `nw.all` takes each member as its own
+	generic now and `Policy.Composed` folds the requests, stepping over the members that ask
+	nothing. Every spelling below was that diagnostic.
+]]
+type MenuRequest = { screen: number }
+
+local MenuSchema = t.struct({ screen = t.u8 })
+
+local noParameters = nw.policy(function()
+	return function()
+		return nw.allow()
+	end
+end)
+
+local contextOnly = nw.policy(function()
+	return function(ctx: nw.Ctx)
+		return ctx.character and nw.allow() or nw.deny("no character")
+	end
+end)
+
+local forMenu = nw.policy(function()
+	return function(_ctx: nw.Ctx, request: MenuRequest)
+		return request.screen < 9 and nw.allow() or nw.deny("no such screen")
+	end
+end)
+
+local withinReach = nw.policy(function(config: { studs: number })
+	return function(_ctx: nw.Ctx, request: MenuRequest)
+		return request.screen < config.studs and nw.allow() or nw.deny("too far")
+	end
+end)
+
+local menus = nw.namespace("menus", {
+	first = nw.command({ data = MenuSchema, rate = 5, authorize = nw.all(noParameters, forMenu) }),
+	second = nw.command({ data = MenuSchema, rate = 5, authorize = nw.all(forMenu, contextOnly) }),
+	third = nw.command({ data = MenuSchema, rate = 5, authorize = nw.all(contextOnly, noParameters) }),
+	nested = nw.command({
+		data = MenuSchema,
+		rate = 5,
+		authorize = nw.all(nw.all(noParameters, forMenu), withinReach({ studs = 4 })),
+	}),
+	asked = nw.query({
+		args = MenuSchema,
+		returns = MenuSchema,
+		rate = 2,
+		timeout = 5,
+		authorize = nw.all(contextOnly, forMenu),
+	}),
+})
+
+menus.server.first:listen(function(_ctx, request)
+	local _screen: number = request.screen
+end)
+
+menus.server.nested:listen(function(_ctx, request)
+	local _held: nw.Trusted<MenuRequest> = request
+end)
+
+--[[ And the composition is still typed by the members that named a request: this is the line that
+     notices if `Composed` starts answering `any` for everything. ]]
+local _forMenus: nw.Configured<MenuRequest> = nw.all(noParameters, forMenu, contextOnly)
+
+--[[
+	**A policy is held against the channel it is attached to, and the right ones still attach**
+	(`M6-35`). The comparison is by what the check may read, so each of these is a policy for a
+	`{ screen: number }` channel: the payload itself, the payload under either brand, the payload
+	named through its schema, a request that reads fewer fields than the channel carries, one that
+	reads a field as optional, and one that asks nothing.
+]]
+local brandedRequest = nw.policy(function()
+	return function(_ctx: nw.Ctx, request: nw.Untrusted<MenuRequest>)
+		return request.screen < 9 and nw.allow() or nw.deny("no such screen")
+	end
+end)
+
+local namedBySchema = nw.policy(function()
+	return function(_ctx: nw.Ctx, request: t.PayloadOf<typeof(MenuSchema)>)
+		return request.screen < 9 and nw.allow() or nw.deny("no such screen")
+	end
+end)
+
+local readsLess = nw.policy(function()
+	return function(_ctx: nw.Ctx, request: { read screen: number })
+		return request.screen < 9 and nw.allow() or nw.deny("no such screen")
+	end
+end)
+
+local readsOptional = nw.policy(function()
+	return function(_ctx: nw.Ctx, request: { screen: number?, tab: number? })
+		return (request.screen or 0) < 9 and nw.allow() or nw.deny("no such screen")
+	end
+end)
+
+local WideSchema = t.struct({ screen = t.u8, tab = t.u8, note = t.optional(t.string(0, 16)) })
+
+local _bound = {
+	payload = nw.command({ data = MenuSchema, rate = 5, authorize = forMenu }),
+	branded = nw.command({ data = MenuSchema, rate = 5, authorize = brandedRequest }),
+	schema = nw.command({ data = MenuSchema, rate = 5, authorize = namedBySchema }),
+	fewer = nw.command({ data = WideSchema, rate = 5, authorize = readsLess }),
+	optional = nw.command({ data = WideSchema, rate = 5, authorize = readsOptional }),
+	subset = nw.command({ data = WideSchema, rate = 5, authorize = forMenu }),
+	nothing = nw.command({ data = WideSchema, rate = 5, authorize = agnostic }),
+	configured = nw.command({ data = MenuSchema, rate = 5, authorize = withinReach({ studs = 4 }) }),
+	query = nw.query({ args = MenuSchema, returns = WideSchema, rate = 2, timeout = 5, authorize = forMenu }),
+	primitive = nw.command({
+		data = t.u8,
+		rate = 5,
+		authorize = nw.policy(function()
+			return function(_ctx: nw.Ctx, request: number)
+				return request < 9 and nw.allow() or nw.deny("too high")
+			end
+		end),
+	}),
+	list = nw.command({
+		data = t.array(MenuSchema, 0, 4),
+		rate = 5,
+		authorize = nw.policy(function()
+			return function(_ctx: nw.Ctx, request: { MenuRequest })
+				return #request < 4 and nw.allow() or nw.deny("too many")
+			end
+		end),
+	}),
+}
+
+--[[
+	**An audience chosen between two real ones is an audience** (`M6-38`, the other half of M4
+	finding 40). The runtime always took this; analysis failed it with `type.readproperty: expected
+	self to be a table`. It is `"subset"` to the type — not provably everyone — so the channel
+	publishes and has no `broadcast`, which `tests/api_reject.luau` holds.
+]]
+local hardMode = math.random() > 0.5
+
+local chosen = nw.namespace("chosen", {
+	scores = nw.state({
+		data = MenuSchema,
+		audience = if hardMode then nw.audience.everyone else nw.audience.owner,
+	}),
+	always = nw.event({
+		data = MenuSchema,
+		audience = if hardMode then nw.audience.everyone else nw.audience.everyone,
+	}),
+})
+
+chosen.server.scores:publish(nil :: any, { screen = 1 })
+chosen.server.always:broadcast({ screen = 1 })
+
+--[[ And one that was built elsewhere and annotated: the type says less than the value, and the
+     channel is typed by what the type says. ]]
+local scoped: nw.Audience<"subset"> = nw.audience.nearby(40)
+local _annotated = nw.state({ data = MenuSchema, audience = scoped })
+
+--[[
+	**A store that is an object is still a store** (`M6-37`, and the first version of its fix).
+	`ReplicatePayload` asks a plain table for `subjects` and `read`, which is what refuses
+	`store = {}`. An object answers both through its class's `__index`, which a type function's
+	`readproperty` does not follow — so the check as first written refused this declaration, which
+	loads. Anything with a metatable is left to the load-time check.
+]]
+local Ledger = {}
+Ledger.__index = Ledger
+
+function Ledger.new()
+	return setmetatable({ rows = {} :: { [number]: MenuRequest } }, Ledger)
+end
+
+function Ledger.subjects(): { any }
+	return {}
+end
+
+function Ledger.read(_subject: any): any
+	return nil
+end
+
+local _fromAnObject = nw.replicate({
+	subject = t.u16,
+	data = MenuSchema,
+	audience = nw.audience.owner,
+	store = Ledger.new(),
+})
 
 return nil

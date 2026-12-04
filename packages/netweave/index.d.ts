@@ -5,8 +5,8 @@
 
 	What the original exports and this file leaves out, on purpose:
 
-	  - `nw.internal`, `nw.types.isType`, and every member of `nw.config` but `snapshot` and `describe`.
-	    They are the library's own seams; a game that reaches for one has left the contract.
+	  - `nw.internal`, `nw.types.isType` and `nw.audience.isAudience`. They are the library's own
+	    seams; a game that reaches for one has left the contract.
 	  - `Descriptor` and `Encoding`. A schema is opaque here, so there is no record to name.
 	  - `OptionalPayload`, `ArrayPayload`, `MapPayload`, `StructPayload`, `UnionPayload`, `EnumPayload`.
 	    Luau needs a type function to project each payload; TypeScript infers them.
@@ -701,13 +701,19 @@ declare namespace nw {
 				? Forbidden<"An array of optionals needs an exact length, because a list with holes has no length Luau agrees on.">
 				: Type<PayloadOf<D>[]>;
 		};
-		/** Key and value pairs. */
+		/**
+		 * Key and value pairs. The entries it holds are read as the length of `t.array` is: `min` alone is
+		 * exactly that many, `min` and `max` are a range, and 0..65535 when omitted. A key of few values,
+		 * a boolean, an enum or a small whole-number range, bounds the map by itself.
+		 */
 		readonly map: <K extends AnyType, V extends AnyType>(
 			key: K & MapKey<K>,
 			value: V,
+			min?: number,
+			max?: number,
 		) => Type<Map<PayloadOf<K>, PayloadOf<V>>>;
-		/** A set of values: its count and its entries, and no more. */
-		readonly set: <E extends AnyType>(element: E & MapKey<E>) => Type<Set<PayloadOf<E>>>;
+		/** A set of values: its count and its entries, and no more. `min` and `max` are read as `t.map` reads them. */
+		readonly set: <E extends AnyType>(element: E & MapKey<E>, min?: number, max?: number) => Type<Set<PayloadOf<E>>>;
 		/** A record. Fields are written in name order, so the order they are declared in is free. */
 		readonly struct: <F extends Record<string, AnyType>>(
 			fields: NonEmpty<F, "A struct needs at least one field.">,
@@ -1226,7 +1232,7 @@ declare namespace nw {
 		readonly queueCapacity?: number;
 		/** Decoded packets held while a batch is read. Server only. */
 		readonly pendingPerBatch?: number;
-		/** The largest unreliable payload that will be sent. Lowerable from 908, never raisable. */
+		/** The largest unreliable packet that will be sent: the payload with its version byte, channel id and frame. Lowerable from 908, never raisable. */
 		readonly unreliableBytes?: number;
 		/** How many times the console prints one channel and stage before it goes quiet. */
 		readonly repeatsPerDiagnostic?: number;

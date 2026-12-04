@@ -82,14 +82,14 @@ refused. There is one for each stage a packet can be refused at, and `rateUnboun
 | `parse` | `"warn"` | bytes that did not decode against the channel's schema |
 | `budget` | `"warn"` | a sender over the channel's declared rate |
 | `authorize` | `"off"` | a policy refused the payload |
-| `handler` | `"error"` | the game's own handler threw |
-| `queue` | `"warn"` | a channel with no listener overflowed its queue |
+| `handler` | `"error"` | the game's own handler threw, or an nw.observe callback yielded or first raised |
+| `queue` | `"warn"` | a channel with no listener overflowed its queue, or a query arrived with no handler |
 | `protocol` | `"error"` | a peer joined on a different set of channel definitions |
 | `send` | `"warn"` | an outgoing payload was refused before it left |
-| `query` | `"warn"` | a call came back without an answer |
+| `query` | `"warn"` | a call came back without an answer; on a server, a repeated call id or a player at callsInFlight |
 | `direction` | `"error"` | a peer sent on a channel it is the receiver of |
 | `replicate` | `"warn"` | a replicated channel is holding more baselines than its limit allows |
-| `rateUnbounded` | `"warn"` | a rate large enough that it cannot bind |
+| `rateUnbounded` | `"warn"` | a rate or burst large enough that it cannot bind |
 
 A limit is a number inside its range.
 

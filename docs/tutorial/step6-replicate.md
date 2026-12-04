@@ -114,9 +114,11 @@ before changing it, as deep as you change it.
 `nw.configure` apply to it, `baselinesPerClient` and `resyncTicks`;
 [Settings and versions](../reference/configuration.md) has what each bounds.
 
-A value that holds an instance has a known problem. An instance that does not exist on the
-receiving side arrives as a hole, and the rest of the same batch is then dropped (netweave issue
-#5). Prefer an id or a name to an instance that some clients may not have.
+A value that holds an instance does not reach a client that cannot see the instance, one in
+`ServerStorage` or one streamed out. The client refuses that change at `parse` as a
+`missing instance`, and its listener keeps the value it last had for the key until a value arrives
+whose instances it can all see. Prefer an id or a name to an instance that some clients may not
+have.
 
 ### What does not compile
 

@@ -177,17 +177,15 @@ export function cost(action: Action): number {
 
 908 bytes, or less where `nw.configure` lowers `limits.unreliableBytes`. It is held against the
 whole packet: the value, a version byte, the channel id, and the length and instance count where the
-value has them (netweave issue #2 is that
-the documentation of netweave says "payload"). The build reports a channel that can be over, as
+value has them. The build reports a channel that can be over, as
 above, when it can read the channel's type where it is declared. netweave also checks every
 unreliable packet as it is sent, and does not send one over the limit.
 
-A `Map` or a `Set` cannot say how many entries it holds, so its size is worked out for the most it
-could hold (netweave issue #3). The build counts the values its key can take instead, so a
-`Map<"a" | "b", nw.u8>` fits in an unreliable channel and a `Map<nw.u16, nw.u8>` does not.
-
-A value sent with a length in front can be at most 16383 bytes. A larger one raises when it is
-sent, on a reliable channel too (netweave issue #4, read from the code and not measured).
+A `Map` or a `Set` written as a type cannot say how many entries it holds, so its size is worked
+out for the most it could hold. That is one entry for each value its key can take, so a
+`Map<"a" | "b", nw.u8>` fits in an unreliable channel and a `Map<nw.u16, nw.u8>` does not. Written
+with `types.*` a map or a set takes a count, as a list takes a length: `t.map(t.u16, t.u8, 0, 32)`
+holds 32 entries at most.
 
 ### What is refused, and where
 

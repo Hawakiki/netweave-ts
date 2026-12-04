@@ -309,8 +309,8 @@ The lines of one window can come in another order.
 ### Ids and not instances
 
 Everything that is sent or stored names a player by `UserId`, and not by the `Player` instance. An
-instance that does not exist on the receiving side arrives as a hole, and the rest of the batch it
-came in is dropped ([netweave issue #5](https://github.com/Hawakiki/netweave/issues/5)). The
+instance that does not exist on the receiving side arrives as a hole, and the packet it came in is
+refused at `parse` as a `missing instance`. The
 instance of a player who left while a trade was open would be one. `nameOf` and `partiesOf` turn an
 id back into a player who is still here.
 

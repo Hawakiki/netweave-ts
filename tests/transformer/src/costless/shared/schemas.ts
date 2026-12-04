@@ -2,7 +2,7 @@ import nw, { types as t } from "@rbxts/netweave";
 import { schema } from "@rbxts/netweave/macros";
 
 /*
-	A list or a map that counts entries which cost nothing, and ones that look alike and are fine.
+	A list or a map whose entries cost nothing, and ones that look alike and are fine.
 
 	netweave raises on the first kind where a channel is made of one, and the build has to say so
 	first, at the type or the `types.*` call that says the list (tools/check-transformer.mjs
@@ -93,6 +93,23 @@ export const unrolled = t.array(t.array(t.literal(true), 3)); // expect: netweav
 export const byName = t.map(t.enum({ only: true }), t.string(0, 0)); // expect: netweave costless.byName: data is a map of t.enum({ only: true }) to t.string(0, 0), which together cost nothing
 // | such a set has one entry at most; give the element something that tells one entry from another
 export const group = t.struct({ group: t.set(t.enum({ only: true })) }); // expect: netweave costless.group: group is a set of t.enum({ only: true }), which costs nothing
+// A list, a map or a set that can only be empty costs nothing, whatever it would hold.
+// | send the count itself, as nw.u16, or give the element something that tells one entry from another; a list of exact length, nw.List<T, 4>, is allowed
+export const emptied = schema<{ rows: nw.List<string, 0>[] }>(); // expect: netweave costless.emptied: rows is a list of nw.List<string, 0>, which costs nothing
+// | send the count itself, as t.u16, or give the element something that tells one entry from another; a list of exact length, t.array(x, 4), is allowed
+export const noLists = t.array(t.array(t.string, 0)); // expect: netweave costless.noLists: data is a list of t.array(t.string, 0), which costs nothing
+// | send the count itself, as t.u16, or give the element something that tells one entry from another; a list of exact length, t.array(x, 4), is allowed
+export const noSets = t.array(t.set(t.u16, 0, 0)); // expect: netweave costless.noSets: data is a list of t.set(t.u16, 0, 0), which costs nothing
+// | such a map has one entry at most; give the key something that tells one entry from another
+export const noMaps = t.map(t.string(0, 0), t.map(t.u8, t.u8, 0)); // expect: netweave costless.noMaps: data is a map of t.string(0, 0) to t.map(t.u8, t.u8, 0), which together cost nothing on the wire, so 2 bytes from a peer could claim 65535 entries
+// A map and a set of an exact count send no count, and entries that cost nothing then leave nothing at all.
+// | such a map has one entry at most; give the key something that tells one entry from another
+export const onePair = t.map(t.enum({ only: true }), t.literal(1), 1); // expect: netweave costless.onePair: data is a map of t.enum({ only: true }) to t.literal(1), which together cost nothing on the wire, so a map of exactly 1 entry says nothing. netweave raises on this declaration when its module loads
+// | such a set has one entry at most; give the element something that tells one entry from another
+export const twoBlanks = t.struct({ names: t.set(t.string(0, 0), 2) }); // expect: netweave costless.twoBlanks: names is a set of t.string(0, 0), which costs nothing on the wire, so a set of exactly 2 entries says nothing
+// A count that is a range is sent, in one byte here.
+// | such a set has one entry at most; give the element something that tells one entry from another
+export const fewNames = t.set(t.enum({ only: true }), 0, 8); // expect: netweave costless.fewNames: data is a set of t.enum({ only: true }), which costs nothing on the wire, so 1 byte from a peer could claim 8 entries
 // A type inside what is written by hand: the list is the type's.
 // | send the count itself, as nw.u16, or give the element something that tells one entry from another; a list of exact length, nw.List<T, 4>, is allowed
 export const mixed = t.struct({ inner: schema<MachineKind[]>(), seq: t.u8 }); // expect: netweave costless.mixed: inner is a list of MachineKind ("drill"), which costs nothing
@@ -116,3 +133,11 @@ export const byKindName = schema<{ byKind: ReadonlyMap<nw.Enum<MachineKind>, nw.
 export const ids = t.set(t.u8);
 /* A string that may be empty and may not be. */
 export const words = t.array(t.string(0, 1));
+/* A list of exact length zero is nothing on the wire, with an element that takes a flag too, and nothing counts it here. */
+export const none = t.struct({ flags: t.array(t.boolean, 0), seq: t.u8 });
+export const noneTyped = schema<{ rows: nw.List<string, 0>; seq: nw.u8 }>();
+/* A map that can only be empty is declared where no list or map counts it. */
+export const emptyMap = t.map(t.u8, t.u8, 0);
+/* A map and a set that say how many entries they hold: an exact count the key reaches, and a range. */
+export const bothFlags = t.map(t.boolean, t.u8, 2);
+export const someIds = t.set(t.u16, 0, 8);

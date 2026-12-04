@@ -174,11 +174,16 @@ export class Schemas {
 					const bounds = args.slice(1).map(number);
 					return sizes.array(inner(args[0]), bounds[0], bounds[1]);
 				}
-				case "map":
-					return sizes.map(inner(args[0]), inner(args[1]));
-				case "set":
+				/* After the key and the value, or the element, come the entries it holds: none, an exact count, or a least and a most. */
+				case "map": {
+					const bounds = args.slice(2).map(number);
+					return sizes.map(inner(args[0]), inner(args[1]), bounds[0], bounds[1]);
+				}
+				case "set": {
+					const bounds = args.slice(1).map(number);
 					/* A set is a map whose value is the literal `true`. */
-					return sizes.map(inner(args[0]), { kind: "literal" });
+					return sizes.map(inner(args[0]), { kind: "literal" }, bounds[0], bounds[1]);
+				}
 				case "struct": {
 					const fields = table(args[0]);
 					return { kind: "struct", fields: schemas(fields), names: names(fields) };

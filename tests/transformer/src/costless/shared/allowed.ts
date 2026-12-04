@@ -1,5 +1,5 @@
 import nw, { types as t } from "@rbxts/netweave";
-import { absent, absentByHand, byKindName, counts, exact, exactByHand, flags, ids, parts, two, words } from "shared/schemas";
+import { absent, absentByHand, bothFlags, byKindName, counts, emptyMap, exact, exactByHand, flags, ids, none, noneTyped, parts, someIds, two, words } from "shared/schemas";
 
 /*
 	A channel for each schema of shared/schemas.ts that looks like a refused one and is not: the build
@@ -24,4 +24,9 @@ export const allowed = nw.namespace("allowed", {
 	byKindName: nw.signal({ data: byKindName, rate: 5 }),
 	ids: nw.signal({ data: ids, rate: 5 }),
 	words: nw.signal({ data: words, rate: 5 }),
+	none: nw.signal({ data: none, rate: 5 }),
+	noneTyped: nw.signal({ data: noneTyped, rate: 5 }),
+	emptyMap: nw.signal({ data: emptyMap, rate: 5 }),
+	bothFlags: nw.signal({ data: bothFlags, rate: 5 }),
+	someIds: nw.signal({ data: someIds, rate: 5 }),
 });

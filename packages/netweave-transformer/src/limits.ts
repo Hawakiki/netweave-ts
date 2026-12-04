@@ -13,16 +13,16 @@
 	runtime, which still checks every send.
 
 	Under the error come the parts of the payload with what each takes, largest first, and one line
-	that says what to change (PLAN-M4 N1). Where one string, buffer or array has no upper bound, that
-	line gives the longest it can be declared, found by measuring the schema again with that bound and
-	never by a formula, so the number is the one the runtime holds a send to
-	(tools/check-transformer.mjs `limits` and `limits-play`).
+	that says what to change (PLAN-M4 N1). Where one string, buffer or array has no upper bound, or one
+	map or set written with `types.*`, that line gives the longest it can be declared, found by
+	measuring the schema again with that bound and never by a formula, so the number is the one the
+	runtime holds a send to (tools/check-transformer.mjs `limits` and `limits-play`).
 */
 import type * as ts from "typescript";
 import { nodeDiagnostic, type Related } from "./diagnostics";
 import { shortOf } from "./places";
 import type { Channel, Class, Configured, Declared, Model, Reader, Side } from "./program";
-import { array, layoutOf, map, MAX_LENGTH, optional, packetOf, refusedOf, text, Unsized, valuesOf, weightOf, type Costless, type Layout, type Schema, type Unkeyed, type Weight } from "./sizes";
+import { array, keySpace, layoutOf, map, MAX_LENGTH, optional, packetOf, refusedOf, text, Unsized, weightOf, type Costless, type Layout, type Schema, type Short, type Unkeyed, type Weight } from "./sizes";
 import type { Schemas } from "./static";
 
 /* Roblox's own ceiling on an unreliable payload, which `limits.unreliableBytes` can only lower: Outbound.luau. */
@@ -33,12 +33,14 @@ const SENDER: Partial<Record<Class, Side>> = { intent: "client", signal: "client
 
 /*
 	A schema of a channel that the runtime would refuse: the key of the declaration it is under, each
-	part it refuses to declare for what it counts, and each map in it that it refuses to make for its key.
+	part it refuses to declare for what it counts, each map in it that it refuses to make for its key,
+	and each map it refuses to declare for a count its key cannot reach.
 */
 export interface Refused {
 	readonly key: string;
 	readonly parts: readonly Costless[];
 	readonly keys: readonly Unkeyed[];
+	readonly counts: readonly Short[];
 }
 
 /* A channel as the build measures it. */
@@ -56,7 +58,7 @@ export interface Measured {
 	readonly layouts: { data?: Layout; returns?: Layout; subject?: Layout };
 	/* The schema `layouts.data` is of. */
 	readonly schema: Schema | undefined;
-	/* Its schemas that have no layout because a list or a map in them counts entries that cost nothing (costless.ts), or is keyed by what is not a key (keys.ts). */
+	/* Its schemas that have no layout because a list or a map in them holds entries that cost nothing (costless.ts), is keyed by what is not a key (keys.ts), or has to hold more entries than its key has values (counts.ts). */
 	readonly refused: readonly Refused[];
 	readonly channel: Channel;
 	readonly declared: Declared;
@@ -86,13 +88,13 @@ export function measure(reader: Reader, model: Model, schemas: Schemas): Measure
 			throw error;
 		}
 	};
-	/* The parts of a schema the runtime refuses for what they count or for their key, or none when it has no size for another reason. */
-	const refusals = (schema: Schema): { parts: Costless[]; keys: Unkeyed[] } => {
+	/* The parts of a schema the runtime refuses for what they count, for their key or for their least count, or none when it has no size for another reason. */
+	const refusals = (schema: Schema): { parts: Costless[]; keys: Unkeyed[]; counts: Short[] } => {
 		try {
-			const { costless, unkeyed } = refusedOf(schema);
-			return { parts: costless, keys: unkeyed };
+			const { costless, unkeyed, short } = refusedOf(schema);
+			return { parts: costless, keys: unkeyed, counts: short };
 		} catch (error) {
-			if (error instanceof Unsized) return { parts: [], keys: [] };
+			if (error instanceof Unsized) return { parts: [], keys: [], counts: [] };
 			throw error;
 		}
 	};
@@ -116,8 +118,8 @@ export function measure(reader: Reader, model: Model, schemas: Schemas): Measure
 			const read = (key: string, has = true): Schema | undefined => {
 				const expression = has ? spec?.get(key) : undefined;
 				const schema = expression === undefined ? undefined : schemas.of(expression);
-				const { parts, keys } = schema === undefined ? { parts: [], keys: [] } : refusals(schema);
-				if (parts.length > 0 || keys.length > 0) refused.push({ key, parts, keys });
+				const { parts, keys, counts } = schema === undefined ? { parts: [], keys: [], counts: [] } : refusals(schema);
+				if (parts.length > 0 || keys.length > 0 || counts.length > 0) refused.push({ key, parts, keys, counts });
 				return schema;
 			};
 			const layout = (schema: Schema | undefined): Layout | undefined => (schema === undefined ? undefined : sized(schema));
@@ -182,7 +184,10 @@ function limitOf(reader: Reader, calls: readonly Configured[]): Limit {
 
 // What takes the bytes ----------------------------------------------------------------------------------
 
-type Ranged = Extract<Schema, { kind: "text" | "array" }>;
+/* What a length or a count can be declared for. A map or a set has that only where it is written with `types.*`: a type says none. */
+type Ranged = Extract<Schema, { kind: "text" | "array" | "map" }>;
+
+const isTyped = (schema: Schema): boolean => schema.written?.typed === true;
 
 /* The type that says a member of `types` in schema<T>(), where it is not `nw.` and the member's name. */
 const TYPED: Readonly<Record<string, string>> = {
@@ -213,12 +218,16 @@ export function nameOf(schema: Schema): string {
 	return TYPED[written.name] ?? `nw.${written.name}`;
 }
 
-/* A string, a buffer or an array with a length range, in the notation it was written in. */
+/* A string, a buffer or an array with a length range, or a map or a set with a range of entries, in the notation it was written in. */
 export function ranged(schema: Ranged, min: number, max: number): string {
-	const typed = schema.written?.typed === true;
+	const typed = isTyped(schema);
 	if (schema.kind === "array") {
 		const lengths = min === max ? `${max}` : `${min}, ${max}`;
 		return typed ? `nw.List<T, ${lengths}>` : `t.array(x, ${lengths})`;
+	}
+	if (schema.kind === "map") {
+		const entries = min === max ? `${max}` : `${min}, ${max}`;
+		return schema.written?.name === "set" ? `t.set(x, ${entries})` : `t.map(k, v, ${entries})`;
 	}
 	const buffer = schema.written?.name === "buffer";
 	return typed ? `nw.${buffer ? "Buf" : "Str"}<${min}, ${max}>` : `t.${buffer ? "buffer" : "string"}(${min}, ${max})`;
@@ -226,17 +235,21 @@ export function ranged(schema: Ranged, min: number, max: number): string {
 
 /*
 	Whether nothing says how long it can be: a string, a buffer or an array left at the longest there
-	is, or a map, which has no length to declare, whose key has that many values.
+	is, or a map or a set left at the most entries there are whose key has that many values.
 */
 function isOpen(schema: Schema): boolean {
-	if (schema.kind === "text" || schema.kind === "array") return schema.min !== schema.max && schema.max === MAX_LENGTH;
-	return schema.kind === "map" && valuesOf(schema.key) >= MAX_LENGTH;
+	if (schema.kind !== "text" && schema.kind !== "array" && schema.kind !== "map") return false;
+	if (schema.min === schema.max || schema.max !== MAX_LENGTH) return false;
+	return schema.kind !== "map" || keySpace(schema.key) >= MAX_LENGTH;
 }
 
 function describe(schema: Schema): string {
 	if (schema.kind === "optional") return describe(schema.inner);
 	if (isOpen(schema)) return `${nameOf(schema)}, no upper bound`;
-	return schema.kind === "text" || schema.kind === "array" ? ranged(schema, schema.min, schema.max) : nameOf(schema);
+	if (schema.kind === "text" || schema.kind === "array") return ranged(schema, schema.min, schema.max);
+	/* A map or a set is shown with its entries where its author declared them. */
+	const counted = schema.kind === "map" && !isTyped(schema) && (schema.min !== 0 || schema.max !== MAX_LENGTH);
+	return counted ? ranged(schema, schema.min, schema.max) : nameOf(schema);
 }
 
 export const join = (base: string, name: string): string => (base === "" ? name : `${base}.${name}`);
@@ -280,11 +293,11 @@ function breakdownOf(schema: Schema, layout: Layout, packet: number): string[] {
 	const [shown, rest] = [rows.slice(0, SHOWN), rows.slice(SHOWN)];
 	const whole = weightOf(schema);
 	/* The bitfield in front of the payload, in whole bytes: every boolean, enum and optional has its flags there. */
-	const flags = layout.reach - whole.bytes;
+	const flags = layout.maxSize - whole.bytes;
 	const amount = (row: Row): string => (row.bytes === 0 && row.bits > 0 ? counted(row.bits, "bit", "bits") : row.varies ? `up to ${row.bytes}` : `${row.bytes}`);
 
 	const cells = shown.map(row => [row.path, row.what, amount(row)] as const);
-	const after = [...(flags > 0 ? [["flags", counted(whole.bits, "bit", "bits"), `${flags}`] as const] : []), ["frame", "", `${packet - layout.reach}`] as const];
+	const after = [...(flags > 0 ? [["flags", counted(whole.bits, "bit", "bits"), `${flags}`] as const] : []), ["frame", "", `${packet - layout.maxSize}`] as const];
 	const width = (column: 0 | 1): number => Math.max(...[...cells, ...after].map(cell => cell[column].length));
 	const line = (cell: readonly [string, string, string]): string => `${cell[0].padEnd(width(0))}   ${cell[1].padEnd(width(1))}   ${cell[2]}`;
 	const more = rest.reduce((sum, row) => sum + row.bytes, 0);
@@ -296,7 +309,7 @@ function breakdownOf(schema: Schema, layout: Layout, packet: number): string[] {
 /* A string, a buffer, an array or a map that nothing bounds, and the path that names it. */
 interface Open {
 	readonly path: string;
-	readonly schema: Schema;
+	readonly schema: Ranged;
 }
 
 /* Every part of a schema that nothing bounds, wherever it is: inside an array, a map or a union too. */
@@ -330,7 +343,7 @@ function openOf(schema: Schema): Open[] {
 	return found;
 }
 
-/* The same schema, with each string, buffer and array of `to` no longer than it says there. */
+/* The same schema, with each string, buffer, array and map of `to` no longer than it says there. */
 function bounded(schema: Schema, to: ReadonlyMap<Schema, number>): Schema {
 	const as = (made: Schema): Schema => (schema.written === undefined ? made : { ...made, written: schema.written });
 	const longest = to.get(schema);
@@ -342,7 +355,7 @@ function bounded(schema: Schema, to: ReadonlyMap<Schema, number>): Schema {
 		case "optional":
 			return as(optional(bounded(schema.inner, to)));
 		case "map":
-			return as(map(bounded(schema.key, to), bounded(schema.value, to)));
+			return as(map(bounded(schema.key, to), bounded(schema.value, to), schema.min, longest ?? schema.max));
 		case "struct":
 			return { ...schema, fields: schema.fields.map(field => bounded(field, to)) };
 		case "union":
@@ -363,11 +376,12 @@ const listed = (names: readonly string[]): string => (names.length < 2 ? names.j
 */
 function adviceOf(schema: Schema, id: number, exact: boolean, limit: number, packet: number): string {
 	const open = openOf(schema);
-	const maps = open.filter(part => part.schema.kind === "map");
-	const lengths = open.flatMap(part => (part.schema.kind === "text" || part.schema.kind === "array" ? [{ path: part.path, schema: part.schema }] : []));
+	/* A map or a set written as a type has no notation for how many entries it holds, so only its key bounds it. */
+	const maps = open.filter(part => part.schema.kind === "map" && isTyped(part.schema));
+	const lengths = open.filter(part => !maps.includes(part));
 	const over = `${counted(packet - limit, "byte", "bytes")} over the limit; carry less, or leave unreliable out`;
 	if (maps.length > 0) {
-		return `${listed(maps.map(part => part.path))} cannot be given a length: a map has as many entries as its key has values; give the key fewer values, or leave unreliable out`;
+		return `${listed(maps.map(part => part.path))} cannot be given a length: a map written as a type has as many entries as its key has values; give the key fewer values, or leave unreliable out`;
 	}
 	if (lengths.length === 0) return over;
 
@@ -379,7 +393,7 @@ function adviceOf(schema: Schema, id: number, exact: boolean, limit: number, pac
 			throw error;
 		}
 	};
-	/* Every unbounded part as short as it can be declared: its least length, or one more where the runtime refuses an element of no bytes. */
+	/* Every unbounded part as short as it can be declared: its least length, or one more where the runtime refuses an element that can only be empty. */
 	const shortest = (step: number, as: number): number | undefined => packetWith(new Map(lengths.map(part => [part.schema, part.schema.min + step])), as);
 	const step = [0, 1].find(one => shortest(one, id) !== undefined);
 	if (step === undefined) return over;

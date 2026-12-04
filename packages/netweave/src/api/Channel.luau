@@ -35,6 +35,7 @@
 ]]
 
 local Audience = require("./Audience")
+local Blame = require("./Blame")
 local Config = require("./Config")
 local Delta = require("../replication/Delta")
 local Ir = require("../codec/Ir")
@@ -156,6 +157,13 @@ export type Channel<C, A, T, R, U> = {
 	live inside `permit` rather than in a constant table beside it.
 ]]
 --[[
+	Does: returns the table part of a schema's type that carries `__payload`. A type that is not an
+	      intersection comes back as it is, and so does an intersection with no such part. It runs
+	      inside the analyzer, not in the game.
+	Effects: none.
+	On error: none. `payloadOf` decides what a type without `__payload` means.
+	Requires: none.
+
 	A callable constructor's table half.
 
 	`t.u8`, `t.string`, `t.vector3` and `t.instance` are `Type<T> & ((…) -> Type<T>)` since
@@ -183,6 +191,15 @@ type function carrierOf(ty: type): type
 	return ty
 end
 
+--[[
+	Does: returns the payload type a schema describes: the `__payload` of the netweave type written
+	      in a declaration's field. `field` is the field's name as a singleton, used in the message.
+	      It runs inside the analyzer.
+	Effects: none.
+	On error: raises "`<field>` must be a netweave type" when `descriptor` is not a table type or has
+	          no `__payload`. The analyzer prints it as a type error on the declaration.
+	Requires: none.
+]]
 -- selene: allow(undefined_variable)
 type function payloadOf(descriptor: type, field: type): type
 	local schema = carrierOf(types.copy(descriptor))
@@ -214,6 +231,14 @@ type function payloadOf(descriptor: type, field: type): type
 	return payload
 end
 
+--[[
+	Does: returns the type of one field of a declaration, or nil when the declaration does not have
+	      it. `field` is the name as a singleton. It runs inside the analyzer.
+	Effects: none. It reads a copy of `spec`.
+	On error: raises "a channel is declared with a table of fields, written inline" when `spec` is
+	          not a table type; a type error on the declaration.
+	Requires: none.
+]]
 -- selene: allow(undefined_variable)
 type function propertyOf(spec: type, field: type): type?
 	local declaration = types.copy(spec)
@@ -229,6 +254,16 @@ type function propertyOf(spec: type, field: type): type?
 	return declaration:readproperty(types.singleton(field:value()))
 end
 
+--[[
+	Does: checks that a declaration has a `rate` and that it is a number, and returns its type.
+	      `class` is the class name as a singleton, used in the message. It runs inside the
+	      analyzer; the value of the rate is checked at load, by `checkedRate`.
+	Effects: none.
+	On error: raises "nw.<class> needs `rate`" when it is missing and "`rate` is a number of packets
+	          per second" when it is not a number, and whatever `propertyOf` raises. Each is a type
+	          error on the declaration.
+	Requires: none.
+]]
 -- selene: allow(undefined_variable)
 type function requireRate(spec: type, class: type): type
 	local rate = propertyOf(spec, types.singleton("rate"))
@@ -252,6 +287,18 @@ type function requireRate(spec: type, class: type): type
 end
 
 --[[
+	Does: checks every key written in a declaration against the keys its class takes. `allowed` is
+	      those keys as one comma-separated singleton string. It also checks that `burst`,
+	      `maxBytes` and `timeout` are numbers and `unreliable` a boolean. Returns the singleton
+	      `true`. It runs inside the analyzer.
+	Effects: none.
+	On error: raises "nw.<class> forbids `<key>`" with the reason, for a key that belongs to another
+	          class; "nw.<class> has no `<key>`" with the list of keys, for a misspelling;
+	          "nw.<class> takes `<key>` as a number" or "as a boolean" for a value of the wrong kind;
+	          and the "written inline" message when `spec` is not a table type. Each is a type
+	          error on the declaration.
+	Requires: none. It does not check that a required key is present; the callers do.
+
 	**Every key a class takes, and nothing else.**
 
 	~~`forbid` names the keys that belong to *another* class~~ — one call per forbidden key per class,
@@ -356,6 +403,16 @@ type function permit(spec: type, class: type, allowed: type): type
 	return types.singleton(true)
 end
 
+--[[
+	Does: checks that a declaration has the schema field `field` and returns the payload type that
+	      schema describes. `purpose` is a singleton string ending the message, saying what the
+	      field is for. It runs inside the analyzer.
+	Effects: none.
+	On error: raises "nw.<class> needs `<field>`, a netweave type describing <purpose>" when the
+	          field is missing, and whatever `propertyOf` and `payloadOf` raise. Each is a type
+	          error on the declaration.
+	Requires: none.
+]]
 -- selene: allow(undefined_variable)
 type function requireData(spec: type, class: type, field: type, purpose: type): type
 	local declared = propertyOf(spec, field)
@@ -367,11 +424,288 @@ type function requireData(spec: type, class: type, field: type, purpose: type): 
 	return payloadOf(declared, field)
 end
 
+--[[
+	Does: checks a declaration's `authorize` against the payload its check will be handed.
+	      `payload` is what the class's schema field decodes to and `field` that field's name as
+	      a singleton, for the message. Two questions: is the value a policy at all, and can this
+	      payload be handed to the request parameter its check declares. Returns the singleton
+	      `true`. It runs inside the analyzer
+	Effects: none
+	On error: raises "nw.<class> needs `authorize` to be a policy" for a value whose type carries
+	          no `__nwCheck` function — `true`, a bare function, a policy that may be nil — and
+	          "nw.<class>'s `authorize` is a policy written for another payload", naming the field
+	          that differs, when the check's request type is one the payload does not fit. Each is
+	          a type error on the declaration
+	Requires: none. An `authorize` that is missing is the caller's to refuse, in its own words, and
+	          one typed `any` — or a table with a metatable, which may answer `__nwCheck` through
+	          `__index` — is passed over: `Channel`'s load-time check is the guard there
+
+	**A policy's request type was never held against the channel** (M6 audit, `M6-35`; M4 finding
+	43, which `PLAN-M5` phase 3 recorded closed). `authorize` was asked to be *present*, so a check
+	annotated `(ctx, request: { y: string })` attached to a channel of `{ screen: number }` with no
+	diagnostic, and ran per request reading fields the payload does not have — failing closed with
+	a VM error per packet. `nw.all` compared its members with each other and nothing with the
+	channel. `Channel<…>`'s own `authorize: Check<T>` could not catch it either: the spec is a free
+	generic, so nothing is ever assigned through that field's type.
+
+	The comparison is `issubtypeof`, loosened where Luau's answer would refuse a policy that is
+	right:
+
+	  * a request of `any`, `unknown` or a generic asks nothing, and so does a payload of `any` —
+	    a schema built at runtime, which has left the analyzer on purpose;
+	  * a table is compared field by field, by what the check may *read*: `{ screen: number? }`
+	    accepts a `{ screen: number }` payload, where the invariance of a writable field would not;
+	  * a field the request names and the payload lacks is fine when the request takes nil there;
+	  * the two brands are stepped over, so a check annotated `nw.Untrusted<Menu>` is one for
+	    `Menu`;
+	  * an intersection — what `nw.all` gives two members that each name a request — must be
+	    satisfied in every part.
+
+	What it does not see: a ninth member of a `nw.all` (`Policy.Composed`), and a request type
+	that is a struct where the payload is a map or the other way about, which Luau would refuse and
+	this lets through because a check reading `request[key]` works on both.
+]]
+-- selene: allow(undefined_variable)
+type function bindPolicy(spec: type, class: type, payload: type, field: type): type
+	local authorize = propertyOf(spec, types.singleton("authorize"))
+
+	if not authorize or authorize:is("any") then
+		return types.singleton(true)
+	end
+
+	local named = tostring(class:value())
+
+	--[[ The request type one policy's check declares, `types.unknown` when it declares none, or
+	     nil when the type is not a policy's. ]]
+	local function requestOf(policy: type): type?
+		local carrier = policy
+
+		if policy:is("intersection") then
+			for _, part in policy:components() do
+				if part:is("table") and part:readproperty(types.singleton("__nwCheck")) then
+					carrier = part
+				end
+			end
+		end
+
+		local check = if carrier:is("table") then carrier:readproperty(types.singleton("__nwCheck")) else nil
+
+		if not check or not check:is("function") then
+			--[[ A table with a metatable may answer `__nwCheck` through `__index`, which is all
+			     `Policy.isPolicy` asks at load and which `readproperty` does not follow. Nothing
+			     netweave builds is one; a game's own wrapper might be, and it is load's to judge. ]]
+			if carrier:is("table") and carrier:metatable() then
+				return types.unknown
+			end
+
+			return nil
+		end
+
+		local taken = ((check :: type):parameters().head or {}) :: { type }
+
+		return taken[2] or types.unknown
+	end
+
+	local function describe(ty: type): string
+		if ty:is("singleton") then
+			local value = ty:value()
+
+			return if type(value) == "string" then '"' .. value .. '"' else tostring(value)
+		end
+
+		if ty:is("table") then
+			return if ty:indexer() then "a list or a map" else "a table of fields"
+		end
+
+		if ty:is("extern") then
+			return "a Roblox " .. tostring(ty.tag) .. " type"
+		end
+
+		return "a " .. tostring(ty.tag)
+	end
+
+	local function branded(ty: type): boolean
+		if not ty:is("table") then
+			return false
+		end
+
+		local count = 0
+
+		for key in ty:properties() do
+			local name = key:value()
+
+			if name ~= "__nwTrusted" and name ~= "__nwUntrusted" then
+				return false
+			end
+
+			count += 1
+		end
+
+		return count > 0
+	end
+
+	--[[ `request` is the whole payload, and reads as a noun; a part of it reads as code. ]]
+	local function spelt(path: string): string
+		return if path == "request" then "the request" else "`" .. path .. "`"
+	end
+
+	--[[ Why `given`, a part of the payload, cannot be handed where the check asks for `wanted` —
+	     as the words the message needs — or nil when it can. `path` names the part. ]]
+	local function unfit(given: type, wanted: type, path: string): string?
+		if wanted:is("any") or wanted:is("unknown") or wanted:is("generic") then
+			return nil
+		end
+
+		if given:is("any") or given:is("unknown") or given:is("never") or given:is("generic") then
+			return nil
+		end
+
+		if given:issubtypeof(wanted) then
+			return nil
+		end
+
+		if wanted:is("intersection") then
+			for _, part in wanted:components() do
+				if not branded(part) then
+					local why = unfit(given, part, path)
+
+					if why then
+						return why
+					end
+				end
+			end
+
+			return nil
+		end
+
+		if given:is("union") then
+			for _, part in given:components() do
+				local why = unfit(part, wanted, path)
+
+				if why then
+					return why
+				end
+			end
+
+			return nil
+		end
+
+		if wanted:is("union") then
+			for _, part in wanted:components() do
+				if unfit(given, part, path) == nil then
+					return nil
+				end
+			end
+
+			return spelt(path) .. " is " .. describe(given) .. ", which is none of the shapes the check takes"
+		end
+
+		if given:is("table") and wanted:is("table") then
+			for key, property in wanted:properties() do
+				local need = property.read
+				local name = tostring(key:value())
+
+				if need and name ~= "__nwTrusted" and name ~= "__nwUntrusted" then
+					local have = given:readproperty(key)
+
+					if have then
+						local why = unfit(have, need, path .. "." .. name)
+
+						if why then
+							return why
+						end
+					elseif not types.singleton(nil):issubtypeof(need) then
+						return "the check reads `"
+							.. path
+							.. "."
+							.. name
+							.. "`, and this channel's `"
+							.. tostring(field:value())
+							.. "` has no field `"
+							.. name
+							.. "`"
+					end
+				end
+			end
+
+			local asked = wanted:indexer()
+			local held = given:indexer()
+
+			if asked and held then
+				return unfit(held.readresult, asked.readresult, path .. "[…]")
+			end
+
+			return nil
+		end
+
+		--[[ An optional field read by a check that takes the value alone: the commonest way to
+		     arrive here, and "is a nil" is not what to tell its author. ]]
+		if given:is("nil") then
+			return spelt(path)
+				.. " is optional on this channel and may be nil, and the check takes "
+				.. describe(wanted)
+				.. " without allowing for that"
+		end
+
+		return spelt(path)
+			.. " is "
+			.. describe(given)
+			.. " on this channel, and the check takes "
+			.. describe(wanted)
+	end
+
+	local members = if authorize:is("union") then authorize:components() else { authorize }
+
+	for _, member in members do
+		local request = if member:is("any") then types.unknown else requestOf(member)
+
+		if not request then
+			error(
+				"nw."
+					.. named
+					.. " needs `authorize` to be a policy, and this is "
+					.. (if member:is("nil") then "one that may be nil" else describe(member))
+					.. ". Build one with nw.policy(function() return function(ctx, request) return "
+					.. "nw.allow() end end), or compose several with nw.all. A bare function is not "
+					.. "a policy until nw.policy wraps it, and a policy that may be nil is a channel "
+					.. "that may have none: decide before the declaration, not inside it."
+			)
+		end
+
+		local why = unfit(payload, request :: type, "request")
+
+		if why then
+			error(
+				"nw."
+					.. named
+					.. "'s `authorize` is a policy written for another payload: "
+					.. why
+					.. ". The check would run on every request reading what this channel does not "
+					.. "carry. Type its second parameter as this channel's own payload — "
+					.. "function(ctx: nw.Ctx, request: Payload), with Payload the type the schema in `"
+					.. tostring(field:value())
+					.. "` decodes to — or leave it unannotated or `unknown` in a policy that reads "
+					.. "only ctx."
+			)
+		end
+	end
+
+	return types.singleton(true)
+end
+
 --[=[
 	@type CommandPayload<S> S
 	@within Channel
 
 	Checks a `command` declaration and projects the payload out of its `data`.
+
+	:::caution
+	A type function: it runs in the analyzer and has no runtime half. A declaration with no `rate`,
+	no `authorize`, no `data`, or a key the class does not take raises there, and so does an
+	`authorize` that is not a policy or whose check is typed for another payload (`bindPolicy`).
+	The message is printed as a type error on the `nw.command` line. `Channel.command` refuses most
+	of the same mistakes again at load — not the last one, which only a type can see.
+	:::
 ]=]
 -- selene: allow(undefined_variable)
 export type function CommandPayload(spec)
@@ -389,7 +723,12 @@ export type function CommandPayload(spec)
 
 	permit(spec, command, types.singleton("data,rate,burst,maxBytes,authorize"))
 
-	return requireData(spec, command, types.singleton("data"), types.singleton("what the client sends"))
+	local payload =
+		requireData(spec, command, types.singleton("data"), types.singleton("what the client sends"))
+
+	bindPolicy(spec, command, payload, types.singleton("data"))
+
+	return payload
 end
 
 --[=[
@@ -425,6 +764,12 @@ end
 --[=[
 	@type QueryArgs<S> S
 	@within Channel
+
+	:::caution
+	A type function, run in the analyzer: a `nw.query` declaration with no `rate`, `authorize`,
+	`timeout` or `args`, with a key the class does not take, or with an `authorize` that is not a
+	policy or whose check is typed for another payload than `args`, is a type error on that line.
+	:::
 ]=]
 -- selene: allow(undefined_variable)
 export type function QueryArgs(spec)
@@ -445,21 +790,44 @@ export type function QueryArgs(spec)
 
 	permit(spec, query, types.singleton("args,returns,rate,burst,maxBytes,timeout,authorize"))
 
-	return requireData(spec, query, types.singleton("args"), types.singleton("the request"))
+	local payload = requireData(spec, query, types.singleton("args"), types.singleton("the request"))
+
+	bindPolicy(spec, query, payload, types.singleton("args"))
+
+	return payload
 end
 
 --[=[
 	@type QueryReturns<S> S
 	@within Channel
+
+	:::caution
+	A type function, run in the analyzer: a `returns` whose payload may be nil — a `t.optional`
+	with no default — is a type error on the `nw.query` line, as it is a raise at load. An optional
+	*with* a default decodes to the inner type alone, so only the load-time check sees that one.
+	:::
 ]=]
 -- selene: allow(undefined_variable)
 export type function QueryReturns(spec)
-	return requireData(
-		spec,
-		types.singleton("query"),
-		types.singleton("returns"),
-		types.singleton("the reply")
-	)
+	local payload =
+		requireData(spec, types.singleton("query"), types.singleton("returns"), types.singleton("the reply"))
+
+	--[[ The load-time refusal's own sentence (`Channel.query`), so a game reads the same advice
+	     from either layer. Only a union is asked: `nil` alone is not a payload any schema has. ]]
+	if payload:is("union") then
+		for _, part in payload:components() do
+			if part:is("nil") then
+				error(
+					"nw.query cannot return an optional at the top level. invoke() reports failure by "
+						.. "returning nil, so an answer that may itself be nil cannot be told apart from a "
+						.. "call that never came back. Wrap it, and the absence becomes a field that says "
+						.. "so: returns = t.struct({ found = t.boolean, value = t.optional(...) })."
+				)
+			end
+		end
+	end
+
+	return payload
 end
 
 --[=[
@@ -487,6 +855,11 @@ end
 	the session (`PLAN-M4` D-2). And two things it requires that no other class has: a `store` to
 	read from, and a `subject` type, because replication is the only class where the wire has to say
 	*which* value this is.
+
+	:::caution
+	A type function, run in the analyzer: a `nw.replicate` declaration with no `subject`, `store` or
+	`data`, or with a key the class does not take, is a type error on that line.
+	:::
 ]=]
 -- selene: allow(undefined_variable)
 export type function ReplicatePayload(spec)
@@ -503,13 +876,46 @@ export type function ReplicatePayload(spec)
 		)
 	end
 
-	if not propertyOf(spec, types.singleton("store")) then
+	local store = propertyOf(spec, types.singleton("store"))
+
+	if not store then
 		error(
 			"nw.replicate needs `store`, from nw.store: nw.store.of(table), "
 				.. "nw.store.charm(atom) or nw.store.replica(replicas). netweave does "
 				.. "not own the state it replicates — the game already has somewhere to keep it, and a "
 				.. "library that demands that be torn out to get delta compression will not be used."
 		)
+	end
+
+	--[[ The shape `requireStore` asks for at load, asked of the type: `store = {}` and
+	     `store = { subjects = 1, read = 2 }` were both present, and present was all this checked
+	     (M6 audit, `M6-37`). `any` passes, as everywhere else.
+
+	     Only a plain table is asked. A store that is an object — `setmetatable({}, Class)` with
+	     `subjects` and `read` on the class — answers both at run time through `__index`, and
+	     `readproperty` does not follow one: measured, such a store was refused here on a
+	     declaration that loads. Rather than walk a metatable chain in a type function, anything
+	     with a metatable, and any intersection or union, is left to `requireStore`. ]]
+	local plain = store:is("table") and store:metatable() == nil
+	local shapeless = store:is("number")
+		or store:is("string")
+		or store:is("boolean")
+		or store:is("nil")
+		or store:is("function")
+		or store:is("singleton")
+
+	if plain or shapeless then
+		local subjects = if plain then store:readproperty(types.singleton("subjects")) else nil
+		local read = if plain then store:readproperty(types.singleton("read")) else nil
+
+		if not subjects or not subjects:is("function") or not read or not read:is("function") then
+			error(
+				"nw.replicate needs `store` to be a store, and this has no `subjects()` and "
+					.. "`read(subject)` functions. Build one with nw.store.of(table), "
+					.. "nw.store.charm(atom) or nw.store.replica(replicas) — or pass a table of your "
+					.. "own with those two functions, because a store is a shape and not a dependency."
+			)
+		end
 	end
 
 	return requireData(spec, class, types.singleton("data"), types.singleton("what is replicated"))
@@ -523,11 +929,38 @@ end
 
 	It reaches the client's listener as the first argument, so a handler that keeps a value per
 	subject is typed on both — `function(id: number, value)` rather than `function(id, value)` with
-	the id an `any` nobody can check. That is the only reason the type exists: without it the
+	the id an `any` nobody can check. ~~That is the only reason the type exists~~: without it the
 	listener would take one argument at analysis and two at runtime, which is worse than either.
+
+	Since `PLAN-M6` D-17 it is also where a subject that cannot be a key is refused. `instance` is
+	the `Instance` type, handed in by `Channel.replicate`'s signature.
+
+	:::caution
+	A type function, run in the analyzer: a `subject` whose payload is a table, a buffer, a Roblox
+	datatype that is not an Instance, or an optional is a type error on the `nw.replicate` line. A
+	payload of `any` or `unknown` is let through; `Channel.replicate` asks the same question of the
+	schema itself at load.
+	:::
 ]=]
+--[[
+	**The payload is asked, because the kind cannot be.** A schema's `kind` is typed as the whole
+	`Kind` union, so a type function reading it learns nothing; what a schema decodes to is in
+	`__payload`, and that is the thing the rule is about (`SUBJECT_KINDS` below has the rule and the
+	measurement). A list of what may pass rather than of what may not, so a payload this function
+	has never seen is refused and not waved through:
+
+	  * `number`, `string`, `boolean` and singletons — the number, string, boolean, enum and literal
+	    kinds — are kept, and so is a union of them, which is what an enum is.
+	  * An extern type is kept when walking `readparent()` reaches `Instance`. A type function has
+	    only the `types` library and cannot name `Instance`, so the type is handed in, the way
+	    `View`'s mappers are handed `Ctx`. Measured on luau-lsp 1.70.1: `Instance` and `Player` reach
+	    it; `Vector3`, `Vector2`, `CFrame`, `Color3` and `vector` are extern too, and do not.
+	  * `nil` in a union is `t.optional`, and nil is no key at all.
+	  * `any` and `unknown` pass: a schema built at runtime has bypassed the analyzer on purpose,
+	    and the load-time check is the one that reads the kind.
+]]
 -- selene: allow(undefined_variable)
-export type function ReplicateSubject(spec)
+export type function ReplicateSubject(spec, instance)
 	local declared = propertyOf(spec, types.singleton("subject"))
 
 	--[[ Silent when it is missing, because [ReplicatePayload] refuses that with the message worth
@@ -537,7 +970,74 @@ export type function ReplicateSubject(spec)
 		return types.unknown
 	end
 
-	return payloadOf(declared, types.singleton("subject"))
+	local payload = payloadOf(declared, types.singleton("subject"))
+
+	--[[ What stops this payload being a key, as the words the message needs, or nil when nothing
+	     does. ]]
+	local function fresh(ty: type): string?
+		if ty:is("any") or ty:is("unknown") then
+			return nil
+		end
+
+		if ty:is("number") or ty:is("string") or ty:is("boolean") or ty:is("singleton") then
+			return nil
+		end
+
+		if ty:is("nil") then
+			return "nil when it is absent, as a t.optional does, and nil cannot be a key at all"
+		end
+
+		if ty:is("union") then
+			for _, component in ty:components() do
+				local why = fresh(component)
+
+				if why then
+					return why
+				end
+			end
+
+			return nil
+		end
+
+		if ty:is("extern") then
+			local ancestor: type? = ty
+
+			while ancestor do
+				if ancestor == instance then
+					return nil
+				end
+
+				ancestor = ancestor:readparent()
+			end
+
+			return "a Roblox datatype (a Vector3, Vector2, CFrame or Color3), built again on every read"
+		end
+
+		if ty:is("table") then
+			return "a fresh table on every read, as a struct, an array, a map, a set and a union do"
+		end
+
+		if ty:is("buffer") then
+			return "a fresh buffer on every read"
+		end
+
+		return "a value netweave cannot tell is the same one twice"
+	end
+
+	local why = fresh(payload)
+
+	if why then
+		error(
+			"nw.replicate cannot key its values by this `subject`: it decodes to "
+				.. why
+				.. ". The client keeps one value per subject, under the subject it decoded, so a "
+				.. "subject that is a new key on every packet never finds the value the last packet "
+				.. "stored. Use t.u16 for ids, t.string(0, 32) for names, an enum, t.boolean or "
+				.. "t.instance, and put the rest in `data`."
+		)
+	end
+
+	return payload
 end
 
 --[=[
@@ -546,7 +1046,36 @@ end
 
 	Projects the declared audience's scope, which is what decides whether `broadcast` exists on the
 	server view. Guarantee G3 is this type function and the branch it feeds in `src/api/View.luau`.
+
+	:::caution
+	A type function, run in the analyzer: a declaration with no `audience`, or with one that did not
+	come from `nw.audience` — a table with no singleton `scope`, with no `kind`, or whose `scope`
+	and `kind` disagree — is a type error on that line. An audience that is one of several, or
+	whose scope the analyzer cannot see, is `"subset"`: the channel has no `broadcast`.
+	:::
 ]=]
+--[[
+	**What this answers when the scope is not one singleton** (M6 audit, `M6-36` and `M6-38`).
+
+	It used to return whatever `scope` was typed as, and `View`'s mapper then called `:value()` on
+	it. So `audience = if hard then nw.audience.everyone else nw.audience.owner` — two real
+	audiences, which the runtime takes — was `type.readproperty: expected self to be a table`
+	here; `nw.Audience<"everyone" | "subset">` was `type.value: expected self to be a singleton, but
+	got union instead` on the namespace and on every view of every channel in it; and a literal
+	`{ scope = "nobody", kind = "everyone" }` passed, because `"nobody"` is a `string` and a string
+	has a `scope`.
+
+	The question G3 asks is whether the audience is *provably* everyone. So anything short of that
+	is `"subset"`, the answer that leaves `broadcast` off the view: a union with one member that
+	is not everyone, a scope typed as a union, a scope typed `any`. That is the safe direction —
+	`publish(subject, value)` reaches whoever the audience really is at run time, and the type
+	only ever withholds the method that names nobody.
+
+	And a table whose scope is not a singleton at all, or which has no `kind`, or whose two fields
+	disagree, is not something `nw.audience` built: the four values there are the only ones whose
+	`scope` and `kind` are both singletons that agree. `Channel`'s load-time check asks the same by
+	identity, which is the half that sees a table annotated `nw.Audience<S>` by hand.
+]]
 -- selene: allow(undefined_variable)
 export type function OutboundScope(spec)
 	local audience = propertyOf(spec, types.singleton("audience"))
@@ -560,18 +1089,90 @@ export type function OutboundScope(spec)
 		)
 	end
 
-	local scope = types.copy(audience):readproperty(types.singleton("scope"))
+	local advice = "`audience` must come from nw.audience: use nw.audience.everyone, "
+		.. "nw.audience.owner, nw.audience.nearby(studs) or nw.audience.select(fn). A table written "
+		.. "by hand will not do, because the scope has to be a singleton in the type for `broadcast` "
+		.. "to exist only where it is safe (guarantee G3), and because who a channel reaches is "
+		.. "decided by a second field the scope has to agree with."
 
-	if not scope then
-		error(
-			"`audience` must come from nw.audience: use nw.audience.everyone, nw.audience.owner, "
-				.. "nw.audience.nearby(studs) or nw.audience.select(fn). A plain table will not do, "
-				.. "because the scope has to be a singleton in the type for `broadcast` to exist only "
-				.. "where it is safe (guarantee G3)."
-		)
+	--[[ Whether one audience type is provably everyone. Raises for a type no `nw.audience` value
+	     has. ]]
+	local function everyone(one: type): boolean
+		if one:is("any") then
+			return false
+		end
+
+		if not one:is("table") then
+			error(
+				if one:is("nil")
+					then "this channel's `audience` may be nil, and a channel that may have no "
+						.. "audience has no recipients it can name. Decide which nw.audience value "
+						.. "it is before the declaration (guarantee G3)."
+					else advice
+			)
+		end
+
+		local scope = one:readproperty(types.singleton("scope"))
+		local kind = one:readproperty(types.singleton("kind"))
+
+		if not scope or not kind then
+			error(advice)
+		end
+
+		--[[ `nw.Audience<any>`, and `nw.Audience<"everyone" | "subset">`: real audiences, typed
+		     more widely than the value. Not provably everyone. ]]
+		if scope:is("any") then
+			return false
+		end
+
+		if scope:is("union") then
+			for _, part in scope:components() do
+				if not part:is("singleton") or (part:value() ~= "everyone" and part:value() ~= "subset") then
+					error(advice)
+				end
+			end
+
+			return false
+		end
+
+		if not scope:is("singleton") or (scope:value() ~= "everyone" and scope:value() ~= "subset") then
+			error(advice)
+		end
+
+		local wide = scope:value() == "everyone"
+
+		--[[ `kind` is a singleton only on a table written out by hand with both fields cast; on
+		     a `nw.Audience<S>` it is the union of all four, and says nothing. ]]
+		if kind:is("singleton") and (kind:value() == "everyone") ~= wide then
+			error(
+				"this `audience` says scope "
+					.. tostring(scope:value())
+					.. " and kind "
+					.. tostring(kind:value())
+					.. ", and the two disagree: the scope decides whether `broadcast` exists and "
+					.. "the kind decides who is sent to. Use the value nw.audience builds — "
+					.. "nw.audience.everyone, nw.audience.owner, nw.audience.nearby(studs) or "
+					.. "nw.audience.select(fn) — which cannot disagree with itself."
+			)
+		end
+
+		return wide
 	end
 
-	return scope
+	local declared = types.copy(audience)
+	local wide = true
+
+	if declared:is("union") then
+		for _, part in declared:components() do
+			if not everyone(part) then
+				wide = false
+			end
+		end
+	else
+		wide = everyone(declared)
+	end
+
+	return types.singleton(if wide then "everyone" else "subset")
 end
 
 --[[ Asked of the type library rather than repeated here: a table with a string `kind` used to pass
@@ -580,11 +1181,19 @@ local function isType(value: any): boolean
 	return Types.isType(value)
 end
 
+--[[
+	Does: returns the schema written in `spec[field]`, after checking that it is a netweave type.
+	Effects: none.
+	On error: raises "nw.<class> needs <field> to be a netweave type, got <type>", naming the game's
+	          line (`Blame.level`). The declaration is the game's own source, never wire data.
+	Requires: `spec` is a table, and the caller is a constructor called by the game, which the
+	          fallback level 3 is counted from.
+]]
 local function requireType(spec: any, field: string, class: string): Types.Descriptor
 	local value = spec[field]
 
 	if not isType(value) then
-		error(`nw.{class} needs {field} to be a netweave type, got {typeof(value)}`, 3)
+		error(`nw.{class} needs {field} to be a netweave type, got {typeof(value)}`, Blame.level(3))
 	end
 
 	return value
@@ -605,11 +1214,31 @@ end
 	point is to measure the library and not the budget. `bench/src/shared/Modes/netweave.luau`
 	declares 1e6 and turns this rule off, in that order, which is the intended shape: a considered
 	exception, written down.
+
+	The same number bounds `burst`, the depth of the bucket: a sender's bucket opens full, so a depth
+	of 2^53 admits every packet a client can send for the session whatever `rate` says, and `rate = 1`
+	is the line a reviewer reads. It had no bound and no lint, so G2's "there is no unlimited" was one
+	field wide (M6 audit API-4, M6-45). Measured before the fix: `rate = 1, burst = 2^53` admitted
+	1,000,000 packets of 1,000,000 in one instant, silently. Same rule, same severity knob — a depth
+	that cannot bind is a rate that cannot bind, spelled with the other field.
 ]]
 local BINDING_RATE = 10000
 
-local function lintRate(rate: number, class: string)
-	if rate <= BINDING_RATE then
+--[[
+	Does: complains about a declared `rate` or `burst` above `BINDING_RATE`, which no client can
+	      reach. Returns without doing anything for a value at or under it.
+	Effects: writes one line with `warn`, unless it raises or the rule is "off". Reads the
+	         `rateUnbounded` rule from `Config` twice at the call — its severity, then whether it
+	         raises — so the answer is the configuration in force when the channel is declared,
+	         and `nw.configure` has to come first to change it.
+	On error: raises the same message, naming the game's line (`Blame.level`), when the rule is set
+	          to "error". That is the one rule that may raise, because a declaration is the game's
+	          own source and not wire data.
+	Requires: `value` is a number. Called from `checkedRate` or `checkedBurst`, itself called from a
+	          constructor, which the fallback level 4 is counted from.
+]]
+local function lintRate(field: "rate" | "burst", value: number, class: string)
+	if value <= BINDING_RATE then
 		return
 	end
 
@@ -619,19 +1248,33 @@ local function lintRate(rate: number, class: string)
 		return
 	end
 
-	local message = `nw.{class} declares rate = {rate}, which no client can reach — the channel is `
-		.. `effectively unlimited (netweave guarantee G2). Declare the rate the game actually needs, `
-		.. `or set rules.rateUnbounded = "off" if this is deliberate.`
+	local message = if field == "rate"
+		then `nw.{class} declares rate = {value}, which no client can reach — the channel is `
+			.. `effectively unlimited (netweave guarantee G2). Declare the rate the game actually needs, `
+			.. `or set rules.rateUnbounded = "off" if this is deliberate.`
+		else `nw.{class} declares burst = {value}, so a client may send {value} packets at once before `
+			.. `the rate applies — the channel is effectively unlimited (netweave guarantee G2). Declare `
+			.. `the burst the game actually needs, or set rules.rateUnbounded = "off" if this is deliberate.`
 
 	--[[ This one fires on the game's own declaration rather than on wire data, which is why it is
 	     allowed to raise at all. G4 covers the receive path; a declaration is programmer error and
 	     `CLAUDE.md` §4 says that is what raising is for. ]]
 	if Config.raises("rateUnbounded") then
-		error(message, 4)
+		error(message, Blame.level(4))
 	end
 
 	warn(`[netweave] {message}`)
 end
+--[[
+	Does: returns `spec.rate` after checking that it is a positive, finite number, then runs the
+	      `rateUnbounded` lint on it.
+	Effects: those of `lintRate`: possibly one `warn`, and a read of `Config`.
+	On error: raises "nw.<class> needs a positive finite rate in packets per second, got <value>"
+	          naming the game's line (`Blame.level`), and whatever `lintRate` raises. Game source,
+	          never wire data.
+	Requires: `spec` is a table. Called once per declaration, directly from a constructor: a second
+	          call would warn twice.
+]]
 local function checkedRate(spec: any, class: string): number
 	local rate = spec.rate
 
@@ -639,16 +1282,25 @@ local function checkedRate(spec: any, class: string): number
 		error(
 			`nw.{class} needs a positive finite rate in packets per second, got {tostring(rate)}. `
 				.. `There is no unlimited: netweave guarantee G2.`,
-			3
+			Blame.level(3)
 		)
 	end
 
-	lintRate(rate, class)
+	lintRate("rate", rate, class)
 
 	return rate
 end
 
 --[[
+	Does: returns `spec.burst`, or nil when the declaration has none, after checking that it is a
+	      whole, finite number and not below `rate`, then runs the `rateUnbounded` lint on it.
+	Effects: those of `lintRate`: possibly one `warn`, and a read of `Config`.
+	On error: raises, naming the game's line (`Blame.level`): "nw.<class> takes burst as a whole
+	          number of packets" or "nw.<class> declares burst = <n> below rate = <n>"; and whatever
+	          `lintRate` raises. Game source, never wire data.
+	Requires: `spec` is a table and `rate` the value `checkedRate` returned for it. Called directly
+	          from a constructor.
+
 	The depth of the bucket, and optional: omitting it means one second.s worth, which is the safe
 	reading of silence. Declaring it is how a game says "this channel is bursty" — an input the codec
 	sends in a flurry on a key press and then not at all — without also raising the sustained rate,
@@ -666,7 +1318,7 @@ local function checkedBurst(spec: any, class: string, rate: number): number?
 	end
 
 	if type(burst) ~= "number" or burst ~= burst or burst == math.huge or burst % 1 ~= 0 then
-		error(`nw.{class} takes burst as a whole number of packets, got {tostring(burst)}`, 3)
+		error(`nw.{class} takes burst as a whole number of packets, got {tostring(burst)}`, Blame.level(3))
 	end
 
 	if burst < rate then
@@ -674,14 +1326,25 @@ local function checkedBurst(spec: any, class: string, rate: number): number?
 			`nw.{class} declares burst = {burst} below rate = {rate}. The bucket refills at the rate, `
 				.. `so a depth under it would be discarded every second and the rate would never be `
 				.. `reached. Raise the burst, or lower the rate.`,
-			3
+			Blame.level(3)
 		)
 	end
+
+	--[[ After the floor, so a burst that is both under the rate and over the bound — only possible
+	     with a rate that was itself linted — is told about the one it can act on. ]]
+	lintRate("burst", burst, class)
 
 	return burst
 end
 
 --[[
+	Does: returns `spec.maxBytes`, or nil when the declaration has none, after checking that it is a
+	      whole number of at least 1. Whether it fits the schema is `make`'s check, not this one's.
+	Effects: none.
+	On error: raises "nw.<class> takes maxBytes as a whole number of bytes, at least 1, got <value>",
+	          naming the game's line (`Blame.level`). Game source, never wire data.
+	Requires: `spec` is a table. Called directly from a constructor.
+
 	Optional, and only ever a tightening. The schema already gives every channel a ceiling, so this
 	exists for the case the schema cannot express: a channel whose type allows a megabyte because an
 	array is unbounded, but whose game never sends more than a few hundred bytes. Declaring the
@@ -695,12 +1358,23 @@ local function checkedMaxBytes(spec: any, class: string): number?
 	end
 
 	if type(maxBytes) ~= "number" or maxBytes ~= maxBytes or maxBytes < 1 or maxBytes % 1 ~= 0 then
-		error(`nw.{class} takes maxBytes as a whole number of bytes, at least 1, got {tostring(maxBytes)}`, 3)
+		error(
+			`nw.{class} takes maxBytes as a whole number of bytes, at least 1, got {tostring(maxBytes)}`,
+			Blame.level(3)
+		)
 	end
 
 	return maxBytes
 end
 
+--[[
+	Does: returns the per-request check of the policy written in `spec.authorize`: the function the
+	      transport will call, not the policy value the game holds.
+	Effects: none.
+	On error: raises "nw.<class> needs authorize", naming the game's line (`Blame.level`), when the
+	          field is not a policy from `nw.policy` or `nw.all`. Game source, never wire data.
+	Requires: `spec` is a table. Called directly from a constructor.
+]]
 local function requirePolicy(spec: any, class: string): any
 	local authorize = spec.authorize
 
@@ -709,7 +1383,7 @@ local function requirePolicy(spec: any, class: string): any
 			`nw.{class} needs authorize. Build one with nw.policy, or compose several with `
 				.. `nw.all. A {class} without authorization is the shape of every Roblox exploit `
 				.. `writeup; if this channel genuinely carries no authority, declare it a signal.`,
-			3
+			Blame.level(3)
 		)
 	end
 
@@ -743,6 +1417,13 @@ local FORBIDDEN_REASON: { [string]: string } = {
 }
 
 --[[
+	Does: returns whether the declaration asks for unreliable delivery: true only for
+	      `unreliable = true`, false for false and for a field left out.
+	Effects: none.
+	On error: raises "nw.<class> takes unreliable as a boolean, got <type>", naming the game's line
+	          (`Blame.level`). Game source, never wire data.
+	Requires: `spec` is a table. Called directly from a constructor.
+
 	Optional, and false unless it is exactly `true`. An unreliable channel is delivered at best
 	effort and is not batched — one lost datagram would otherwise cost N events instead of one
 	(`RESEARCH §3.7-E`) — so it is a per-channel decision the author makes on purpose.
@@ -751,33 +1432,87 @@ local function checkedUnreliable(spec: any, class: string): boolean
 	local value = spec.unreliable
 
 	if value ~= nil and type(value) ~= "boolean" then
-		error(`nw.{class} takes unreliable as a boolean, got {typeof(value)}`, 3)
+		error(`nw.{class} takes unreliable as a boolean, got {typeof(value)}`, Blame.level(3))
 	end
 
 	return value == true
 end
 
+--[[
+	Does: returns `spec.audience` after checking that `nw.audience` built it: one of the two
+	      constants, or what `nearby` or `select` returned.
+	Effects: none.
+	On error: raises, naming the game's line (`Blame.level`): "nw.<class> needs an audience" when
+	          there is none, and "nw.<class> was given an audience that nw.audience did not build" for
+	          any other value, a table of the right shape included. Game source, never wire data.
+	Requires: `spec` is a table. Called directly from a constructor.
+
+	~~A table with a string `scope`~~ was all this asked, and the two fields of an audience are
+	read by two different parts: `scope` by the views, to decide whether `broadcast` exists, and
+	`kind` by `Recipients`, to decide who is sent to. A table written by hand could make them
+	disagree — `{ scope = "nobody", kind = "everyone" }` built a channel with no `broadcast` whose
+	`publish(player, value)` went to every player (M6 audit, `M6-36`). Asking by identity rather
+	than checking the pair, because `nw.audience` is four values that cannot disagree and a fifth
+	spelling is one more thing to keep right — and the type layer already said so in words.
+]]
 local function requireAudience(spec: any, class: string): any
 	local audience = spec.audience
 
-	if type(audience) ~= "table" or type(audience.scope) ~= "string" then
+	if audience == nil then
 		error(
 			`nw.{class} needs an audience. Use nw.audience.everyone, nw.audience.owner, `
 				.. `nw.audience.nearby(studs) or nw.audience.select(fn). There is no default: `
 				.. `netweave guarantee G3.`,
-			3
+			Blame.level(3)
+		)
+	end
+
+	if not Audience.isAudience(audience) then
+		error(
+			`nw.{class} was given an audience that nw.audience did not build, a {typeof(audience)}. `
+				.. `Use nw.audience.everyone, nw.audience.owner, nw.audience.nearby(studs) or `
+				.. `nw.audience.select(fn): a table written by hand can name one set of players to `
+				.. `the type and another to the transport, and those four cannot (guarantee G3).`,
+			Blame.level(3)
 		)
 	end
 
 	return audience
 end
 
+--[[
+	Does: refuses a declaration that carries any of `fields`, the keys this class may not have. It
+	      is the load-time half of the type function `permit`, for a declaration the analyzer did
+	      not see. A key that no class has, such as a misspelling, is not caught here.
+	Effects: none.
+	On error: raises "nw.<class> forbids <field>" with the reason from `FORBIDDEN_REASON` for the
+	          first forbidden key that is present, and "nw.<class> takes one table, its declaration"
+	          for a `spec` that is not a table — this is the first thing every constructor does with
+	          it. Both name the game's line (`Blame.level`). Game source, never wire data.
+	Requires: called directly from a constructor, which the fallback level 3 is counted from.
+
+	The table check is here because this is where the VM's "attempt to index nil with 'audience'"
+	came from: `nw.command(nil)` and every other constructor given a non-table raised in the VM's
+	words, from inside `src/`, where `t.map` given the same mistake names the fix (M6 audit DOC-5,
+	M6-53).
+]]
 local function rejectForbidden(spec: any, class: string, fields: { string })
+	if type(spec) ~= "table" then
+		local first = if class == "query" then "args" else "data"
+
+		error(
+			`nw.{class} takes one table, its declaration, and was given {typeof(spec)}. Write it as `
+				.. `nw.{class}(\{ {first} = t.struct(\{ ... }), ... }); the class table in `
+				.. `docs/DESIGN-API.md says which fields it needs.`,
+			Blame.level(3)
+		)
+	end
+
 	for _, field in fields do
 		if spec[field] ~= nil then
 			error(
 				`nw.{class} forbids {field}. {FORBIDDEN_REASON[field] or "It has no meaning on this class."}`,
-				3
+				Blame.level(3)
 			)
 		end
 	end
@@ -803,6 +1538,23 @@ function Channel.directionOf(class: string): (boolean, boolean)
 
 	return inbound, outbound
 end
+
+--[[
+	Does: builds the channel record every constructor returns: the class, its primitive, the schema
+	      and the codec built from it, every entry of `fields` copied on, the two direction flags
+	      from `Channel.directionOf`, and `maxBytes` — the declared ceiling if there is one, the
+	      schema's own if not. `key` and `qualified` start empty and `id` at 0.
+	Effects: builds a codec with `Serdes.fromSchema`. The record returned is new and is not frozen:
+	         `nw.namespace` writes its `key` and `qualified`, the seal its `id`, and `:listen` its
+	         `handler`. It is entered in the module's weak `made` set, which is what
+	         `Channel.isChannel` asks.
+	On error: raises, naming the game's line (`Blame.level`), for a `maxBytes` declared on a schema
+	          whose size is fixed, and for one above what the schema can produce. Raises whatever `Serdes.fromSchema` raises for
+	          a schema it cannot lower. Game source, never wire data.
+	Requires: `data` passed `requireType`, and every value in `fields` was already checked by the
+	          constructor. Called directly from a constructor.
+]]
+local made: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 
 local function make(
 	class: Class,
@@ -869,7 +1621,7 @@ local function make(
 			`nw.{class} declares maxBytes = {declared}, and this schema is a fixed {derived} bytes every `
 				.. `time. A static payload carries no length to police — the size is guaranteed by the `
 				.. `framing rather than by a check, so the declaration would do nothing. Remove it.`,
-			3
+			Blame.level(3)
 		)
 	end
 
@@ -878,11 +1630,12 @@ local function make(
 			`nw.{class} declares maxBytes = {declared}, but this schema can never produce more than `
 				.. `{derived} bytes. A ceiling above what the schema can reach is not a limit — remove it, `
 				.. `or lower it to the size this channel should actually accept.`,
-			3
+			Blame.level(3)
 		)
 	end
 
 	channel.maxBytes = declared or derived
+	made[channel] = true
 
 	return channel
 end
@@ -904,6 +1657,26 @@ end
 	```
 
 	The handler receives `Trusted<T>` — the payload decoded, in budget, and approved.
+
+	:::caution
+	The record returned belongs to no namespace yet and can send nothing: `nw.namespace` gives it its
+	name, and the seal its id. The `rateUnbounded` rule is read from `Config` here, when the channel
+	is declared, so `nw.configure` has to run first to change what a rate above 10,000 does; by
+	default it is one `warn`. ~~`spec` is not checked for being a table: anything else raises the VM's
+	own index error.~~ A `spec` that is not a table is refused, naming the fix (M6-53).
+	:::
+
+	@error "nw.command takes one table, its declaration ..." -- `spec` is not a table
+	@error "nw.command forbids ..." -- `audience`, `args`, `returns`, `timeout` or `unreliable` is present
+	@error "nw.command needs a positive finite rate ..." -- `rate` is missing, or is not a number above zero and below infinity
+	@error "nw.command declares rate = ..., which no client can reach ..." -- a rate above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.command declares burst = ..., so a client may send ..." -- a burst above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.command takes burst as a whole number of packets ..." -- `burst` is not a whole, finite number
+	@error "nw.command declares burst = ... below rate = ..." -- `burst` is under `rate`
+	@error "nw.command takes maxBytes as a whole number of bytes ..." -- `maxBytes` is not a whole number of at least 1
+	@error "nw.command declares maxBytes = ..." -- `maxBytes` on a schema of fixed size, or above what the schema can produce
+	@error "nw.command needs authorize ..." -- `authorize` is not a policy from `nw.policy` or `nw.all`
+	@error "nw.command needs data to be a netweave type, got ..." -- `data` is not a netweave type
 ]=]
 function Channel.command<S>(spec: S): Channel<"command", "none", CommandPayload<S>, nil, nil>
 	local raw: any = spec
@@ -944,6 +1717,23 @@ end
 	unreliable traffic is a semantic error in general, and losing a superseded input is the
 	exception that proves it. Coalescing itself lands with the transport in M2.
 	:::
+
+	:::caution
+	As [Channel.command]: the record belongs to no namespace yet, the `rateUnbounded` rule is read
+	from `Config` at the declaration, and a `spec` that is not a table raises the VM's index error.
+	:::
+
+	@error "nw.intent takes one table, its declaration ..." -- `spec` is not a table
+	@error "nw.intent forbids ..." -- `authorize`, `audience`, `args`, `returns` or `timeout` is present
+	@error "nw.intent needs a positive finite rate ..." -- `rate` is missing, or is not a number above zero and below infinity
+	@error "nw.intent declares rate = ..., which no client can reach ..." -- a rate above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.intent declares burst = ..., so a client may send ..." -- a burst above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.intent takes burst as a whole number of packets ..." -- `burst` is not a whole, finite number
+	@error "nw.intent declares burst = ... below rate = ..." -- `burst` is under `rate`
+	@error "nw.intent takes maxBytes as a whole number of bytes ..." -- `maxBytes` is not a whole number of at least 1
+	@error "nw.intent declares maxBytes = ..." -- `maxBytes` on a schema of fixed size, or above what the schema can produce
+	@error "nw.intent takes unreliable as a boolean, got ..." -- `unreliable` is neither a boolean nor nil
+	@error "nw.intent needs data to be a netweave type, got ..." -- `data` is not a netweave type
 ]=]
 function Channel.intent<S>(spec: S): Channel<"intent", "none", IntentPayload<S>, nil, nil>
 	local raw: any = spec
@@ -984,6 +1774,23 @@ end
 	thing that compiles. `Untrusted<T>` closes that route for code annotated `Trusted<T>`, and only
 	for that code — the limit is stated in `DESIGN-API.md` §0 and §10.5 rather than papered over.
 	:::
+
+	:::caution
+	As [Channel.command]: the record belongs to no namespace yet, the `rateUnbounded` rule is read
+	from `Config` at the declaration, and a `spec` that is not a table raises the VM's index error.
+	:::
+
+	@error "nw.signal takes one table, its declaration ..." -- `spec` is not a table
+	@error "nw.signal forbids ..." -- `authorize`, `audience`, `args`, `returns` or `timeout` is present
+	@error "nw.signal needs a positive finite rate ..." -- `rate` is missing, or is not a number above zero and below infinity
+	@error "nw.signal declares rate = ..., which no client can reach ..." -- a rate above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.signal declares burst = ..., so a client may send ..." -- a burst above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.signal takes burst as a whole number of packets ..." -- `burst` is not a whole, finite number
+	@error "nw.signal declares burst = ... below rate = ..." -- `burst` is under `rate`
+	@error "nw.signal takes maxBytes as a whole number of bytes ..." -- `maxBytes` is not a whole number of at least 1
+	@error "nw.signal declares maxBytes = ..." -- `maxBytes` on a schema of fixed size, or above what the schema can produce
+	@error "nw.signal takes unreliable as a boolean, got ..." -- `unreliable` is neither a boolean nor nil
+	@error "nw.signal needs data to be a netweave type, got ..." -- `data` is not a netweave type
 ]=]
 function Channel.signal<S>(spec: S): Channel<"signal", "none", SignalPayload<S>, nil, nil>
 	local raw: any = spec
@@ -1019,6 +1826,27 @@ end
 		authorize = policy.ownsSlot,
 	}),
 	```
+
+	:::caution
+	As [Channel.command]: the record belongs to no namespace yet, the `rateUnbounded` rule is read
+	from `Config` at the declaration, and a `spec` that is not a table raises the VM's index error.
+	`maxBytes` bounds the request only; the reply's ceiling is derived from `returns` and cannot be
+	declared.
+	:::
+
+	@error "nw.query takes one table, its declaration ..." -- `spec` is not a table
+	@error "nw.query forbids ..." -- `data`, `audience` or `unreliable` is present
+	@error "nw.query needs a positive finite rate ..." -- `rate` is missing, or is not a number above zero and below infinity
+	@error "nw.query declares rate = ..., which no client can reach ..." -- a rate above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.query declares burst = ..., so a client may send ..." -- a burst above 10,000 while `rules.rateUnbounded` is `"error"`
+	@error "nw.query needs a positive finite timeout in seconds, got ..." -- `timeout` is missing, or is not a number above zero and below infinity
+	@error "nw.query needs returns to be a netweave type, got ..." -- `returns` is not a netweave type; the same for `args`
+	@error "nw.query cannot return an optional at the top level ..." -- `returns` is a `t.optional`
+	@error "nw.query takes burst as a whole number of packets ..." -- `burst` is not a whole, finite number
+	@error "nw.query declares burst = ... below rate = ..." -- `burst` is under `rate`
+	@error "nw.query takes maxBytes as a whole number of bytes ..." -- `maxBytes` is not a whole number of at least 1
+	@error "nw.query declares maxBytes = ..." -- `maxBytes` on an `args` schema of fixed size, or above what it can produce
+	@error "nw.query needs authorize ..." -- `authorize` is not a policy from `nw.policy` or `nw.all`
 ]=]
 function Channel.query<S>(spec: S): Channel<"query", "none", QueryArgs<S>, QueryReturns<S>, nil>
 	local raw: any = spec
@@ -1103,6 +1931,19 @@ end
 	`broadcast` exists on this channel only if the audience is [Audience.everyone]. That is
 	guarantee G3, and it is a type error rather than a runtime check — broadcasting positional
 	data to everyone is how wallhacks are fed, and a call site that does it is invisible in review.
+
+	:::caution
+	The record returned belongs to no namespace yet and can send nothing until `nw.namespace` names
+	it. The audience is kept by reference and is checked for its shape only, a table with a string
+	`scope`. A `spec` that is not a table raises the VM's own index error.
+	:::
+
+	@error "nw.state takes one table, its declaration ..." -- `spec` is not a table
+	@error "nw.state forbids ..." -- `rate`, `burst`, `maxBytes`, `authorize`, `args`, `returns` or `timeout` is present
+	@error "nw.state needs data to be a netweave type, got ..." -- `data` is not a netweave type
+	@error "nw.state needs an audience ..." -- `audience` is missing
+	@error "nw.state was given an audience that nw.audience did not build ..." -- `audience` is anything but `nw.audience.everyone`, `nw.audience.owner`, or what `nw.audience.nearby` or `nw.audience.select` returned; a table with the same fields is not one
+	@error "nw.state takes unreliable as a boolean, got ..." -- `unreliable` is neither a boolean nor nil
 ]=]
 function Channel.state<S>(spec: S): Channel<"state", OutboundScope<S>, OutboundPayload<S, "state">, nil, nil>
 	local raw: any = spec
@@ -1114,10 +1955,19 @@ function Channel.state<S>(spec: S): Channel<"state", OutboundScope<S>, OutboundP
 	})
 end
 
---[[ A store is a shape rather than a class, so this checks the shape. netweave never requires Charm
-     or Replica — there is no package path for either (`CLAUDE.md` §8) — so anything answering
-     `subjects` and `read` is one, which is also what makes a test's own table a legitimate store
-     rather than a mock. ]]
+--[[
+	Does: returns `spec.store` after checking that it is a table with a `subjects` function and a
+	      `read` function. Neither is called here, so what they return is not checked.
+	Effects: none. The channel keeps the store by reference, and the tick calls it every frame.
+	On error: raises "nw.replicate needs `store`, and got <type>", naming the game's line
+	          (`Blame.level`). Game source, never wire data.
+	Requires: `spec` is a table. Called directly from `Channel.replicate`.
+
+	A store is a shape rather than a class, so this checks the shape. netweave never requires Charm
+	or Replica — there is no package path for either (`CLAUDE.md` §8) — so anything answering
+	`subjects` and `read` is one, which is also what makes a test's own table a legitimate store
+	rather than a mock.
+]]
 local function requireStore(spec: any): any
 	local store = spec.store
 
@@ -1127,7 +1977,7 @@ local function requireStore(spec: any): any
 				.. `nw.store.charm(atom) or nw.store.replica(replicas) — or pass anything `
 				.. `with \`subjects()\` and \`read(subject)\`, because a store is a shape and not a `
 				.. `dependency.`,
-			3
+			Blame.level(3)
 		)
 	end
 
@@ -1137,6 +1987,99 @@ local function requireStore(spec: any): any
 	     be silently never called", which was true of a working one too. `src/replication/Store.luau`
 	     has the measurement that settled it. ]]
 	return store
+end
+
+--[[
+	**What can name a replicated subject, and the measurement that decided it** (`PLAN-M6` D-17).
+
+	The client keeps a baseline per subject under the value its subject codec decoded
+	(`Baseline.of`, reached from `Inbound`), and every later change looks that value up as a table
+	key. So the rule is not about how a kind serialises: a kind is kept if decoding the same bytes
+	twice gives two values that index the same entry. One that does not is a new key on every
+	packet — no change ever finds the baseline the last one stored, the client asks for the channel
+	again every window, and with any required field that did not move it is handed a value only on
+	the whole resends (M6 audit TYPES-1 and REPL-6: 11 listener calls in 300 frames against 300, 289
+	resyncs against 0). The declaration was accepted by the analyzer and at load.
+
+	Measured under lune 0.10.5, through `Serdes.fromSchema` — write once, read the bytes twice,
+	store under the first value and look up by the second:
+
+	  | kind | decodes to | the same entry |
+	  |---|---|---|
+	  | number (`t.u16`, `t.f32`, `t.f64`) | number | yes |
+	  | string | string | yes |
+	  | boolean | boolean | yes |
+	  | enum | string | yes |
+	  | literal (a string, a number) | the literal | yes |
+	  | instance | the reference the sidecar carried | yes |
+	  | optional, absent | nil | cannot be a key at all |
+	  | struct, array, map, set, union | a new table | no |
+	  | buffer | a new buffer | no |
+	  | vector2, vector3, color3, cframe | a new userdata, `==` to the last and still another key | no |
+
+	**Two rows rest on a stand-in, and the Studio half has to confirm them.** Under lune an Instance
+	is a table the sidecar hands back by reference, and the four datatypes are `@lune/roblox`'s
+	userdata. In Roblox an Instance is likewise the reference the remote delivered, which is the
+	identity a map keyed by Instance already relies on (`MAP_KEYS` in `src/types/init.luau`).
+	`Vector3` is the one place the two runtimes are expected to differ: in Roblox it is the VM's
+	native `vector`, and two equal native vectors do index one entry (measured here with
+	`vector.create`, not through a codec). It is refused all the same, for the reason `t.map` gives
+	for refusing it as a key — a schema is not allowed to depend on whether the runtime interns a
+	datatype — and because a declaration that loads in Studio and is refused under lune would take
+	every lune test of that game with it.
+
+	An optional is refused even though a present one decodes to its inner value: absent it is nil,
+	which no table takes as a key, so the reader would raise on a subject the wire is free to carry.
+
+	Not asked here: whether two subjects the server tells apart stay apart on the wire. `t.f32`
+	rounds, so two store keys that are one `f32` are one subject on the client (M6 audit REPL-9).
+]]
+local SUBJECT_KINDS: { [string]: boolean } = {
+	number = true,
+	string = true,
+	boolean = true,
+	enum = true,
+	literal = true,
+	instance = true,
+}
+
+--[[
+	Does: returns the schema written in `spec.subject`, after checking that it is a netweave type
+	      and that its kind is one of `SUBJECT_KINDS` — a kind whose decoded value finds the entry
+	      an earlier decode of the same bytes stored. It is the load-time half of the type function
+	      `ReplicateSubject`, for a declaration the analyzer did not see.
+	Effects: none.
+	On error: raises "nw.replicate needs subject to be a netweave type" (`requireType`) or
+	          "nw.replicate cannot key its values by a <kind> subject", both naming the game's line
+	          (`Blame.level`). Game source, never wire data.
+	Requires: `spec` is a table. Called directly from `Channel.replicate`, which the fallback level 3
+	          is counted from.
+]]
+local function requireSubject(spec: any): Types.Descriptor
+	local subject = spec.subject
+
+	if not isType(subject) then
+		error(`nw.replicate needs subject to be a netweave type, got {typeof(subject)}`, Blame.level(3))
+	end
+
+	local kind = subject.kind
+
+	if not SUBJECT_KINDS[kind] then
+		local why = if kind == "optional"
+			then "an optional is nil when it is absent, and nil is no key at all"
+			else `a {kind} decodes to a fresh value on every packet, so no change would ever find `
+				.. `the value the last one stored and the channel would ask for a resync every window`
+
+		error(
+			`nw.replicate cannot key its values by a {kind} subject. The client keeps one value per `
+				.. `subject, under the subject it decoded, and {why}. Use t.u16 for ids, `
+				.. `t.string(0, 32) for names, an enum, t.boolean or t.instance, and put the rest in `
+				.. `\`data\`.`,
+			Blame.level(3)
+		)
+	end
+
+	return subject
 end
 
 --[=[
@@ -1176,19 +2119,54 @@ end
 	`local mine = table.clone(value)`.
 	:::
 
+	:::caution
+	**A value naming an Instance a client cannot see is kept back on that client.** Roblox delivers
+	nil for one in `ServerStorage` or streamed out, and nil is not what the server said, so the
+	listener is not called for that subject: it keeps the value it last had, until a change leaves it
+	naming only Instances that arrived. If the Instance arrives later the client finds out by asking
+	for the channel again, at a gap that doubles from one `resyncTicks` window to 64. Reported at
+	`parse` as a missing instance. Replicate an id, or give the channel an audience that can see what
+	its values name.
+	:::
+
+	:::caution
+	**`subject` is a key, so it has to be a kind that can be one.** The client keeps one value per
+	subject under the subject it decoded: a number, a string, a boolean, an enum, a literal or an
+	Instance finds that value again on the next packet. A struct, an array, a map, a set, a union or
+	a buffer decodes to a new table or buffer every time, a `t.vector3`, `t.vector2`, `t.cframe` or
+	`t.color3` to a new datatype, and a `t.optional` to nil — each is refused here and by the
+	analyzer, because a channel keyed by one would never deliver a change. Name the subject with an
+	id or a name and put the rest in `data`.
+	:::
+
 	:::note
 	There is only one packet shape. A client with no baseline is sent a change against **nothing**,
 	which writes every field — the same bytes a snapshot would have cost, because the flags fit in
 	the byte the schema's own flags were already using. So there is no snapshot/patch bit on the
 	wire, and a join, a resync and an audience entry are the same code.
 	:::
+
+	:::caution
+	The record keeps `store` by reference, and once the channel is in a namespace the server's tick
+	calls `store.subjects()` and `store.read(subject)` every frame, and the audience's selector with
+	them. Only the store's shape is checked here. The record belongs to no namespace until
+	`nw.namespace` names it, and a `spec` that is not a table raises the VM's own index error.
+	:::
+
+	@error "nw.replicate takes one table, its declaration ..." -- `spec` is not a table
+	@error "nw.replicate forbids ..." -- `rate`, `burst`, `maxBytes`, `authorize`, `args`, `returns`, `timeout` or `unreliable` is present
+	@error "nw.replicate needs data to be a netweave type, got ..." -- `data` is not a netweave type; the same for `subject`
+	@error "nw.replicate cannot key its values by a ... subject" -- `subject` is a struct, array, map, set, union, buffer, vector2, vector3, cframe, color3 or optional
+	@error "nw.replicate needs an audience ..." -- `audience` is missing
+	@error "nw.replicate was given an audience that nw.audience did not build ..." -- `audience` is anything but `nw.audience.everyone`, `nw.audience.owner`, or what `nw.audience.nearby` or `nw.audience.select` returned; a table with the same fields is not one
+	@error "nw.replicate needs `store`, and got ..." -- `store` is not a table with `subjects` and `read` functions
 ]=]
 function Channel.replicate<S>(spec: S): Channel<
 	"replicate",
 	OutboundScope<S>,
 	ReplicatePayload<S>,
 	nil,
-	ReplicateSubject<S>
+	ReplicateSubject<S, Instance>
 >
 	local raw: any = spec
 	rejectForbidden(
@@ -1200,7 +2178,7 @@ function Channel.replicate<S>(spec: S): Channel<
 	local data = requireType(raw, "data", "replicate")
 	local channel = make("replicate", "Outbound", data, {
 		audience = requireAudience(raw, "replicate"),
-		subject = requireType(raw, "subject", "replicate"),
+		subject = requireSubject(raw),
 		store = requireStore(raw),
 
 		--[[ Not `checkedUnreliable`, because the field is forbidden above and this is the answer
@@ -1263,6 +2241,18 @@ end
 
 	The difference from [Channel.state] is what M4 does with it: state is a value that can be
 	delta-replicated and re-sent to a late joiner, an event is a moment that cannot.
+
+	:::caution
+	As [Channel.state]: the record belongs to no namespace yet, the audience is checked for its shape
+	only, and a `spec` that is not a table raises the VM's own index error.
+	:::
+
+	@error "nw.event takes one table, its declaration ..." -- `spec` is not a table
+	@error "nw.event forbids ..." -- `rate`, `burst`, `maxBytes`, `authorize`, `args`, `returns` or `timeout` is present
+	@error "nw.event needs data to be a netweave type, got ..." -- `data` is not a netweave type
+	@error "nw.event needs an audience ..." -- `audience` is missing
+	@error "nw.event was given an audience that nw.audience did not build ..." -- `audience` is anything but `nw.audience.everyone`, `nw.audience.owner`, or what `nw.audience.nearby` or `nw.audience.select` returned; a table with the same fields is not one
+	@error "nw.event takes unreliable as a boolean, got ..." -- `unreliable` is neither a boolean nor nil
 ]=]
 function Channel.event<S>(spec: S): Channel<"event", OutboundScope<S>, OutboundPayload<S, "event">, nil, nil>
 	local raw: any = spec
@@ -1280,9 +2270,17 @@ end
 	@param value any
 	@return boolean
 	@private
+
+	Whether `value` is a record one of the constructors built, in this copy of netweave.
+
+	~~Any table with a string `primitive`.~~ Asked of the records [make] built, because a table that
+	only looked like one passed: `{ primitive = "x", qualified = "" }` reached `View.build` and raised
+	there in the VM's words, after the channels walked before it had been claimed (M4 report finding
+	16 and M4-1's duck-typed non-channel; M6 audit API-10, M6-48). Weakly keyed, so a record nothing
+	else holds is not kept for having been made.
 ]=]
 function Channel.isChannel(value: any): boolean
-	return type(value) == "table" and type((value :: any).primitive) == "string"
+	return made[value] == true
 end
 
 return Channel

@@ -12,7 +12,7 @@
 
 	That is where a unit test of a module that imports netweave runs, and there is nothing to talk to
 	there. So the require has to come back without yielding, without creating or waiting for the remotes
-	and without connecting to anything (patch 0002). What is left has to work as it does under lune:
+	and without connecting to anything (netweave#15). What is left has to work as it does under lune:
 	schemas, nw.validate, policies, declaring a namespace, attaching a handler, the protocol. What needs a
 	transport has to raise the message that says none is installed, rather than wait for one.
 

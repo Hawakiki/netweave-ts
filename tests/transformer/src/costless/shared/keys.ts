@@ -31,6 +31,15 @@ export const optionalKey = () => t.map(t.optional(t.u8) as unknown as nw.Type<nu
 // An enum of one name is a key. A set of it is made, and refused where a channel is made of it, because its entries cost nothing.
 export const enumKey = () => t.map(t.enum({ drill: true }), t.u8);
 export const enumSet = () => t.set(t.enum({ drill: true }));
+// A least count past the values of the key: the map is made, and refused where a channel is made of it, because no table fits it.
+export const threeFlags = () => t.map(t.boolean, t.u8, 3);
+export const moreNames = () => t.set(t.enum({ drill: true, saw: true }), 3, 8);
+export const pastRange = () => t.struct({ bySlot: t.map(t.u8(1, 4), t.u8, 5), seq: t.u8 });
+// A count the key reaches. A quantized number and a string are not counted, so any count of them is made and declared.
+export const twoFlags = () => t.map(t.boolean, t.u8, 2);
+export const fourSlots = () => t.map(t.u8(1, 4), t.u8, 0, 9);
+export const steps = () => t.map(t.quantized(0, 1, 0.5), t.u8, 5);
+export const blankKeys = () => t.map(t.string(0, 0), t.u8, 2);
 // What is a key.
 export const twoNames = () => t.set(t.enum({ drill: true, saw: true }));
 export const literalValue = () => t.map(t.u8, t.literal("x"));

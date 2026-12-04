@@ -85,8 +85,8 @@ console: with a rule that prints, both lines appear, as above.
 
 The record it is given is reused, so read what you need inside the observer. `rejection.player` is
 absent on a client, and for a refusal that comes before the sender is known. `rejection.bytes`
-counts from the channel id, so it is larger than the payload: 2 for the one-byte `equip`
-(netweave issue #7).
+is the size of the packet, counted from the channel id, so it is larger than the payload: 2 for the
+one-byte `equip`.
 
 A client can observe too. What it sees is its own, such as a query that got no answer.
 
@@ -95,8 +95,8 @@ A client can observe too. What it sees is its own, such as a query that got no a
 `nw.diagnostics()` returns `total`, `since`, and `channels`, which is counts by channel name and
 then by stage. It is built each time it is read, so read it on a timer and not per packet.
 
-A query that no handler answers is not counted on the server at any stage (netweave issue #6). The
-client that asked sees it time out.
+A query that no handler answers is counted on the server at `queue`, once for each call. The
+client that asked gets no value, and the reason `no handler is attached on the server`.
 
 ### Where `nw.configure` goes
 

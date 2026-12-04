@@ -345,6 +345,11 @@ function refused(alice: Player) {
 	check("reject: with its message", raised[0]?.reason.find("own mistake", 1, true)[0] !== undefined);
 	equal("reject: a query handler that raises or answers out of bounds", refusal("combat.breaks", "handler").size(), 2);
 	equal("reject: nobody is listening", refusal("combat.late", "queue").size(), 3);
+	/* A query no handler answers is reported where a channel without a listener is, once for each call (netweave#6). */
+	const unanswered = refusal("combat.nobody", "queue");
+	equal("reject: a query nobody answers", unanswered.size(), 1);
+	equal("reject: it names who asked", unanswered[0]?.player, alice);
+	check("reject: and says no handler is attached", unanswered[0]?.reason.find("no handler is attached", 1, true)[0] !== undefined);
 	equal("reject: an unreliable payload over the limit", refusal("world.heavy", "send").size(), 1);
 	equal("reject: the server's own refusal names no player", refusal("world.heavy", "send")[0]?.player, undefined);
 
@@ -365,6 +370,7 @@ function refused(alice: Player) {
 			["combat.broken handler", 1],
 			["combat.breaks handler", 2],
 			["combat.late queue", 3],
+			["combat.nobody queue", 1],
 			["world.heavy send", 1],
 		]),
 	);

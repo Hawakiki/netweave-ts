@@ -1,5 +1,5 @@
 --!strict
--- netweave:expect 24
+-- netweave:expect 26
 
 --[[
 	Every assignment here must be rejected. `lune run analyze` fails if the count on line 1 stops
@@ -43,7 +43,7 @@ local nested = t.struct({ entities = t.array(entity, 4) })
 local _wrongNested: Type<{ entities: { { id: string, name: string } } }> = nested -- netweave:reject 'Type<{ entities: {{ id: string, name: string }} }>'
 
 --[[ 8. A struct field has to be a netweave type at all. ]]
-local _notAType = t.struct({ id = 5 }) -- netweave:reject a struct field is not a netweave type
+local _notAType = t.struct({ id = 5 }) -- netweave:reject struct field "id" is not a netweave type
 
 --[[
 	9 and 10. **`PayloadOf` has to reduce**, and only a rejection can say whether it does.
@@ -111,5 +111,9 @@ local _wrongOption = t.string(0, 5, { utf8 = 1 }) -- netweave:reject Expected th
 local _wrongComponent = t.vector3(t.boolean) -- netweave:reject 'Type<boolean>'
 local _wrongPose = t.cframe(t.boolean) -- netweave:reject 'Type<boolean>'
 local _wrongClass = t.instance(5) -- netweave:reject Expected this to be 'string', but got 'number'
+
+--[[ 25-26. The count range a map and a set take (issue #3) is a pair of numbers. ]]
+local _wrongCount = t.map(t.u8, t.u8, 0, "many") -- netweave:reject but got 'string'
+local _wrongSetCount = t.set(t.u8, "few") -- netweave:reject but got 'string'
 
 return nil
