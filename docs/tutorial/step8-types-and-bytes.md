@@ -28,7 +28,10 @@ The build stops:
 
 <!-- docs:prints -->
 ```text
-src/shared/chat.ts:9:2 - error TS netweave: chat.shout is unreliable and a value of it can be 65542 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit. Something in it has no upper bound: a string, a buffer, an array or a map. Bound what it carries, as in nw.Str<0, 64> and nw.List<T, 0, 8>, or leave unreliable out
+src/shared/chat.ts:9:2 - error TS netweave: chat.shout is unreliable and a value of it can be 65542 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit
+  data    string, no upper bound   up to 65537
+  frame                            5
+  data fits up to nw.Str<0, 902>, which makes the packet 908 bytes; or leave unreliable out
   see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unreliable-size
 
 9  shout: nw.event({ data: schema<Line>(), audience: nw.audience.everyone, unreliable: true }),
@@ -48,8 +51,9 @@ src/shared/chat.ts:9:2 - warning TS netweave: chat.shout is declared and nothing
    ~~~~~
 ```
 
-An unreliable packet has a size limit, and a `string` with no bound can be far over it. `say` has
-the same type and is not an error: it is not unreliable.
+An unreliable packet has a size limit, and a `string` with no bound can be far over it. The lines
+under the error say what takes the bytes, and the last of them gives the longest bound that fits.
+`say` has the same type and is not an error: it is not unreliable.
 
 ## The same type, bounded
 

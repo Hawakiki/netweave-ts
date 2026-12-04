@@ -421,7 +421,7 @@ the declaration that runs first
 
 <!-- docs:messages -->
 ```text
-‹channel› is unreliable and a value of it can be ‹bytes› bytes on the wire, over the ‹limit› an unreliable packet may be‹which module set the limit›. netweave does not send a packet over the limit.‹what has no bound› Bound what it carries, as in nw.Str<0, 64> and nw.List<T, 0, 8>, or leave unreliable out
+‹channel› is unreliable and a value of it can be ‹bytes› bytes on the wire, over the ‹limit› an unreliable packet may be‹which module set the limit›. netweave does not send a packet over the limit
 ```
 
 Error, on an `intent`, a `signal`, a `state` or an `event` declared `unreliable: true`. The largest
@@ -429,13 +429,96 @@ packet one value of the channel can make is over the limit of the side that send
 908 bytes, or what a module that configures sets `limits.unreliableBytes` to. It is held against
 the whole packet, which is the payload and a few bytes in front of it. A string, a buffer or an
 array with no upper bound is always over, and so is a map or a set whose key can take many values.
-Give every part of the payload a bound, lower what it carries, or do not declare the channel
-unreliable. The two optional parts of the message are:
+
+When a module set the limit, the message names the module, and a second frame shows the setting:
 
 <!-- docs:parts -->
 ```text
 , which ‹file› sets as limits.unreliableBytes
-Something in it has no upper bound: a string, a buffer, an array or a map.
+where the limit is set
+```
+
+Under the message the build prints what takes the bytes, and then one line that says what to
+change. This is the build of a game that declares
+`aim: nw.intent({ data: schema<{ text: string; target: nw.u16 }>(), rate: 20, unreliable: true })`
+in the namespace `combat`:
+
+<!-- docs:shape what rbxtsc printed for that declaration -->
+```text
+src/shared/net.ts:5:2 - error TS netweave: combat.aim is unreliable and a value of it can be 65544 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit
+  text     string, no upper bound   up to 65537
+  target   nw.u16                   2
+  frame                             5
+  text fits up to nw.Str<0, 900>, which makes the packet 908 bytes; or leave unreliable out
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unreliable-size
+
+5  aim: nw.intent({ data: schema<{ text: string; target: nw.u16 }>(), rate: 20, unreliable: true }),
+   ~~~
+```
+
+Each line of the breakdown is one named part of the payload: its path, what it is, and the most
+bytes it takes. The largest part comes first, and the numbers add up to the packet in the message.
+
+- A path is the name of a field, with a dot for a field of a field: `inventory.gold`. An array ends
+  in `[]` and a map or a set in `{}`: `inventory.items[]`, `tags{}`. A payload that is not a struct
+  is `data`.
+- What a part is, is written the way the schema was: `nw.u16` and `nw.Str<0, 64>` for a schema from
+  a type, `t.u16` and `t.string(0, 64)` for one written with `t.*`. An array is shown without what
+  it holds, as `nw.List<T, 0, 8>` or `t.array(x, 0, 8)`.
+- `up to` stands before a size that depends on the value. A part that takes only flags, such as a
+  boolean, shows its bits.
+- Five parts are shown. The rest are counted in one line, with the bytes they take together.
+- `flags` is the bytes the flags of those parts take together: one bit for a boolean, one for
+  each optional, and what an enum or a union needs to say which.
+- `frame` is what is in front of the payload: the version byte, the id of the channel, the length
+  of the payload when it varies, and a count of the instances it carries when that varies.
+
+The parts of those lines that are words:
+
+<!-- docs:parts -->
+```text
+‹what it is›, no upper bound
+up to ‹bytes›
+and ‹how many› more, ‹bytes›
+```
+
+The last line is one of these:
+
+<!-- docs:parts -->
+```text
+‹part› fits up to ‹bound›, which makes the packet ‹bytes› bytes; or leave unreliable out
+‹part› fits up to ‹bound›, which keeps the packet within the ‹limit› bytes; or leave unreliable out
+‹parts› have no upper bound, and ‹bytes› of the ‹limit› bytes are left for them, each with its length in front; or leave unreliable out
+everything but ‹parts› takes ‹bytes› bytes, over the ‹limit›; carry less, or leave unreliable out
+with ‹parts› as short as can be the packet is ‹bytes› bytes, over the ‹limit›; carry less, or leave unreliable out
+‹parts› cannot be given a length: a map has as many entries as its key has values; give the key fewer values, or leave unreliable out
+‹bytes› over the limit; carry less, or leave unreliable out
+```
+
+- The first: one string, buffer or array has no upper bound, and this is the longest it can be
+  declared. Write the bound as the line gives it, with the element in place of `T` or `x` for an
+  array. One longer, and the channel is refused again. The build finds the bound by measuring the
+  schema with it, the same way it measured the packet in the message.
+- The second is the first for a program with a namespace the build cannot read all of, one with a
+  spread in its table for example. The id of the channel may then take a byte more than the build
+  counted, and the bound leaves room for that.
+- The third: two or more parts have no upper bound. The line gives the bytes the rest of the
+  packet leaves. How to share them is yours to decide. Each bounded string, buffer or array takes
+  one or two bytes for its length besides what it holds.
+- The fourth and fifth: the rest of the packet is over the limit by itself, so no bound on those
+  parts is enough.
+- The sixth: a map or a set has no length to declare. It can have one entry for each value its key
+  can take, so a key of few values, an enum or a small number range, is what bounds it.
+- The seventh: every part has a bound, and together they are over by that many bytes.
+
+A part inside an array or a map is named from it: `items[].name` is the field `name` of each
+element of `items`, and what an array or a map holds directly is named with one of:
+
+<!-- docs:parts -->
+```text
+each of
+each key of
+each value of
 ```
 
 The build reports this only for a channel whose schema and `unreliable` it can read where they are

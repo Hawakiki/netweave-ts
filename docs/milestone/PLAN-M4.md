@@ -1,6 +1,6 @@
 # PLAN-M4 — 진단 친절함 (0.1.2)
 
-**Status:** 진행. §9 는 2026-12-04 추천대로 정함.
+**Status:** 진행. §9 는 2026-12-04 추천대로 정함. Phase 0·1·2 끝(7441f28, 2c22c96, N1 커밋), Phase 3 남음.
 **Depends on:** M1(transformer 진단, `message TS netweave` 안내 줄), 0.1.1 의 진단 문서 링크와 did-you-mean [M1 §미룬 일].
 **Blocks:** 없음. 0.1.2 배포가 이 계획의 끝이다.
 
@@ -20,16 +20,16 @@ transformer 가 터미널에 찍는 진단을, 친절하다고 알려진 컴파�
 4. 문서 링크가 절 제목이 바뀌어도 깨지지 않는 고정 이름을 가리킨다(N4).
 5. 긴 TypeScript 타입 오류 뒤에, 사용자가 쓴 이름만으로 무엇이 틀렸는지 한 줄을 붙인다(N5).
 
-N1 의 바뀐 뒤 모습. 채널은 `{ text: string; target: nw.u16 }` 이고 숫자는 `sizes.ts` 의 계산으로 맞춘 것이다(frame 은 버전 1,
+N1 의 바뀐 뒤 모습(2026-12-04 실제 빌드 출력). 채널은 `{ text: string; target: nw.u16 }` 이고 숫자는 `sizes.ts` 의 계산으로 맞춘 것이다(frame 은 버전 1,
 채널 id 1, 길이 varint 3):
 
 ```text
-src/shared/net.ts:12:2 - error TS netweave: combat.aim is unreliable and a value of it can be 65544 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit
-  text      string, no upper bound   up to 65537
-  target    nw.u16                   2
-  frame                              5
+src/shared/net.ts:5:2 - error TS netweave: combat.aim is unreliable and a value of it can be 65544 bytes on the wire, over the 908 an unreliable packet may be. netweave does not send a packet over the limit
+  text     string, no upper bound   up to 65537
+  target   nw.u16                   2
+  frame                             5
   text fits up to nw.Str<0, 900>, which makes the packet 908 bytes; or leave unreliable out
-  see https://github.com/Hawakiki/netweave-ts/blob/main/docs/reference/build-diagnostics.md#unreliable-size
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#unreliable-size
 ```
 
 ## 2. Why now

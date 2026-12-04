@@ -95,6 +95,8 @@ try {
 	# What takes the whole program to say (PLAN-M1 Phase 3): declarations, limits, channels nothing uses.
 	Add-Step "transformer-declared" @("node", "tools/check-transformer.mjs", "declared") @("transformer-build", "pack")
 	Add-Step "transformer-limits" @("node", "tools/check-transformer.mjs", "limits") @("transformer-build", "pack")
+	# The bound a size error names, against the runtime: a game declared in Luau sends at it and is refused one past it.
+	Add-Step "transformer-limits-play" @("node", "tools/check-transformer.mjs", "limits-play") @("transformer-build", "pack")
 	Add-Step "transformer-unused" @("node", "tools/check-transformer.mjs", "unused") @("transformer-build", "pack")
 	Add-Step "transformer-partial" @("node", "tools/check-transformer.mjs", "partial") @("transformer-build", "pack")
 	Add-Step "transformer-watch" @("node", "tools/check-transformer.mjs", "watch") @("transformer-build", "pack")
@@ -156,7 +158,7 @@ try {
 	Add-Step "docs-reference" @("node", "tools/check-docs.mjs", "reference")
 	Add-Step "docs-tutorial" @("node", "tools/check-docs.mjs", "tutorial") @("pack", "consumer-macro-pack")
 
-	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "packages/netweave/macros.luau", "packages/netweave/src")
+	Add-Step "stylua" @("stylua", "--check", "tools", "tests/consumer/hand.luau", "tests/transformer/edge", "packages/netweave/macros.luau", "packages/netweave/src")
 	Add-Step "luau-lsp-old" @("node", "tools/analyze.mjs", "old")
 	Add-Step "luau-lsp-new" @("node", "tools/analyze.mjs", "new")
 

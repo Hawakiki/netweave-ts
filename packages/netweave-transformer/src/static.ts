@@ -6,6 +6,9 @@
 	Two kinds of expression are read. One the program wrote, where the checker says what a name is. And
 	one the transformer made from a macro's type (schema.ts), which the checker has never seen, and whose
 	every `types` is the one name it was built on.
+
+	Each schema keeps how it was written (sizes.ts `Written`), and a struct or a union the names of what
+	it holds: a diagnostic about a channel's size names the parts of a payload with them (PLAN-M4 D-3).
 */
 import type * as ts from "typescript";
 import type { Reader } from "./program";
@@ -66,67 +69,78 @@ export class Schemas {
 			if (value === undefined) throw new sizes.Unsized();
 			return value;
 		};
-		const table = (argument: ts.Expression | undefined): ts.Expression[] => {
+		/* What a table holds, each under the name it is written with. */
+		const table = (argument: ts.Expression | undefined): (readonly [string, ts.Expression])[] => {
 			const literal = argument === undefined ? undefined : binding === undefined ? this.reader.resolve(argument) : argument;
 			if (literal === undefined || !ts.isObjectLiteralExpression(literal)) throw new sizes.Unsized();
 			return literal.properties.map(property => {
-				const value = this.reader.keyOf(property) === undefined ? undefined : this.reader.valueOf(property);
-				if (value === undefined) throw new sizes.Unsized();
-				return value;
+				const key = this.reader.keyOf(property);
+				const value = key === undefined ? undefined : this.reader.valueOf(property);
+				if (key === undefined || value === undefined) throw new sizes.Unsized();
+				return [key, value] as const;
 			});
 		};
+		const names = (entries: readonly (readonly [string, ts.Expression])[]): string[] => entries.map(([key]) => key);
+		const schemas = (entries: readonly (readonly [string, ts.Expression])[]): Schema[] => entries.map(([, value]) => inner(value));
 
 		const args = ts.isCallExpression(node) ? node.arguments : undefined;
 		const name = nameOf(args === undefined ? node : (node as ts.CallExpression).expression);
 		if (name === undefined) throw new sizes.Unsized();
 
-		if (sizes.ENCODINGS.includes(name)) {
-			if (args === undefined) return sizes.number(name);
-			if (args.length !== 2) throw new sizes.Unsized();
-			return sizes.number(name, number(args[0]), number(args[1]));
-		}
-		if (name === "string" || name === "buffer") {
-			if (args === undefined) return sizes.text();
-			if (args.length < 2) throw new sizes.Unsized();
-			return sizes.text(number(args[0]), number(args[1]));
-		}
-		if (name in VECTORS) {
-			const component = args === undefined ? undefined : sizes.component(inner(args[0]));
-			return { kind: "vector", axes: VECTORS[name]!, component };
-		}
-		if (name === "cframe") return { kind: "cframe", component: args === undefined ? undefined : sizes.component(inner(args[0])) };
-		if (name === "instance") return { kind: "instance" };
-
-		if (args === undefined) {
-			if (name === "boolean" || name === "color3") return { kind: name };
-			if (name === "player") return { kind: "instance" };
-			throw new sizes.Unsized();
-		}
-		switch (name) {
-			case "quantized":
-				return sizes.quantized(number(args[0]), number(args[1]), number(args[2]));
-			case "literal":
-				return { kind: "literal" };
-			case "enum":
-				return { kind: "enum", variants: table(args[0]).length };
-			case "optional":
-				return sizes.optional(inner(args[0]));
-			case "array": {
-				const bounds = args.slice(1).map(number);
-				return sizes.array(inner(args[0]), bounds[0], bounds[1]);
+		const shape = (): Schema => {
+			if (sizes.ENCODINGS.includes(name)) {
+				if (args === undefined) return sizes.number(name);
+				if (args.length !== 2) throw new sizes.Unsized();
+				return sizes.number(name, number(args[0]), number(args[1]));
 			}
-			case "map":
-				return sizes.map(inner(args[0]), inner(args[1]));
-			case "set":
-				/* A set is a map whose value is the literal `true`. */
-				return sizes.map(inner(args[0]), { kind: "literal" });
-			case "struct":
-				return { kind: "struct", fields: table(args[0]).map(inner) };
-			case "union":
-				return { kind: "union", branches: table(args[0]).map(inner) };
-			default:
+			if (name === "string" || name === "buffer") {
+				if (args === undefined) return sizes.text();
+				if (args.length < 2) throw new sizes.Unsized();
+				return sizes.text(number(args[0]), number(args[1]));
+			}
+			if (name in VECTORS) {
+				const component = args === undefined ? undefined : sizes.component(inner(args[0]));
+				return { kind: "vector", axes: VECTORS[name]!, component };
+			}
+			if (name === "cframe") return { kind: "cframe", component: args === undefined ? undefined : sizes.component(inner(args[0])) };
+			if (name === "instance") return { kind: "instance" };
+
+			if (args === undefined) {
+				if (name === "boolean" || name === "color3") return { kind: name };
+				if (name === "player") return { kind: "instance" };
 				throw new sizes.Unsized();
-		}
+			}
+			switch (name) {
+				case "quantized":
+					return sizes.quantized(number(args[0]), number(args[1]), number(args[2]));
+				case "literal":
+					return { kind: "literal" };
+				case "enum":
+					return { kind: "enum", variants: table(args[0]).length };
+				case "optional":
+					return sizes.optional(inner(args[0]));
+				case "array": {
+					const bounds = args.slice(1).map(number);
+					return sizes.array(inner(args[0]), bounds[0], bounds[1]);
+				}
+				case "map":
+					return sizes.map(inner(args[0]), inner(args[1]));
+				case "set":
+					/* A set is a map whose value is the literal `true`. */
+					return sizes.map(inner(args[0]), { kind: "literal" });
+				case "struct": {
+					const fields = table(args[0]);
+					return { kind: "struct", fields: schemas(fields), names: names(fields) };
+				}
+				case "union": {
+					const branches = table(args[0]);
+					return { kind: "union", branches: schemas(branches), names: names(branches) };
+				}
+				default:
+					throw new sizes.Unsized();
+			}
+		};
+		return { ...shape(), written: { name, typed: binding !== undefined } };
 	}
 }
 

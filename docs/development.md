@@ -43,7 +43,11 @@ transformer(`packages/netweave-transformer`)는 `transformer-build` 단계가 �
 실패). `macros.d.ts` 에 매크로를 더하면 transformer 의 `MACROS` 에도 더해야 한다(`transformer-contract` 가 양쪽을 맞춘다). 채널 spec 의 필수 키나 숫자·불리언 키, `nw.configure` 의 rule·limit 을 바꾸면 `hints.ts` 의 `NEEDS`·`KINDS`·`SETTINGS` 도 바꾼다(같은 단계가 `index.d.ts` 와 맞춘다).
 
 프로그램 전체를 보는 규칙(선언 위치, configure 순서, unreliable 크기, 안 쓰는 채널)의 픽스처는 `declared`, `limits`,
-`unused` 다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
+`unused` 다. `limits` 는 오류마다 그 아래에 찍히는 줄(부분별 바이트 내역과 고칠 것을 말하는 줄)을 채널 바로 위의 `// | <줄>` 주석으로
+적는다. 마지막 줄이 상한을 말하는 채널(`… fits up to nw.Str<0, 900> …`)은 검사가 그 상한으로 다시 선언해 통과하는지, 하나 더
+크면 거부되는지 본다. 그래서 그런 채널의 줄에는 상한이 들어갈 자리(`string`, `t.string`, `X[]`, `t.array(X)` 등)가 하나만 있어야 한다.
+`limits-play` 는 빌드가 `tests/transformer/src/edge` 에 대해 말한 상한을 런타임과 맞춘다: 같은 채널을 Luau 로 선언한
+`tests/transformer/edge` 를 그 상한과 하나 큰 상한으로 lune 에서 돌려, 앞은 한도 크기로 보내지고 뒤는 send 단계에서 거부되는지 본다. `wire` 는 루프백으로 재생하는 게임이고, 단언 수는 `tools/check-transformer.mjs` 의 `playWire` 에 있다. 시험 빌드는
 `rbxtsc --rojo` 로 프로젝트 파일을 주므로 plugin 항목에도 `"rojo"` 로 같은 파일을 준다(transformer 는 `--rojo` 를 전달받지 못한다).
 
 핸들러 데코레이터(`@listen`, `@handle`, PLAN-M2)의 픽스처는 `bound`(데코레이터로 쓴 `decorated.ts` 와 손으로 쓴 `hand.ts` 의 Luau 가

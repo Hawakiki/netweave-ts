@@ -26,7 +26,10 @@
 	                                                     TypeScript's error as a build without the transformer
 	                                                     words it, and after it the line of hints.ts, in the
 	                                                     message category
-	    node tools/check-transformer.mjs limits          (N2) unreliable channels that can be over the limit
+	    node tools/check-transformer.mjs limits          (N2) unreliable channels that can be over the limit, and
+	                                                     under each what takes the bytes and the bound that fits
+	    node tools/check-transformer.mjs limits-play     that bound against the runtime: tests/transformer/edge,
+	                                                     in Luau, sends at it and is refused one past it
 	    node tools/check-transformer.mjs unused          (N3) channels not used from both ends: a warning each,
 	                                                     the build goes on, and none for what cannot be followed
 	    node tools/check-transformer.mjs partial         (P) a script a later build does not compile again, though
@@ -285,6 +288,7 @@ const ELSEWHERE_SAID = [
 	{ name: "two configurations", sentence: /^(\S+) configures netweave when it loads too/, places: said => [said[1]], words: () => "the other nw.configure" },
 	{ name: "a declaration loaded first", sentence: /^this module configures netweave and loads (\S+), which declares a namespace/, places: said => [said[1]], words: () => "the declaration that runs first" },
 	{ name: "a declaration written first", sentence: /^nw\.configure comes after nw\.namespace\(/, places: (_, one) => [one.file], words: () => "the declaration that runs first" },
+	{ name: "the module that sets the limit", sentence: /^\S+ is unreliable and a value of it can be \d+ bytes on the wire, over the \d+ an unreliable packet may be, which (\S+) sets as limits\.unreliableBytes\./, places: said => [said[1]], words: () => "where the limit is set" },
 ];
 
 /*
@@ -914,10 +918,258 @@ function declared() {
 	return `${expected.length} refusals, each once where it is, and none for a configuration inside a function; the other place of ${shown} kinds of them shown as a second code frame`;
 }
 
-/* (N2) Each unreliable channel that can be over its side's limit, once, at its key. */
+/*
+	The lines a fixture gives for the diagnostic of each of its lines: the `// | ...` comments right above
+	the line, which are what the build prints under the message and above the link.
+*/
+function linesAbove(fixture) {
+	const given = new Map();
+	for (const file of sourcesOf(fixture)) {
+		const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+		lines.forEach((_, index) => {
+			const above = [];
+			for (let at = index - 1; at >= 0; at--) {
+				const said = /^\s*\/\/ \| (.*)$/.exec(lines[at]);
+				if (!said) break;
+				above.unshift(said[1]);
+			}
+			if (above.length > 0 && !/^\s*\/\/ \| /.test(lines[index])) given.set(`${relative(file)}:${index + 1}`, above);
+		});
+	}
+	return given;
+}
+
+/*
+	The factory over a fixture, as `unused` calls it, with some of its files read as other text: what it
+	reports, by line, and the sizes it works out for that program. `build` is a build folder of the stage.
+*/
+function reportedOver(fixture, build, entry, changes = {}) {
+	const base = path.join(fixtures, fixture);
+	const options = compilerOptions(base, build.game);
+	const overlay = new Map(Object.entries(changes).map(([name, text]) => [path.resolve(base, name), text]));
+	const host = ts.createCompilerHost(options);
+	const { readFile, getSourceFile } = host;
+	host.readFile = file => overlay.get(path.resolve(file)) ?? readFile.call(host, file);
+	host.getSourceFile = (file, version, ...rest) => {
+		const text = overlay.get(path.resolve(file));
+		return text === undefined ? getSourceFile.call(host, file, version, ...rest) : ts.createSourceFile(file, text, version, true);
+	};
+	const program = ts.createProgram(sourcesOf(fixture), options, host);
+	const { default: factory, channelSizes } = loadTransformer();
+	const call = callerIn(path.basename(build.folder), "3.0.0");
+	const found = ts.transform([], [call(factory, program, { transform: "x", rojo: relative(build.project), ...entry }, { ts })], options).diagnostics ?? [];
+	return {
+		diagnostics: found.map(one => ({
+			file: one.file === undefined ? "(no file)" : relative(one.file.fileName),
+			line: one.file === undefined ? 0 : one.file.getLineAndCharacterOfPosition(one.start).line + 1,
+			message: firstLineOf(one),
+			under: underOf(one),
+		})),
+		sizes: channelSizes(ts, program),
+	};
+}
+
+/* What the line under a breakdown says of a size error: the part it bounds, the bound, and the packet that bound makes. */
+const FITS = /^(.+) fits up to (.+), which makes the packet (\d+) bytes; or leave unreliable out$/;
+const OVER = /^(\S+) is unreliable and a value of it can be (\d+) bytes on the wire, over the (\d+) an unreliable packet may be/;
+
+/*
+	A bound as the build writes it, and how the line that declares the channel is written again with it:
+	`site` is what the line has where nothing says how long, and a line has one such place. `at` gives
+	the same bound with another length.
+*/
+const BOUNDS = [
+	{ name: "nw.Str", form: /^nw\.Str<0, (\d+)>$/, site: /\bstring\b/g, at: (_, length) => `nw.Str<0, ${length}>` },
+	{ name: "nw.Buf", form: /^nw\.Buf<0, (\d+)>$/, site: /\bbuffer\b/g, at: (_, length) => `nw.Buf<0, ${length}>` },
+	{ name: "nw.List", form: /^nw\.List<T, 0, (\d+)>$/, site: /([\w.]+)\[\]/g, at: (site, length) => `nw.List<${site[1]}, 0, ${length}>` },
+	{ name: "t.string", form: /^t\.string\(0, (\d+)\)$/, site: /\bt\.string\b(?!\()/g, at: (_, length) => `t.string(0, ${length})` },
+	{ name: "t.buffer", form: /^t\.buffer\(0, (\d+)\)$/, site: /\bt\.buffer\b(?!\()/g, at: (_, length) => `t.buffer(0, ${length})` },
+	{ name: "t.array", form: /^t\.array\(x, 0, (\d+)\)$/, site: /\bt\.array\(([^()]+)\)/g, at: (site, length) => `t.array(${site[1]}, 0, ${length})` },
+];
+
+/* What the lines under the size errors of the `limits` fixture have to show between them, so that a case the fixture loses is missed here. */
+const SHOWN_UNDER = [
+	{ name: "two parts with no upper bound, and the bytes left for them", line: /^\S+ and \S+ have no upper bound, and \d+ of the \d+ bytes are left for them, each with its length in front; or leave unreliable out$/ },
+	{ name: "the rest alone over the limit", line: /^everything but \S+ takes \d+ bytes, over the \d+; carry less, or leave unreliable out$/ },
+	{ name: "a map", line: /^\S+\{\} cannot be given a length: a map has as many entries as its key has values; give the key fewer values, or leave unreliable out$/ },
+	{ name: "a channel with every bound and still over", line: /^\d+ bytes? over the limit; carry less, or leave unreliable out$/ },
+	{ name: "a path through a struct", line: /^inventory\.items\[\] fits up to / },
+	{ name: "a path into an array", line: /^data\[\]\.name fits up to / },
+	{ name: "what an array holds", line: /^each of names\[\] fits up to / },
+	{ name: "more than five parts", line: /^and \d+ more, \d+ bytes?$/ },
+	{ name: "the flags of the payload", line: /^flags +\d+ bits? +\d+$/ },
+];
+
+/*
+	(N2) Each unreliable channel that can be over its side's limit, once, at its key.
+
+	(PLAN-M4 N1) Under each: the parts of the payload with what each takes, which add up to the packet
+	the message says, and a line that says what to change. The fixture gives those lines for every one
+	of its errors. Where the line names the longest one part can be declared, the channel is declared
+	again with that bound and is no longer refused, at the size the line said; and with one more, it is.
+*/
 function limits() {
-	const { expected } = refusing("limits", { unused: "off" });
-	return `${expected.length} channels over the limit, each once; none for one at the limit, a map of few keys, or what the build cannot read`;
+	const { expected, build } = refusing("limits", { unused: "off" });
+	const found = diagnosticsOf(build.output);
+	const problems = [];
+
+	const given = linesAbove("limits");
+	const cases = [];
+	for (const one of found) {
+		const [lines, want] = [one.under.slice(0, -1), given.get(`${one.file}:${one.line}`)];
+		if (want === undefined) problems.push(`${where(one)}: the fixture gives no \`// | ...\` lines above it, and under it is printed\n    ${lines.join("\n    ")}`);
+		else if (lines.join("\n") !== want.join("\n")) problems.push(`${where(one)} has under it\n    ${lines.join("\n    ")}\n  where the fixture gives\n    ${want.join("\n    ")}`);
+		const said = OVER.exec(one.message);
+		if (!said) {
+			problems.push(`${where(one)} is not the error of a channel over the limit: ${one.message}`);
+			continue;
+		}
+		/* Every line but the last is a part, and ends with the bytes it takes: a part that is flags alone takes none of its own. */
+		const taken = lines.slice(0, -1).map(line => (/ bits?$/.test(line) ? 0 : Number(/(\d+)(?: bytes?)?$/.exec(line)?.[1])));
+		const sum = taken.reduce((total, bytes) => total + bytes, 0);
+		if (sum !== Number(said[2])) problems.push(`${where(one)}: the parts under it add up to ${sum} bytes, and its message says ${said[2]}`);
+		cases.push({ ...one, channel: said[1], limit: Number(said[3]), advice: lines.at(-1) ?? "" });
+	}
+	const under = found.flatMap(one => one.under);
+	for (const shown of SHOWN_UNDER) if (!under.some(line => shown.line.test(line))) problems.push(`no error of the fixture shows ${shown.name}`);
+	if (!printedShape(found).met.includes("the module that sets the limit")) problems.push("no error of the fixture names the module that sets the limit, and shows the setting as a second code frame");
+	if (problems.length > 0) fail(`tests/transformer/src/limits:\n  ${problems.join("\n  ")}\n${build.output}`);
+
+	/* The channels whose last line names a bound, each with the place in its line the bound goes. */
+	const file = path.join(fixtures, "limits", "shared", "net.ts");
+	const source = fs.readFileSync(file, "utf8").split(/\r?\n/);
+	const bounded = cases.flatMap(one => {
+		const fits = FITS.exec(one.advice);
+		if (!fits) return [];
+		const rule = BOUNDS.find(other => other.form.test(fits[2])) ?? fail(`${where(one)} names the bound ${fits[2]}, which is in no notation this knows`);
+		const code = source[one.line - 1].split("// expect:")[0];
+		const sites = [...code.matchAll(rule.site)];
+		if (sites.length !== 1) fail(`${where(one)} names the bound ${fits[2]}, and its line has ${sites.length} places one could go, where this needs one`);
+		return [{ ...one, rule, site: sites[0], length: Number(rule.form.exec(fits[2])[1]), packet: Number(fits[3]) }];
+	});
+	const forms = BOUNDS.filter(rule => !bounded.some(one => one.rule === rule)).map(rule => rule.name);
+	if (forms.length > 0) fail(`no error of tests/transformer/src/limits names a bound written as ${forms.join(", ")}\n${build.output}`);
+
+	const declaredWith = more => {
+		const lines = [...source];
+		for (const one of bounded) {
+			const [code, ...rest] = lines[one.line - 1].split("// expect:");
+			const start = one.site.index;
+			lines[one.line - 1] = [code.slice(0, start) + one.rule.at(one.site, one.length + more) + code.slice(start + one.site[0].length), ...rest].join("// expect:");
+		}
+		return reportedOver("limits", build, { unused: "off" }, { "shared/net.ts": lines.join("\n") });
+	};
+	const linesOf = reported => reported.diagnostics.filter(one => OVER.test(one.message)).map(one => one.line);
+	const untouched = cases.filter(one => !bounded.some(other => other.line === one.line)).map(one => one.line);
+
+	const within = declaredWith(0);
+	const still = bounded.filter(one => linesOf(within).includes(one.line));
+	if (still.length > 0 || linesOf(within).join() !== untouched.join()) {
+		fail(`declared with the bound its error names, ${still.map(one => one.channel).join(", ") || "no channel"} is still refused; the build then refuses lines ${linesOf(within).join(", ")} of net.ts, where it has to be ${untouched.join(", ")}`);
+	}
+	for (const one of bounded) {
+		const packet = within.sizes.find(sized => sized.name === one.channel)?.packet;
+		if (packet !== one.packet || packet > one.limit) problems.push(`${one.channel}: its error says ${one.advice.split(";")[0]}, and declared so the build works out ${packet} bytes, against a limit of ${one.limit}`);
+	}
+	const beyond = declaredWith(1);
+	const passed = bounded.filter(one => !linesOf(beyond).includes(one.line));
+	if (passed.length > 0) problems.push(`declared one longer than the bound its error names, ${passed.map(one => one.channel).join(", ")} is not refused, so the bound is not the longest`);
+
+	/*
+		A namespace the build cannot read all of makes every id the least it can be. The bound then has to
+		fit an id one byte longer, so it is the same or one less, and the line says "within" and no size.
+	*/
+	const loose = `${source.join("\n")}\nconst more = { one: nw.signal({ data: t.u8, rate: 1 }) };\nexport const loose = nw.namespace("loose", { ...more });\n`;
+	const unsure = reportedOver("limits", build, { unused: "off" }, { "shared/net.ts": loose });
+	if (unsure.sizes.some(sized => sized.exact)) fail("a namespace with a spread in it left the build sure of its ids, so nothing shows the bound of an id it is not sure of");
+	for (const one of bounded) {
+		const advice = unsure.diagnostics.find(other => other.line === one.line && OVER.test(other.message))?.under.at(-2) ?? "";
+		const fits = /^(.+) fits up to (.+), which keeps the packet within the (\d+) bytes; or leave unreliable out$/.exec(advice);
+		const length = fits && one.rule.form.exec(fits[2]) ? Number(one.rule.form.exec(fits[2])[1]) : undefined;
+		if (length !== one.length && length !== one.length - 1) problems.push(`${one.channel}: with an id the build is not sure of, its bound has to be ${one.length} or one less and keep the packet within the ${one.limit}, and the line is: ${advice || "none"}`);
+	}
+	if (problems.length > 0) fail(`tests/transformer/src/limits:\n  ${problems.join("\n  ")}`);
+
+	return `${expected.length} channels over the limit, each once; none for one at the limit, a map of few keys, or what the build cannot read; under each, the lines its fixture gives, and parts that add up to its packet; ${bounded.length} of them name a bound (${BOUNDS.map(rule => rule.name).join(", ")}), and declared with it each fits at the size said, and with one more is refused`;
+}
+
+/* The game of tests/transformer/edge: the channels of tests/transformer/src/edge, declared in Luau against the runtime. */
+const edgeGame = path.join(tests, "edge");
+const limitsPlay = path.join(out, "limits-play");
+
+/*
+	(PLAN-M4 N1, D-2) The bound the build names is where the runtime draws the line.
+
+	The build reads tests/transformer/src/edge, whose one unreliable channel has a string with no upper
+	bound, and names the longest that string can be declared. tests/transformer/edge declares the same
+	channels in Luau, by the same names and so with the same ids, and is played twice under lune: with
+	that bound, where each client sends its longest value and the packet is as long as the build said,
+	the limit; and with one more, where the runtime refuses the value at the send stage and nothing is
+	put on the remote. The size the runtime refuses is the one the build works out for that bound.
+*/
+function playLimits() {
+	const build = buildFolder("limits-play");
+	const file = path.join(fixtures, "edge", "shared", "net.ts");
+	const source = fs.readFileSync(file, "utf8");
+	const [want] = expectedOf("edge");
+	const read = reportedOver("edge", build, { unused: "off" });
+	const said = `the build reports of tests/transformer/src/edge:\n  ${read.diagnostics.map(one => [`${one.file}:${one.line} ${one.message}`, ...one.under].join("\n    ")).join("\n  ") || "nothing"}`;
+	const [one] = read.diagnostics;
+	if (read.diagnostics.length !== 1 || one.file !== want.file || one.line !== want.line || !one.message.includes(want.words)) fail(`one error is expected, at ${want.file}:${want.line}, and ${said}`);
+	const fits = FITS.exec(one.under.at(-2) ?? "");
+	const bound = fits && fits[1] === "text" ? /^t\.string\(0, (\d+)\)$/.exec(fits[2]) : null;
+	if (!bound) fail(`the error has to name the longest \`text\` can be, as t.string(0, N), and ${said}`);
+	const [length, packet, limit] = [Number(bound[1]), Number(fits[3]), Number(OVER.exec(one.message)[3])];
+
+	/* What the build works out for the channel declared with a bound, as the Luau declares it. */
+	const written = "text: t.string,";
+	if (source.split(written).length !== 2) fail(`${relative(file)} does not declare \`${written}\` once, which is where this writes the bound`);
+	const builtAt = longest => reportedOver("edge", build, { unused: "off" }, { "shared/net.ts": source.replace(written, `text: t.string(0, ${longest}),`) }).sizes.find(sized => sized.name === "edge.line")?.packet;
+
+	const played = (name, longest, sends) => {
+		const folder = own(path.join(limitsPlay, name));
+		const to = target => path.relative(folder, target).replaceAll("\\", "/");
+		fs.mkdirSync(folder, { recursive: true });
+		fs.writeFileSync(path.join(folder, "bound.luau"), `return { length = ${longest}, sends = ${sends} }\n`);
+		const project = {
+			name: `edge-${name}`,
+			tree: {
+				$className: "DataModel",
+				ServerScriptService: { Edge: { $path: to(path.join(edgeGame, "server")) } },
+				ReplicatedStorage: {
+					netweave: { $path: to(path.join(installed, "src")) },
+					Edge: { $path: to(path.join(edgeGame, "shared")), bound: { $path: "bound.luau" } },
+				},
+				StarterPlayer: { StarterPlayerScripts: { Edge: { $path: to(path.join(edgeGame, "client")) } } },
+			},
+		};
+		fs.writeFileSync(path.join(folder, "default.project.json"), JSON.stringify(project, null, "\t"));
+		const target = path.join(folder, `${name}.rbxl`);
+		place(folder, target);
+		const done = play(target, { server: sends ? 6 : 5, Alice: 2, Bob: 2 }, path.join(folder, "signature.txt"), "--log");
+		if (done.status !== 0) fail(`the game with t.string(0, ${longest}) did not play as a game whose longest value is ${sends ? "sent" : "refused"}\n${done.output}`);
+		return ["Alice", "Bob"].map(side => ({
+			side,
+			largest: Number(new RegExp(`^${side}: .* sent unreliable packets up to (\\d+) bytes$`, "m").exec(done.output)?.[1]),
+			refused: new RegExp(`^  \\[${side}\\] REFUSED (.*)$`, "m").exec(done.output)?.[1],
+		}));
+	};
+
+	const problems = [];
+	const within = played("fits", length, true);
+	for (const { side, largest, refused } of within) {
+		if (largest !== packet || packet !== builtAt(length)) problems.push(`with t.string(0, ${length}), ${side} put ${largest} bytes on the unreliable remote, where the error says ${packet} and the build works out ${builtAt(length)}`);
+		if (refused !== "") problems.push(`with t.string(0, ${length}), ${side} was refused: ${refused}`);
+	}
+	if (packet > limit) problems.push(`the error says the bound makes the packet ${packet} bytes, over the limit of ${limit}`);
+	const beyond = played("over", length + 1, false);
+	const reason = `edge.line at send: unreliable payload is ${builtAt(length + 1)} bytes, over the ${limit} byte limit`;
+	for (const { side, largest, refused } of beyond) {
+		if (largest !== 0) problems.push(`with t.string(0, ${length + 1}), ${side} put ${largest} bytes on the unreliable remote, where the runtime has to refuse the value`);
+		if (refused !== reason) problems.push(`with t.string(0, ${length + 1}), ${side} has to be refused with "${reason}", the size being what the build works out, and was refused with "${refused}"`);
+	}
+	if (problems.length > 0) fail(problems.join("\n"));
+	return `the build names t.string(0, ${length}) for edge.line; declared so in Luau, each client sent its longest value as ${packet} bytes, of a limit of ${limit}; declared t.string(0, ${length + 1}), each was refused: "${reason}"`;
 }
 
 /*
@@ -2379,6 +2631,7 @@ const STAGES = [
 	{ name: "declared", needs: [built, installed], makes: [path.join(out, "declared")], work: declared },
 	{ name: "hints", needs: [built, installed], makes: ["misspelt", "misspelt-bare", "mishandled", "mishandled-bare", "misdeclared", "misdeclared-bare"].map(name => path.join(out, name)), work: hints },
 	{ name: "limits", needs: [built, installed], makes: [path.join(out, "limits")], work: limits },
+	{ name: "limits-play", needs: [built, installed], makes: [limitsPlay], work: playLimits },
 	{ name: "unused", needs: [built, installed], makes: [path.join(out, "unused")], work: unused },
 	{ name: "partial", needs: [built, installed], makes: [path.join(out, "partial")], work: partial },
 	{ name: "macros", needs: [built, installed], makes: [path.join(out, "macros")], work: macros },

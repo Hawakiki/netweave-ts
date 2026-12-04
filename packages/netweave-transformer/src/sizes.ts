@@ -12,7 +12,18 @@
 /* What a declaration raises on at run time, or what this does not know how to measure. */
 export class Unsized extends Error {}
 
-export type Schema =
+/*
+	How a schema was written: the member of `types` it is, and whether a type said it, through
+	schema<T>(). No size depends on it. A diagnostic names a part by it, in the notation its author used
+	(PLAN-M4 D-2, D-3).
+*/
+export interface Written {
+	readonly name: string;
+	readonly typed: boolean;
+}
+
+/* The fields of a struct and the branches of a union keep their names, in the order they are written, for the same reason. */
+type Shape =
 	| { readonly kind: "boolean" | "color3" | "literal" | "instance" }
 	| { readonly kind: "number"; readonly bytes: number; readonly values: number }
 	| { readonly kind: "text"; readonly min: number; readonly max: number }
@@ -22,8 +33,10 @@ export type Schema =
 	| { readonly kind: "optional"; readonly inner: Schema }
 	| { readonly kind: "array"; readonly element: Schema; readonly min: number; readonly max: number }
 	| { readonly kind: "map"; readonly key: Schema; readonly value: Schema }
-	| { readonly kind: "struct"; readonly fields: readonly Schema[] }
-	| { readonly kind: "union"; readonly branches: readonly Schema[] };
+	| { readonly kind: "struct"; readonly fields: readonly Schema[]; readonly names: readonly string[] }
+	| { readonly kind: "union"; readonly branches: readonly Schema[]; readonly names: readonly string[] };
+
+export type Schema = Shape & { readonly written?: Written };
 
 /* The longest a string, a buffer, an array or a map may be when nothing says: types/init.luau MAX_LENGTH. */
 export const MAX_LENGTH = 65535;
@@ -148,7 +161,7 @@ const plain = (fixed: number, bits = 0): Node => ({ bits, fixed, instances: 0, c
 const carriesNothing = (node: Node): boolean => node.bits === 0 && node.fixed === 0 && (node.instances ?? 0) === 0;
 
 /* How many different values a map key has, which is how many entries a map of it can hold. */
-function valuesOf(schema: Schema): number {
+export function valuesOf(schema: Schema): number {
 	if (schema.kind === "boolean") return 2;
 	if (schema.kind === "enum") return schema.variants;
 	if (schema.kind === "number") return schema.values;
@@ -274,6 +287,22 @@ function lower(schema: Schema): Node {
 			};
 		}
 	}
+}
+
+/* What one part of a schema takes, wherever in a payload it is. */
+export interface Weight {
+	/* Flags in the bitfield of whatever encloses it. */
+	readonly bits: number;
+	/* The most bytes a value of it can be. */
+	readonly bytes: number;
+	/* Whether how many it takes depends on the value. */
+	readonly varies: boolean;
+}
+
+/* The same numbers `layoutOf` sums, of one part, so that the parts of a payload add up to it. */
+export function weightOf(schema: Schema): Weight {
+	const node = lower(schema);
+	return { bits: node.bits, bytes: node.reach, varies: node.fixed === undefined };
 }
 
 /* What `nw.signature()` prints of a schema: `data=counted/nil/201/0:`. */
