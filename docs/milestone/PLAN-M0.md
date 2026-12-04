@@ -146,6 +146,13 @@ lune 에서 서버 하나와 클라이언트 둘을 **이어 붙여** 실행한�
 더하고 incremental 을 끄고 tsBuildInfoFile 을 빼서 `after.jsonc` 와 같아지고, `rbxtsc` exit 0. transformer 는 같은 명령을 두 번 실행해
 409("Cannot publish over previously staged version")가 났지만 첫 실행이 승인되어 올라갔다. `npm view` 는 캐시로 늦게 보여 registry 를 직접 물었다.
 
+2026-12-04 0.1.2 배포(`26a3220`, PLAN-M4 진단 친절함: 크기 내역과 상한, 타입 오류 안내, 다른 위치, 고정 앵커, 버전 고정 링크):
+`@rbxts/netweave@0.1.2`(shasum `6046c3bb`), `rbxts-transformer-netweave@0.1.2`(shasum `fff5b4de`), 둘 다 로컬 tarball 과 같고 registry 에
+올라오기까지 약 1분 45초. 태그 `v0.1.2`(`2a8ccfd`)를 push 했고, 그 태그의 `build-diagnostics.md` 는 200 이며 고정 앵커와 0.1.1 의 제목
+앵커가 모두 `user-content-` id 로 있다. registry 에서 설치한 `examples/tutorial`(roblox-ts 3.0.0, typescript 5.5.3)에서 init 은 모두 ok 로
+exit 0, `rbxtsc` exit 0. 첫 `npm install` 은 npm 이 캐시한 버전 목록 때문에 `notarget` 이었고 `--prefer-online` 으로 받았다. 첫
+`npm publish` 는 로그인이 만료되어 `E404`(PUT)였고, `npm login` 뒤에 올라갔다.
+
 `pack` 과 `consumer-macro-pack` 이 `private` 대신 보는 것:
 
 - 두 `package.json` 에 `private` 가 없고, 버전이 `major.minor.patch` 이고, 두 버전이 같다.
