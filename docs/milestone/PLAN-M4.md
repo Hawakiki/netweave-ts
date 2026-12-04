@@ -104,7 +104,7 @@ out")을 계산한 줄로 옮긴다. 내역 표가 무엇에 상한이 없는지
 
 **D-5. 다른 위치는 문장에도 남기고 relatedInformation 으로도 붙인다.** relatedInformation 을 찍지 않는 출력(로그, 다른 도구)에서도
 읽혀야 하므로 문장 속 `at src/server/b.ts:8` 은 둔다. relatedInformation 에는 그 위치의 노드와 짧은 설명("the other handler of
-combat.fire")을 둔다. rbxtsc 가 transformer 진단의 relatedInformation 을 찍는지는 Phase 0 에서 잰다. 찍지 않으면 N3 은 하지 않는다.
+combat.fire")을 둔다. rbxtsc 는 이것을 둘째 코드 프레임으로 찍는다(P0-1).
 
 **D-6. 앵커는 절마다 고정 이름 하나, 제목은 바꾸지 않는다.** `build-diagnostics.md` 의 각 절 제목 바로 위에 `<a id="unreliable-size"></a>`
 꼴을 두고 진단은 그 이름을 가리킨다. 이름은 rustc lint 규칙처럼 짧은 명사구다(`unused-channel`, `one-handler`, `wrong-netweave`).
@@ -112,10 +112,10 @@ combat.fire")을 둔다. rbxtsc 가 transformer 진단의 relatedInformation 을
 `check-docs referenceLinks` 는 링크가 `<a id>` 중 하나인지, 그 `<a id>` 가 진단 문구가 적힌 절 안에 있는지를 본다.
 
 **D-7. 타입 오류 요약은 사슬이 아는 꼴일 때만 낸다.** `hints.ts` 의 지금 원칙("A diagnostic this has nothing to say of gets
-nothing")을 그대로 지킨다. 대상은 채널 선언과 `nw.configure` 의 값 타입 불일치로 좁힌다: 사슬 안에 `Types of property 'x' are
-incompatible` 가 있고 마지막 줄이 `Type 'A' is not assignable to type 'B'` 이며, 오류 위치가 `nw.<class>(…)` 의 인자 안일 때.
+nothing")을 그대로 지킨다. 대상은 채널 선언과 `nw.configure` 의 필수 키 없음과 값 종류 불일치 두 꼴이다(P0-3 결과).
+오류 위치가 `nw.<class>(…)`·`nw.configure(…)` 의 인자 안이어야 하고, 키와 클래스 이름은 사슬이 아니라 그 자리의 구문에서 읽는다.
 안내 줄은 사용자가 쓴 이름만 쓴다: ``nw.command takes `burst` as a number, and this is a string``. `OnlyKeys`, `CommandSpec` 같은
-내부 이름은 쓰지 않는다. 어느 꼴을 다룰지는 Phase 0 에서 `tests/types/*_reject.ts` 의 거부 사례를 빌드해 사슬을 모아 정한다.
+내부 이름은 쓰지 않는다.
 
 **D-8. 0.1.2 는 문구만 바뀌는 패치다.** 런타임과 타입 API 는 그대로이고, 진단의 첫 줄은 N1 하나만 바뀐다. peer 범위는 `^0.1.0`
 그대로 둔다.
@@ -132,11 +132,38 @@ incompatible` 가 있고 마지막 줄이 `Type 'A' is not assignable to type 'B
 | P0-4 | GitHub 이 `<a id="x">` 를 `#x` 로 이동시키는지: 지금 문서에 하나를 넣은 커밋을 push 한 뒤 contents API 로 확인(사용자 push 필요) | N4 의 방식(D-6). 안 되면 제목 앵커 유지 |
 | P0-5 | 인라인 `nw.query` 의 TS2741 잡음을 재현하고 원인을 적는다 | N6 의 고칠 자리 |
 
+### Phase 0 결과 (2026-12-04)
+
+- **P0-1:** rbxtsc 는 transformer 진단의 relatedInformation 을 둘째 코드 프레임으로 찍는다(파일:줄:열, 그 줄, 물결, 설명 순).
+  N3 을 한다.
+- **P0-2:** 사슬 `next` 의 형제는 각자 두 칸 들여 한 줄씩, 손자는 네 칸이다. 줄 안의 공백은 그대로라 내역 표의 열이 맞는다.
+  category 3(message)도 오류 수에 들지 않고 같은 꼴로 찍힌다.
+- **P0-3:** `tests/types/*_reject.ts` 의 TypeScript 진단 210 개를 모았다. 인라인 객체의 값 타입 오류는 사슬이 아니라 그 속성 자리에
+  한 줄(`Type 'string' is not assignable to type 'number'.`)로 나고, "Types of property 'x' are incompatible" 사슬은 spec 을 변수로
+  넘길 때만 생긴다. 그래서 D-7 의 대상을 아래 둘로 고친다. 이미 안내 줄이 있는 모르는 키(`keyHint`)와 데코레이터는 빼고 센 수다.
+  1. 채널 spec 에 필수 키가 없음(14 건): TS2345, 둘째 줄이 `Property 'rate' is missing in type '{ data: nw.Type<Simplify<…>> … }'
+     but required in type 'CommandSpec<…>'`. 안내: ``nw.command needs `rate`: how many times a second one player may send it``.
+  2. 아는 키의 값 종류가 틀림(채널 3 건, `nw.configure` 3 건): 속성 자리의 TS2322 한 줄. 안내: ``nw.intent takes `burst` as a
+     number, and this is a string``, ``nw.configure takes `rules.parse` as "off", "warn" or "error"``. spec 을 변수로 넘긴 사슬
+     꼴도 같은 줄을 낸다.
+  - 다루지 않음: 정책과 data 의 타입 불일치(5 줄 사슬, `[policyOf]`), store 의 타입 불일치, `schema<T>` 의 constraint(이미 netweave
+    문구), 핸들러 쪽(이미 `handlerHint`).
+- **P0-4:** GitHub 의 렌더러(`gh api markdown`)는 `<a id="unreliable-size">` 를 `id="user-content-unreliable-size"` 로 남긴다. 제목
+  앵커와 같은 접두라 같은 방식으로 이동한다. 실제 이동은 Phase 1 을 push 한 뒤 브라우저로 한 번 본다.
+- **P0-5:** 인라인 `nw.query` 에서 키 하나가 틀리면 TypeScript 가 오류를 속성마다 풀어 쓸 때 `R` 을 제약(`nw.Type<any>`)으로
+  두고, `undefined extends PayloadOf<R>` 가 참이 되어 `returns` 에 TS2741 이 난다. `QuerySpec.returns` 의 조건 앞에
+  `0 extends 1 & nw.PayloadOf<R> ? R :` 를 두면(any 면 검사하지 않음) 잡음이 사라지고, 다른 것이 맞는 spec 의 진짜 optional 은
+  그대로 거부된다(임시로 고쳐서 확인, 되돌림). 진짜 optional 과 틀린 키가 함께 있으면 optional 거부는 키를 고친 다음 빌드에 난다.
+
 ### Phase 1 — 진단 장치와 작은 셋 (워커 A, Fable 5.2 high)
 
 - `diagnostics.ts`: `linked()` 에 `notes` 와 `related` 를 더한다(D-1, D-5). `Section` 을 고정 이름으로 바꾼다(D-6).
-- N2: 설정 줄(D-4). N3: 핸들러 둘, 같은 이름 namespace, configure 둘(P0-1 이 찍힌다고 할 때만).
+- N2: 설정 줄(D-4). N3: 핸들러 둘, 같은 이름 namespace, configure 둘.
+- §9-1: 진단 링크를 `blob/v<transformer 버전>/…` 로 고정한다(`diagnostics.ts` `PAGE`, 머리 주석, `docs/development.md` 의 배포 절차에
+  태그 push 추가). 태그는 사용자가 배포 때 push 한다.
 - N4: `build-diagnostics.md` 의 `<a id>`, `check-docs referenceLinks` 수정.
+- N6: `QuerySpec.returns` 의 any 가드(P0-5). `misspelt` fixture 의 `// expect: TS2741` 와 그 위 주석을 지우고, 진짜 optional 이
+  여전히 거부되는 type 시험을 둔다.
 - N6: 패키지 README 두 개에 로고(절대 주소 `raw.githubusercontent.com/…/docs/assets/logo.svg`). `check-docs` 가 그 경로의 파일이
   저장소에 있는지 보게 한다.
 - 이 단계가 main 에 들어간 뒤에 Phase 2 를 시작한다(같은 파일을 고치므로).
@@ -149,7 +176,6 @@ incompatible` 가 있고 마지막 줄이 `Type 'A' is not assignable to type 'B
 
 ### Phase 3 — 마무리와 배포 (코디네이터 또는 워커 A)
 
-- N6 의 TS2741 잡음(P0-5 결과에 따라 `index.d.ts` 또는 `hints.ts`).
 - N7: 루트 README 에 실제 빌드 출력을 `docs:prints` 로 보이는 짧은 절.
 - 0.1.2 로 올리기: 두 `package.json`, 예제의 `^0.1.2`, README 버전 줄, PLAN-M0 D-13 배포 기록. 배포는 사용자.
 
