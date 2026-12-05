@@ -159,6 +159,11 @@ exit 0, `rbxtsc` exit 0. 첫 `npm install` 은 npm 이 캐시한 버전 목록 �
 태그의 `build-diagnostics.md` 는 200 이며 새 앵커 `costless-element`·`map-key` 가 있다. registry 에서 설치한 `examples/tutorial` 에서 init 은
 exit 0, `rbxtsc` exit 0. 같은 프로젝트에 보고된 선언(`tests/docs/build/costless`)을 넣으면 `rbxtsc` 가 `#costless-element` 오류로 exit 1.
 
+2026-12-05 0.2.0 배포(`1a7ccc0`, 원본 netweave 1.0.0-beta.1 `d478226`, PLAN-M6 Phase 1): `@rbxts/netweave@0.2.0`(shasum `e557a966`),
+`rbxts-transformer-netweave@0.2.0`(shasum `fb6d3e70`, peer `^0.2.0`), 둘 다 로컬 tarball 과 같다. 배포 전 Studio 세 place 를 2명으로
+통과(PLAN-M6). 태그 `v0.2.0` 을 push 했고, 그 태그의 `build-diagnostics.md` 는 200 이며 새 앵커 `map-count` 가 있다. registry 에서 설치한
+`examples/tutorial` 에서 init 은 exit 0, `rbxtsc` exit 0. `npm login` 세션은 2시간이라 배포마다 다시 로그인한다.
+
 `pack` 과 `consumer-macro-pack` 이 `private` 대신 보는 것:
 
 - 두 `package.json` 에 `private` 가 없고, 버전이 `major.minor.patch` 이고, 두 버전이 같다.
