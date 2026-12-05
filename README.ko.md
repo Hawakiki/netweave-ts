@@ -173,7 +173,7 @@ combat.client.equip.send({ slot: 1 });
 
 ## 상태
 
-버전 0.1.3. `@rbxts/netweave` 에 든 netweave 는 netweave 1.0.0-beta.1, 커밋
+버전 0.2.0. `@rbxts/netweave` 에 든 netweave 는 netweave 1.0.0-beta.1, 커밋
 [`d478226`](https://github.com/Hawakiki/netweave/tree/d478226) 그대로다. 아직 안 되는 것은
 [알려진 제약](docs/reference/limitations.md)에 있다.
 

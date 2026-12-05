@@ -1,6 +1,8 @@
 # PLAN-M6 — 원본 1.0.0-beta.1 반입
 
-**Status:** 진행. Phase 0·1 끝(Phase 1 은 워커 F, 96단계 녹색). Phase 2 남음. 버전은 0.2.0(§9, 2026-12-04 사용자 결정).
+**Status:** 진행. Phase 0·1 끝(Phase 1 은 워커 F, 96단계 녹색). 2026-12-05 Studio 세 place 통과(`studio` 6·9·9, `studio-macro`
+9·18·18, `studio-handlers` 13·18·18, 2명). 원본 #5 의 "잃은 Instance 는 제 패킷만" 이 Roblox 에서 맞다(R2: 뒤 패킷 도착). 0.2.0 은
+Phase 1 로 내고 Phase 2(공개 면)는 0.2.x 로 미룬다: 남은 것은 덧붙이는 문법과, 런타임이 이미 거부하는 것을 빌드에서 앞당기는 것이다.
 **Depends on:** 원본 `v1.0.0-beta.1`(`d478226`, 2026-12-04 태그, `develop`). 원본의 계획과 기록은 그쪽 `docs/milestone/PLAN-M6.md`,
 보안 보고는 `docs/SECURITY-REPORT-M6.md`(54건).
 **Blocks:** PLAN-M5(lint 그룹)의 숫자 일부(§4).

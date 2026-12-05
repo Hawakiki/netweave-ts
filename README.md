@@ -179,7 +179,7 @@ The rest of the setup, the whole `tsconfig.json`, the Rojo project and the folde
 
 ## Status
 
-Version 0.1.3. `@rbxts/netweave` carries netweave 1.0.0-beta.1, commit
+Version 0.2.0. `@rbxts/netweave` carries netweave 1.0.0-beta.1, commit
 [`d478226`](https://github.com/Hawakiki/netweave/tree/d478226), as it is. What does not work yet is in the
 [known limitations](docs/reference/limitations.md).
 

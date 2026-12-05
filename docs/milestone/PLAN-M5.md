@@ -1,6 +1,8 @@
-# PLAN-M5 — 켜서 쓰는 lint 그룹 (0.2)
+# PLAN-M5 — 켜서 쓰는 lint 그룹 (0.3)
 
-**Status:** 초안. PLAN-M4(0.1.2) 가 끝난 뒤 다듬는다. 출력 꼴(§5)은 사용자 검토 대기.
+**Status:** 초안. 출력 꼴(§5)은 2026-12-04 사용자 승인. 0.2 는 원본 1.0.0-beta.1 반입(PLAN-M6)이 되어 이 계획은 0.3 으로 밀렸다.
+2026-12-05 PLAN-M6 로 근거가 바뀐 것: `long-value` 는 원본이 16,383 상한을 없애(원본 D-9) 뺀다. `hidden-instance` 는 원본 #5(D-8)
+뒤로 같은 배치의 뒤 패킷을 잃지 않는다(Studio 확인 R2). `loose-limit` 의 비교 대상은 원본 #7(D-6)이 packet 으로 정했다.
 **Depends on:** M4(진단 사슬의 `notes`, 고정 앵커, 설정 줄 규칙 D-4).
 **Blocks:** 없음.
 
@@ -26,8 +28,8 @@ suspicious, pedantic 같은 그룹으로 나누고 그룹마다 기본값을 따
 
 | 이름 | 그룹 | 잡는 것 | 근거 |
 |---|---|---|---|
-| `long-value` | risk | 길이 앞머리가 있는 값이 16383 바이트를 넘을 수 있는 채널. 넘는 값은 보낼 때 raise 한다 | [이슈] netweave#4 |
-| `hidden-instance` | risk | 서버→클라이언트 채널이 Instance 를 싣는다. 클라이언트가 못 보는 것이면 같은 배치의 뒤 패킷까지 잃는다 | [이슈] netweave#5 |
+| ~~`long-value`~~ | risk | ~~길이 앞머리가 있는 값이 16383 바이트를 넘을 수 있는 채널.~~ 원본 D-9 로 상한이 없어져 뺀다 | [이슈] netweave#4 (닫힘) |
+| `hidden-instance` | risk | 서버→클라이언트 채널이 Instance 를 싣는다. 클라이언트가 못 보는 것이면 그 패킷을 잃는다(#5 뒤로는 그 패킷만) | [이슈] netweave#5 (닫힘) |
 | `bandwidth` | risk | 클라이언트가 보내는 채널에서 플레이어 한 명이 1초에 보낼 수 있는 최대 바이트(rate × 한 번의 최대 크기)가 기준을 넘는다 | 크기 계산 [코드: `sizes.ts`] |
 | `near-limit` | risk | unreliable 채널의 최대 크기가 한도의 80% 를 넘는다. 필드 하나만 늘어도 M1 의 크기 오류가 된다 | 크기 계산 |
 | `allow-all` | risk | `authorize: nw.allow()` 를 클라이언트가 보내는 채널에 쓴다 | 0.2 후보(PLAN-M1 미룬 일) |
@@ -74,7 +76,7 @@ plugins 항목의 키 하나다. 그룹 이름과 lint 이름을 같은 자리�
 
 예. 숫자는 `sizes.ts` 로 계산했다.
 
-`long-value` (risk). 채널 `chat.say` 는 `{ text: string }`:
+`long-value` (risk, 뺀 lint 이고 출력 꼴의 예로만 남긴다). 채널 `chat.say` 는 `{ text: string }`:
 
 ```text
 src/shared/chat.ts:6:2 - warning TS netweave: a value of chat.say can be 65537 bytes, and netweave raises when it sends a value over 16383 [risk: long-value]
@@ -119,6 +121,5 @@ src/shared/net.ts:14:61 - warning TS netweave: unreliable: false is what a chann
 ## 6. 열린 것
 
 - `bandwidth` 의 기본 기준(위 예의 16384 바이트/초)과, reliable 채널의 한 번 크기를 무엇으로 셀지(배치 머리를 넣을지).
-- `loose-limit` 의 `maxBytes` 가 무엇과 비교되는지. netweave#7 이 `bytes` 를 세는 자리가 문서와 다르다고 하므로 런타임에서 재고 정한다.
-- `long-value` 의 16383 은 원본 코드를 읽은 값이고 재지 않았다 [이슈 netweave#4]. lune 에서 경계를 재고 쓴다(PLAN-M4 의 N1 경계 시험과 같은 방법).
+- ~~`loose-limit` 의 `maxBytes` 가 무엇과 비교되는지.~~ 원본 #7(D-6): packet 전체와 비교한다.
 - coverage 의 `use` 가 큰 게임에서 너무 많이 나올 때 묶는 법.

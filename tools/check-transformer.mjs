@@ -2830,16 +2830,19 @@ function fakePackage(folder, name, version) {
 	fs.writeFileSync(path.join(target, "package.json"), JSON.stringify({ name, version }));
 }
 
-/* What `init` prints of the packages, with `{version}` and `{range}` for this package's version and peer range. */
+/*
+	What `init` prints of the packages, with `{version}` and `{range}` for this package's version and peer range,
+	`{next}` for the minor after the range and `{minor}` for the range's own, so a new minor needs no edit here.
+*/
 const INIT_NEWER = [
 	"packages",
 	"  differs  roblox-ts 2.3.0, which has to be 3.0.0",
 	"  ok       typescript 5.5.3, the one roblox-ts loads",
 	"  differs  @rbxts/compiler-types 3.0.1, which has to be 3.0.0-types.0",
-	"  differs  @rbxts/netweave 0.2.0, newer than {range}, which rbxts-transformer-netweave {version} works with as {range}: install the rbxts-transformer-netweave released with it",
+	"  differs  @rbxts/netweave {next}.0, newer than {range}, which rbxts-transformer-netweave {version} works with as {range}: install the rbxts-transformer-netweave released with it",
 	"",
 	"To install the versions above, run",
-	"  npm install --save-dev rbxts-transformer-netweave@0.2",
+	"  npm install --save-dev rbxts-transformer-netweave@{next}",
 	"  npm install --save-dev --save-exact roblox-ts@3.0.0 @rbxts/compiler-types@3.0.0-types.0",
 	"",
 	"3 things are left to do by hand.",
@@ -2848,7 +2851,7 @@ const INIT_OLDER = [
 	"  differs  @rbxts/netweave 0.0.9, which rbxts-transformer-netweave {version} works with as {range}",
 	"",
 	"To install the versions above, run",
-	"  npm install @rbxts/netweave@0.1",
+	"  npm install @rbxts/netweave@{minor}",
 	"",
 	"One thing is left to do by hand.",
 ];
@@ -2873,9 +2876,19 @@ function init() {
 	/* Packages of other versions, where init gives the npm commands and exits with 1. */
 	const commands = [];
 	const { version, peerDependencies } = JSON.parse(fs.readFileSync(path.join(transformer, "package.json"), "utf8"));
-	const fill = lines => lines.map(line => line.replaceAll("{version}", version).replaceAll("{range}", peerDependencies["@rbxts/netweave"]));
+	const range = peerDependencies["@rbxts/netweave"];
+	const minor = Number(/^\^0\.(\d+)\.\d+$/.exec(range)?.[1] ?? NaN);
+	if (Number.isNaN(minor)) fail(`the transformer's package.json has ${range} for @rbxts/netweave, where these cases are written for ^0.<minor>.<patch>`);
+	const fill = lines =>
+		lines.map(line =>
+			line
+				.replaceAll("{version}", version)
+				.replaceAll("{range}", range)
+				.replaceAll("{next}", `0.${minor + 1}`)
+				.replaceAll("{minor}", `0.${minor}`),
+		);
 	for (const [name, packages, wanted] of [
-		["newer", [["roblox-ts", "2.3.0"], ["@rbxts/compiler-types", "3.0.1"], ["@rbxts/netweave", "0.2.0"]], INIT_NEWER],
+		["newer", [["roblox-ts", "2.3.0"], ["@rbxts/compiler-types", "3.0.1"], ["@rbxts/netweave", `0.${minor + 1}.0`]], INIT_NEWER],
 		["older", [["@rbxts/netweave", "0.0.9"]], INIT_OLDER],
 	]) {
 		const where = path.join(folder, name);

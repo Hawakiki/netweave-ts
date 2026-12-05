@@ -742,7 +742,7 @@ namespace `factory`:
 ```text
 src/shared/net.ts:4:44 - error TS netweave: factory.doors: open is a map keyed by t.boolean, which has 2 values, and is declared with at least 3 entries, so no table fits it. netweave raises on this declaration when its module loads
   declare 2 entries or fewer, or key by a type with more values
-  see https://github.com/Hawakiki/netweave-ts/blob/v0.1.3/docs/reference/build-diagnostics.md#map-count
+  see https://github.com/Hawakiki/netweave-ts/blob/v0.2.0/docs/reference/build-diagnostics.md#map-count
 
 4  doors: nw.intent({ data: t.struct({ open: t.map(t.boolean, t.u8, 3) }), rate: 5 }),
                                              ~~~~~~~~~~~~~~~~~~~~~~~~~

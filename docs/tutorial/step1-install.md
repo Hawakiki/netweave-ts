@@ -276,9 +276,9 @@ A transformer works with the `@rbxts/netweave` of its own minor version, and rea
   `npm ls --all` then marks it `invalid`. The build stops, with an error that names both versions and
   the command that fixes it:
 
-<!-- docs:shape what a build prints with transformer 0.1.3 and @rbxts/netweave 0.2.0, a version not yet released -->
+<!-- docs:shape what a build prints with transformer 0.2.0 and @rbxts/netweave 0.3.0, a version not yet released -->
 ```text
-error TS netweave: rbxts-transformer-netweave 0.1.3 works with @rbxts/netweave ^0.1.0, and this build uses 0.2.0: install the rbxts-transformer-netweave released with it, npm install --save-dev rbxts-transformer-netweave@0.2
+error TS netweave: rbxts-transformer-netweave 0.2.0 works with @rbxts/netweave ^0.2.0, and this build uses 0.3.0: install the rbxts-transformer-netweave released with it, npm install --save-dev rbxts-transformer-netweave@0.3
   see https://github.com/Hawakiki/netweave-ts/blob/v0.1.2/docs/reference/build-diagnostics.md#wrong-netweave
 ```
 
@@ -286,8 +286,8 @@ error TS netweave: rbxts-transformer-netweave 0.1.3 works with @rbxts/netweave ^
 `@rbxts/netweave` against the range, and prints the command.
 
 To move both to a new minor version, update the library first and the transformer after it, as a
-dev dependency. For 0.2, that is `npm install @rbxts/netweave@0.2` and then
-`npm install --save-dev rbxts-transformer-netweave@0.2`. In the other order npm stops with
+dev dependency. For 0.3, that is `npm install @rbxts/netweave@0.3` and then
+`npm install --save-dev rbxts-transformer-netweave@0.3`. In the other order npm stops with
 `ERESOLVE`, because the new transformer does not accept the old library.
 
 **Next:** [Step 2: Declare a namespace](step2-declare.md)
